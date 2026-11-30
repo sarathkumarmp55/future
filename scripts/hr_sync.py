@@ -106,10 +106,11 @@ class Site:
 # ----------------------------------------------------------------------------- workbook helpers
 
 
-def sheet(path, name, key):
+def sheet(path, name, *keys):
+	"""Rows of sheet `name` as dicts; the header is the first row holding any of `keys`."""
 	ws = openpyxl.load_workbook(path, data_only=True)[name]
 	rows = list(ws.iter_rows(values_only=True))
-	hi = next(i for i, r in enumerate(rows) if key in [str(x).strip() if x else "" for x in r])
+	hi = next(i for i, r in enumerate(rows) if set(keys) & {str(x).strip() if x else "" for x in r})
 	header = [str(x).strip() if x else "" for x in rows[hi]]
 	return [dict(zip(header, r)) for r in rows[hi + 1 :] if any(x not in (None, "") for x in r)]
 
@@ -147,7 +148,16 @@ def email(v):
 
 
 def yes(v):
-	return 1 if txt(v).lower() in ("yes", "y", "1", "true") else 0
+	"""1 / 0 for a Yes / No cell; None when the cell is empty, so the site's value is kept."""
+	s = txt(v).lower()
+	if not s:
+		return None
+	return 1 if s in ("yes", "y", "1", "true", "applicable") else 0
+
+
+def pan(v):
+	s = txt(v).upper().replace(" ", "")
+	return "" if s in ("NIL", "NILL", "NO", "NONE") else s
 
 
 def mobile(v):
@@ -160,7 +170,8 @@ def mobile(v):
 
 def load(src):
 	wf = os.path.join(src, "Work Force - HR - Master Data New.xlsx")
-	master = [r for r in sheet(wf, "Master", "Emp ID") if txt(r.get("Employee Name"))]
+	# older copies have the old "Emp ID" column, newer ones only "New ID"
+	master = [r for r in sheet(wf, "Master", "Emp ID", "New ID") if txt(r.get("Employee Name"))]
 	dataset = [r for r in sheet(wf, "Data Set", "Designation") if txt(r.get("Designation"))]
 	payroll = {txt(r["Emp ID"]): r for r in sheet(os.path.join(src, "Payroll Master.xlsx"), "Payroll Master", "Emp ID") if txt(r.get("Emp ID"))}
 	st = os.path.join(src, "Statutory Tracker.xlsx")
@@ -217,7 +228,7 @@ def build(src):
 			"personal_email": email(r.get("Personal E-Mail")),
 			"current_address": address,
 			"blood_group": blood if blood in BLOOD else "",
-			"pan_number": "" if txt(r.get("Pan Card")).upper() in ("NIL", "NILL", "NO", "NONE") else txt(r.get("Pan Card")).upper(),
+			"pan_number": pan(r.get("Pan Card")) or pan(p.get("PAN No")),
 			"bank_name": txt(r.get("Bank")) or txt(p.get("Bank")),
 			"bank_ac_no": digits(r.get("Account No")) or digits(p.get("Account No")),
 			"ifsc_code": txt(r.get("IFSC Code") or p.get("IFSC Code")).upper(),
