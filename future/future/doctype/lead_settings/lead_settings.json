@@ -45,8 +45,7 @@
    "fieldtype": "Link",
    "options": "Role",
    "label": "Lead uploader role",
-   "default": "Lead Uploader",
-   "description": "People with this role (e.g. marketing) keep read-only access to the leads they uploaded after they are assigned, and see their own figures in the Lead Conversion by Uploader report."
+   "description": "Leave empty to use \"Lead Uploader\". People with this role (e.g. marketing) keep read-only access to the leads they uploaded after they are assigned, and see their own figures in the Lead Conversion by Uploader report."
   },
   {
    "fieldname": "section_sla",
@@ -127,7 +126,7 @@
    "description": "Each salesperson, every day at 7:30."
   }
  ],
- "modified": "2026-11-25 12:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "name": "Lead Settings",

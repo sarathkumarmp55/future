@@ -26,6 +26,7 @@ def after_install():
 		lead_board_and_categories,
 	):
 		patch.execute()
+	ensure_roles()
 	frappe.db.commit()
 
 
