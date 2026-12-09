@@ -29,9 +29,25 @@
   {
    "fieldname": "unlock_minutes",
    "fieldtype": "Int",
-   "label": "Unlock lasts (minutes)",
+   "label": "Lock after (minutes)",
    "default": "15",
-   "non_negative": 1
+   "non_negative": 1,
+   "description": "With \"Keep unlocked while working\": minutes of no salary activity. Without it: minutes after the PIN is typed."
+  },
+  {
+   "fieldname": "extend_while_active",
+   "fieldtype": "Check",
+   "label": "Keep unlocked while working",
+   "default": "1",
+   "description": "Every salary screen opened restarts the timer, so the PIN is asked again only after a break, or when the maximum below is reached."
+  },
+  {
+   "fieldname": "max_unlock_hours",
+   "fieldtype": "Int",
+   "label": "Ask PIN again after at most (hours)",
+   "default": "4",
+   "non_negative": 1,
+   "depends_on": "extend_while_active"
   },
   {
    "fieldname": "max_attempts",
@@ -155,6 +171,8 @@
   "viewer_role",
   "column_break_main",
   "unlock_minutes",
+  "extend_while_active",
+  "max_unlock_hours",
   "max_attempts",
   "lockout_minutes",
   "section_scope",
@@ -172,7 +190,7 @@
   "column_break_alerts",
   "alert_on_administrator_login"
  ],
- "modified": "2026-12-09 10:00:00.000000",
+ "modified": "2026-12-09 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",

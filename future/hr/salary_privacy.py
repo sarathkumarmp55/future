@@ -98,6 +98,8 @@ def _load_settings():
 		reports=set(_lines(doc.protected_reports)),
 		locked=set(_lines(doc.locked_doctypes)),
 		unlock_minutes=cint(doc.unlock_minutes) or 15,
+		extend_while_active=cint(doc.extend_while_active),
+		max_unlock_hours=cint(doc.max_unlock_hours) or 4,
 		max_attempts=cint(doc.max_attempts) or 5,
 		lockout_minutes=cint(doc.lockout_minutes) or 30,
 		block_console=cint(doc.block_system_console),
@@ -167,7 +169,9 @@ def can_view_all(user=None):
 		if has_viewer_role(user, settings):
 			rec = _pin_record(user)
 			allowed = bool(rec and not rec.disabled and rec.pin_set_on and rec.approved_by
-				and frappe.cache.get_value(_unlock_key(user)))
+				and _unlock_state(user))
+		if allowed and user == frappe.session.user and in_request():
+			_extend_unlock(user, settings)
 		cache[user] = allowed
 	return cache[user]
 
@@ -429,10 +433,38 @@ def _save_internal(doc):
 	doc.save()
 
 
+def _unlock_state(user):
+	"""{"until": datetime, "started": datetime} while unlocked, else None."""
+	state = frappe.cache.get_value(_unlock_key(user))
+	if not isinstance(state, dict) or get_datetime(state["until"]) <= now_datetime():
+		return None
+	return state
+
+
+def _save_unlock(user, started, until):
+	seconds = max(int((until - now_datetime()).total_seconds()), 1)
+	frappe.cache.set_value(_unlock_key(user), {"started": str(started), "until": str(until)}, expires_in_sec=seconds)
+
+
 def _start_unlock(user, settings):
-	until = add_to_date(now_datetime(), minutes=settings.unlock_minutes)
-	frappe.cache.set_value(_unlock_key(user), str(until), expires_in_sec=settings.unlock_minutes * 60)
+	now = now_datetime()
+	_save_unlock(user, now, add_to_date(now, minutes=settings.unlock_minutes))
 	clear_memo()
+
+
+def _extend_unlock(user, settings):
+	"""Extend while active: each salary request restarts the idle timer, up to max_unlock_hours
+	after the PIN was typed. Rewrites the cache at most once a minute."""
+	if not settings.extend_while_active:
+		return
+	state = _unlock_state(user)
+	if not state:
+		return
+	now = now_datetime()
+	started = get_datetime(state["started"])
+	until = min(add_to_date(now, minutes=settings.unlock_minutes), add_to_date(started, hours=settings.max_unlock_hours))
+	if (until - get_datetime(state["until"])).total_seconds() >= 60:
+		_save_unlock(user, started, until)
 
 
 def _locked_out(doc):
@@ -472,7 +504,8 @@ def status():
 		"is_viewer": int(has_viewer_role(user, settings)),
 		"approved": int(bool(rec and not rec.disabled and rec.approved_by)),
 		"pin_set": int(bool(rec and rec.pin_set_on)),
-		"unlocked_until": frappe.cache.get_value(_unlock_key(user)),
+		"unlocked_until": (_unlock_state(user) or {}).get("until"),
+		"extend_while_active": settings.extend_while_active,
 		"unlock_minutes": settings.unlock_minutes,
 	}
 

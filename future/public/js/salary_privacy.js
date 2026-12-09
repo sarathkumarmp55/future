@@ -82,9 +82,13 @@ frappe.provide("future.salary_privacy");
 		const until = sp.state().unlocked_until;
 		if (!until) return;
 		relock_timer = setTimeout(() => {
-			frappe.boot.salary_privacy.unlocked_until = null;
-			frappe.show_alert({ message: __("Salary figures locked again."), indicator: "orange" });
-			if (is_salary_route(frappe.get_route())) window.location.reload();
+			// The server extends the unlock while the user keeps working; ask before locking the screen.
+			frappe.xcall("future.hr.salary_privacy.status").then((status) => {
+				frappe.boot.salary_privacy = status;
+				if (sp.is_unlocked()) return sp.schedule_relock();
+				frappe.show_alert({ message: __("Salary figures locked again."), indicator: "orange" });
+				if (is_salary_route(frappe.get_route())) window.location.reload();
+			});
 		}, Math.max(moment(until).diff(moment()), 0) + 1000);
 	};
 
