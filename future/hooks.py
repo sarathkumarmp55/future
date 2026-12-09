@@ -100,6 +100,7 @@ doc_events = {
     "ToDo": {
         "validate": "future.lead_management.validate_todo_assignment",
         "after_insert": "future.lead_management.on_todo_insert",
+        "on_update": "future.lead_management.on_todo_update",
     },
     "Lead": {
         "after_insert": "future.notifications.on_lead_insert",

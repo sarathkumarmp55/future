@@ -45,8 +45,9 @@ def after_migrate():
 
 def ensure_roles():
 	"""Roles the app's permission rules refer to (future.permissions.visibility, future.hr.salary_privacy)."""
-	if not frappe.db.exists("Role", "Lead Uploader"):
-		frappe.get_doc({"doctype": "Role", "role_name": "Lead Uploader", "desk_access": 1}).insert(ignore_permissions=True)
+	for role in ("Lead Uploader", "Lead Full Access"):
+		if not frappe.db.exists("Role", role):
+			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(ignore_permissions=True)
 	from future.hr.salary_privacy import ensure_setup
 
 	ensure_setup()

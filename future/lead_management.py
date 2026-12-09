@@ -165,6 +165,15 @@ def _move_todos(reference_type, reference_name, from_user, to_user, role):
 
 def hand_over_lead(lead, to_user, role="Lead User", reason=None, reference=None, move_opportunities=True, actor=None):
 	"""Move `lead` to `to_user` in `role`. Returns the list of previous holders."""
+	previous_flag = frappe.flags.future_handover
+	frappe.flags.future_handover = True
+	try:
+		return _hand_over_lead(lead, to_user, role, reason, reference, move_opportunities, actor)
+	finally:
+		frappe.flags.future_handover = previous_flag
+
+
+def _hand_over_lead(lead, to_user, role, reason, reference, move_opportunities, actor):
 	actor = actor or frappe.session.user
 	if role not in ROLE_FIELDS:
 		frappe.throw(_("Invalid role {0}").format(role))
@@ -377,11 +386,26 @@ def on_lead_update(doc, method=None):
 		maybe_auto_assign(doc.name)
 
 
+HEAD_FIELDS = {"Lead Manager": "custom_lead_manager_name", "Team Lead": "custom_team_leader"}
+
+
 def on_todo_insert(doc, method=None):
-	"""Start the first-call clock when a lead is assigned to a salesperson by any path."""
-	if doc.reference_type != "Lead" or doc.status != "Open" or doc.custom_lead_role not in (None, "", "Lead User"):
+	"""A lead assigned by any path (Assign To, bulk assign, imports) is seen through the lead's fields:
+	a salesperson becomes its Lead User (and the first-call clock starts), a Team Lead / Lead Manager
+	becomes its Team Lead / Lead Manager. Without this Frappe shares the lead with the assignee, which
+	fails ("No permission to share") for anyone without share rights."""
+	if doc.reference_type != "Lead" or doc.status != "Open":
 		return
-	if frappe.db.exists("Team Heirarchy", {"user": doc.allocated_to}):
+	head_role = frappe.db.get_value("Team Heirarchy", {"user": doc.allocated_to}, "role")
+	if head_role:
+		if head_role in HEAD_FIELDS and doc.custom_lead_role in (None, "", head_role) and not frappe.flags.future_handover:
+			field = HEAD_FIELDS[head_role]
+			if frappe.db.get_value("Lead", doc.reference_name, field) != doc.allocated_to:
+				frappe.db.set_value("Lead", doc.reference_name, field, doc.allocated_to, update_modified=False)
+			if not doc.custom_lead_role:
+				doc.db_set("custom_lead_role", head_role, update_modified=False)
+		return
+	if doc.custom_lead_role not in (None, "", "Lead User"):
 		return
 	if frappe.db.get_value("Lead", doc.reference_name, "custom_lead_user") == doc.allocated_to:
 		return  # a salesperson's own follow-up task must not restart the first-call clock
@@ -391,6 +415,25 @@ def on_todo_insert(doc, method=None):
 		{"custom_assigned_on": now_datetime(), "custom_sla_alerted_on": None, "custom_lead_user": doc.allocated_to},
 		update_modified=False,
 	)
+
+
+def on_todo_update(doc, method=None):
+	"""Removing a lead assignment (ToDo Cancelled) takes the lead away from that person: the lead's
+	Lead User / Team Lead / Lead Manager field naming them is cleared unless they still hold another
+	open assignment on it. A Closed ToDo (follow-up done) keeps the lead with them."""
+	if doc.reference_type != "Lead" or doc.status != "Cancelled" or not doc.has_value_changed("status"):
+		return
+	if frappe.flags.future_handover:
+		return  # hand-overs set the fields themselves
+	if frappe.db.exists(
+		"ToDo",
+		{"reference_type": "Lead", "reference_name": doc.reference_name, "allocated_to": doc.allocated_to, "status": "Open"},
+	):
+		return
+	lead = frappe.db.get_value("Lead", doc.reference_name, list(ROLE_FIELDS.values()), as_dict=True)
+	clear = {field: None for field in ROLE_FIELDS.values() if lead and lead.get(field) == doc.allocated_to}
+	if clear:
+		frappe.db.set_value("Lead", doc.reference_name, clear, update_modified=False)
 
 
 # ----------------------------------------------------------------------------- SLA and digest
