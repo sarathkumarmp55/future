@@ -1,0 +1,182 @@
+{
+ "name": "Salary Privacy Settings",
+ "issingle": 1,
+ "track_changes": 1,
+ "description": "Who can see salary figures. Changes are logged and alerted.",
+ "fields": [
+  {
+   "fieldname": "section_main",
+   "fieldtype": "Section Break",
+   "label": "Salary privacy"
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "description": "When on, salary records open only for (a) the employee they belong to and (b) users with the Salary Viewer role who have an approved PIN and have unlocked with it. System Managers are blocked like everyone else. Only the built-in Administrator account is never blocked: keep its password with the owner."
+  },
+  {
+   "fieldname": "viewer_role",
+   "fieldtype": "Link",
+   "options": "Role",
+   "label": "Salary Viewer role",
+   "description": "Empty means \"Salary Viewer\". Only someone who already can view salaries (unlocked) can give or take this role."
+  },
+  {
+   "fieldname": "column_break_main",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "unlock_minutes",
+   "fieldtype": "Int",
+   "label": "Unlock lasts (minutes)",
+   "default": "15",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "max_attempts",
+   "fieldtype": "Int",
+   "label": "Wrong PIN attempts before lock-out",
+   "default": "5",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "lockout_minutes",
+   "fieldtype": "Int",
+   "label": "Lock-out (minutes)",
+   "default": "30",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "section_scope",
+   "fieldtype": "Section Break",
+   "label": "What is protected",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "protected_doctypes",
+   "fieldtype": "Small Text",
+   "label": "Protected document types",
+   "default": "Salary Slip\nSalary Structure\nSalary Structure Assignment\nPayroll Entry\nAdditional Salary\nEmployee Incentive\nRetention Bonus\nSalary Withholding\nConsultant Fee Run",
+   "description": "One per line. Their child tables (e.g. Salary Detail), version history, deleted copies and emails are protected too. An employee still sees their own records when the type has an Employee field."
+  },
+  {
+   "fieldname": "column_break_scope",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "protected_reports",
+   "fieldtype": "Small Text",
+   "label": "Protected reports",
+   "default": "Salary Register\nSalary Payments Based On Payment Mode\nSalary Payments via ECS\nBank Remittance\nEmployee CTC Break Up\nAccrued Earnings Report\nIncome Tax Computation\nIncome Tax Deductions\nProfessional Tax Deductions\nProvident Fund Deductions",
+   "description": "One per line. Any Query or Script Report that reads a protected table is blocked as well."
+  },
+  {
+   "fieldname": "section_tools",
+   "fieldtype": "Section Break",
+   "label": "Admin tools that could read salaries",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "block_system_console",
+   "fieldtype": "Check",
+   "label": "Lock System Console",
+   "default": "1",
+   "description": "System Console runs SQL/Python straight on the database."
+  },
+  {
+   "fieldname": "block_backup_download",
+   "fieldtype": "Check",
+   "label": "Lock backup downloads",
+   "default": "1",
+   "description": "A database backup contains every salary."
+  },
+  {
+   "fieldname": "block_sharing",
+   "fieldtype": "Check",
+   "label": "Block sharing of salary documents",
+   "default": "1"
+  },
+  {
+   "fieldname": "column_break_tools",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_doctypes",
+   "fieldtype": "Small Text",
+   "label": "Lock changes to",
+   "default": "Server Script\nReport\nPrint Format\nLetter Head\nNotification\nEmail Template\nWebhook\nAuto Email Report\nWeb Page\nWeb Template\nTerms and Conditions\nAddress Template",
+   "description": "One per line. These hold code or templates that can read any table (e.g. a print format can query salaries). Only Administrator or an unlocked Salary Viewer can create, change or delete them."
+  },
+  {
+   "fieldname": "section_alerts",
+   "fieldtype": "Section Break",
+   "label": "Alerts",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "alert_emails",
+   "fieldtype": "Small Text",
+   "label": "Send alerts to",
+   "description": "One email per line. Sent on blocked attempts, role and PIN changes, PIN lock-outs, settings changes and Administrator logins."
+  },
+  {
+   "fieldname": "column_break_alerts",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "alert_on_administrator_login",
+   "fieldtype": "Check",
+   "label": "Alert when Administrator logs in",
+   "default": "1"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Salary Viewer",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "actions": [],
+ "creation": "2026-12-09 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_main",
+  "enabled",
+  "viewer_role",
+  "column_break_main",
+  "unlock_minutes",
+  "max_attempts",
+  "lockout_minutes",
+  "section_scope",
+  "protected_doctypes",
+  "column_break_scope",
+  "protected_reports",
+  "section_tools",
+  "block_system_console",
+  "block_backup_download",
+  "block_sharing",
+  "column_break_tools",
+  "locked_doctypes",
+  "section_alerts",
+  "alert_emails",
+  "column_break_alerts",
+  "alert_on_administrator_login"
+ ],
+ "modified": "2026-12-09 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "owner": "Administrator",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

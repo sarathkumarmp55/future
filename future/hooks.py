@@ -45,7 +45,7 @@ required_apps = ["frappe/erpnext", "frappe/education"]
 # include js, css files in header of desk.html
 # app_include_css = "/assets/future/css/future.css"
 # app_include_js = "/assets/future/js/future.js"
-app_include_js = ["/assets/future/js/hrms_datatable_fix.js"]
+app_include_js = ["/assets/future/js/hrms_datatable_fix.js", "/assets/future/js/salary_privacy.js"]
 
 # include js, css files in header of web template
 # web_include_css = "/assets/future/css/future.css"
@@ -68,6 +68,12 @@ app_include_js = ["/assets/future/js/hrms_datatable_fix.js"]
 # Document Events
 # ---------------
 doc_events = {
+    # Salary privacy guards (no-ops until Salary Privacy Settings is enabled). See future/hr/salary_privacy.py.
+    "*": {
+        "validate": "future.hr.salary_privacy.on_validate",
+        "on_trash": "future.hr.salary_privacy.on_trash",
+        "onload": "future.hr.salary_privacy.on_load",
+    },
     "Program Enrollment": {
         "validate": "future.admissions.enrollment_validate",
         "on_submit": "future.hostel_management.on_enrollment_change",
@@ -113,6 +119,7 @@ doc_events = {
 # Salespeople compete, so Leads and Opportunities are private to the people
 # working them and their managers. See future/permissions/visibility.py.
 permission_query_conditions = {
+    "*": "future.hr.salary_privacy.query_conditions",
     "Lead": "future.permissions.visibility.lead_query_conditions",
     "Opportunity": "future.permissions.visibility.opportunity_query_conditions",
     "Contact": "future.permissions.visibility.contact_query_conditions",
@@ -124,6 +131,7 @@ permission_query_conditions = {
 }
 
 has_permission = {
+    "*": "future.hr.salary_privacy.has_permission",
     "Lead": "future.permissions.visibility.lead_has_permission",
     "Opportunity": "future.permissions.visibility.opportunity_has_permission",
     "Contact": "future.permissions.visibility.contact_has_permission",
@@ -324,6 +332,17 @@ doctype_list_js = {
 # Overriding Methods
 # ------------------------------
 #
+# Salary privacy: protected reports, System Console (see future/hr/salary_privacy.py)
+override_whitelisted_methods = {
+    "frappe.desk.query_report.run": "future.hr.salary_privacy.run_report",
+    "frappe.desk.query_report.export_query": "future.hr.salary_privacy.export_report",
+    "frappe.desk.doctype.system_console.system_console.execute_code": "future.hr.salary_privacy.console_execute",
+    "frappe.desk.doctype.system_console.system_console.show_processlist": "future.hr.salary_privacy.console_processlist",
+}
+before_request = ["future.hr.salary_privacy.before_request"]
+on_login = "future.hr.salary_privacy.on_login"
+boot_session = "future.hr.salary_privacy.boot_session"
+
 # override_whitelisted_methods = {
 # 	"frappe.desk.doctype.event.event.get_events": "future.event.get_events"
 # }
