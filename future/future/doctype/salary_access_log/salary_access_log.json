@@ -20,7 +20,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "read_only": 1,
-   "options": "View\nUnlock\nWrong PIN\nPIN Lock-out\nLock\nPIN Set\nPIN Approved\nPIN Reset\nBlocked\nRole Change\nSettings Change\nAdministrator Login"
+   "options": "View\nUnlock\nWrong PIN\nPIN Lock-out\nLock\nPIN Set\nPIN Changed\nPIN Approved\nPIN Reset\nPIN Reset Requested\nPIN Expiry Reminder\nBlocked\nRole Change\nSettings Change\nAdministrator Login"
   },
   {
    "fieldname": "column_break_1",
@@ -86,7 +86,7 @@
   "section_details",
   "details"
  ],
- "modified": "2026-12-09 10:00:00.000000",
+ "modified": "2026-12-09 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",

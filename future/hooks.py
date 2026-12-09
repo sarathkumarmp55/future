@@ -152,6 +152,7 @@ scheduler_events = {
         "future.lead_management.send_daily_digest",
         "future.hostel_management.refresh_all_occupancy",
         "future.admissions.refresh_overdue",
+        "future.hr.salary_privacy.send_expiry_reminders",
     ],
 }
 

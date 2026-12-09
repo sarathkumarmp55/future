@@ -64,6 +64,54 @@
    "non_negative": 1
   },
   {
+   "fieldname": "section_reset",
+   "fieldtype": "Section Break",
+   "label": "Forgot PIN and PIN expiry",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "allow_email_reset",
+   "fieldtype": "Check",
+   "label": "Allow \"Forgot PIN\" by email",
+   "default": "1",
+   "description": "Sends a one-time link to the user's own email. The email is hidden from everyone except Salary Viewers (also in Email Queue). The alert addresses are told about every reset."
+  },
+  {
+   "fieldname": "reset_requires_password",
+   "fieldtype": "Check",
+   "label": "Ask for login password on reset",
+   "default": "1",
+   "depends_on": "allow_email_reset"
+  },
+  {
+   "fieldname": "reset_link_minutes",
+   "fieldtype": "Int",
+   "label": "Reset link valid (minutes)",
+   "default": "15",
+   "non_negative": 1,
+   "depends_on": "allow_email_reset"
+  },
+  {
+   "fieldname": "column_break_reset",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "pin_expiry_days",
+   "fieldtype": "Int",
+   "label": "PIN expires after (days)",
+   "default": "180",
+   "non_negative": 1,
+   "description": "0 = never. When expired, the user must choose a new PIN (different from the old one) before unlocking."
+  },
+  {
+   "fieldname": "expiry_reminder_days",
+   "fieldtype": "Int",
+   "label": "Email a reminder (days before expiry)",
+   "default": "7",
+   "non_negative": 1,
+   "description": "A second reminder goes 1 day before."
+  },
+  {
    "fieldname": "section_scope",
    "fieldtype": "Section Break",
    "label": "What is protected",
@@ -175,6 +223,13 @@
   "max_unlock_hours",
   "max_attempts",
   "lockout_minutes",
+  "section_reset",
+  "allow_email_reset",
+  "reset_requires_password",
+  "reset_link_minutes",
+  "column_break_reset",
+  "pin_expiry_days",
+  "expiry_reminder_days",
   "section_scope",
   "protected_doctypes",
   "column_break_scope",
@@ -190,7 +245,7 @@
   "column_break_alerts",
   "alert_on_administrator_login"
  ],
- "modified": "2026-12-09 14:00:00.000000",
+ "modified": "2026-12-09 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",

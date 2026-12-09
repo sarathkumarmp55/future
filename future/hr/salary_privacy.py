@@ -52,7 +52,13 @@ NEVER_VIEWER_ROLES = {
 }
 READ_PTYPES = {"read", "print", "email", "report", "export", "select"}
 # Documents that keep a copy of another document's data, and the field naming that document's type.
-SHADOW_DOCTYPES = {"Version": "ref_doctype", "Deleted Document": "deleted_doctype", "Communication": "reference_doctype"}
+SHADOW_DOCTYPES = {
+	"Version": "ref_doctype",
+	"Deleted Document": "deleted_doctype",
+	"Communication": "reference_doctype",
+	# PIN reset links are emailed; Email Queue keeps the message, so it must be hidden too.
+	"Email Queue": "reference_doctype",
+}
 OWN_DOCTYPES = {SETTINGS, PIN_DT, LOG_DT}
 WEAK_PINS = {"123456", "654321", "012345", "543210", "123123", "112233", "121212"}
 
@@ -100,6 +106,11 @@ def _load_settings():
 		unlock_minutes=cint(doc.unlock_minutes) or 15,
 		extend_while_active=cint(doc.extend_while_active),
 		max_unlock_hours=cint(doc.max_unlock_hours) or 4,
+		allow_email_reset=cint(doc.allow_email_reset),
+		reset_requires_password=cint(doc.reset_requires_password),
+		reset_link_minutes=cint(doc.reset_link_minutes) or 15,
+		pin_expiry_days=cint(doc.pin_expiry_days),
+		expiry_reminder_days=cint(doc.expiry_reminder_days),
 		max_attempts=cint(doc.max_attempts) or 5,
 		lockout_minutes=cint(doc.lockout_minutes) or 30,
 		block_console=cint(doc.block_system_console),
@@ -217,7 +228,7 @@ def has_permission(doc, ptype=None, user=None, debug=False):
 		_log_blocked(user, doctype, doc.name, f"{ptype or 'read'} blocked")
 		return False
 	field = SHADOW_DOCTYPES.get(doctype)
-	if field and doc.get(field) in settings.protected:
+	if field and doc.get(field) in _shadowed(settings):
 		return can_view_all(user)
 	if doctype == "Prepared Report" and doc.get("report_name") in settings.reports:
 		return can_view_all(user)
@@ -246,10 +257,10 @@ def query_conditions(user=None, doctype=None):
 			for parent in settings.children[doctype]
 		)
 	field = SHADOW_DOCTYPES.get(doctype)
-	if field and settings.protected:
+	if field:
 		if can_view_all(user):
 			return ""
-		names = ", ".join(_esc(d) for d in sorted(settings.protected))
+		names = ", ".join(_esc(d) for d in sorted(_shadowed(settings)))
 		return f"ifnull(`tab{doctype}`.`{field}`, '') not in ({names})"
 	if doctype == "Prepared Report" and settings.reports:
 		if can_view_all(user):
@@ -294,6 +305,11 @@ def on_trash(doc, method=None):
 			or (doctype == "Custom DocPerm" and doc.parent in _permission_guarded(settings)) \
 			or doctype in settings.locked:
 		_require_custodian(_("delete a {0}").format(doctype), doc)
+
+
+def _shadowed(settings):
+	"""Document types whose copies (versions, emails, ...) are hidden from non-custodians."""
+	return settings.protected | {PIN_DT}
 
 
 def _permission_guarded(settings):
@@ -507,6 +523,10 @@ def status():
 		"unlocked_until": (_unlock_state(user) or {}).get("until"),
 		"extend_while_active": settings.extend_while_active,
 		"unlock_minutes": settings.unlock_minutes,
+		"allow_email_reset": settings.allow_email_reset,
+		"reset_requires_password": settings.reset_requires_password,
+		"pin_expires_on": str(_expires_on(rec, settings) or "") or None,
+		"pin_expired": int(_pin_expired(rec, settings)),
 	}
 
 
@@ -515,15 +535,14 @@ def set_pin(pin, current_pin=None):
 	settings, doc = _viewer_record()
 	if _locked_out(doc):
 		return _result(False, _("Locked after wrong PINs. Try again after {0}.").format(doc.locked_until))
-	if doc.pin_set_on and not _verify(doc.user, current_pin):
+	changing = bool(doc.pin_set_on)
+	if changing and not _verify(doc.user, current_pin):
 		return _wrong_pin(doc, settings)
 	pin = _check_pin_format(pin)
-	update_password(doc.user, pin, doctype=PIN_DT, fieldname="pin")
-	doc.pin_set_on = now_datetime()
-	doc.failed_attempts = 0
-	doc.locked_until = None
-	_save_internal(doc)
-	log("PIN Set", PIN_DT, doc.name, alert=True)
+	if changing and pin == str(current_pin):
+		return _result(False, _("The new PIN must be different from the old one."))
+	_store_pin(doc, pin)
+	log("PIN Changed" if changing else "PIN Set", PIN_DT, doc.name, alert=True)
 	_start_unlock(doc.user, settings)
 	return _result(True, _("PIN saved. Salary figures are unlocked for {0} minutes.").format(settings.unlock_minutes))
 
@@ -537,6 +556,8 @@ def unlock(pin):
 		return _result(False, _("Locked after wrong PINs. Try again after {0}.").format(doc.locked_until))
 	if not _verify(doc.user, pin):
 		return _wrong_pin(doc, settings)
+	if _pin_expired(doc, settings):
+		return _result(False, _("Your PIN has expired. Choose a new one."))
 	if cint(doc.failed_attempts):
 		doc.failed_attempts = 0
 		_save_internal(doc)
@@ -552,6 +573,134 @@ def lock():
 	if get_settings():
 		log("Lock", PIN_DT, frappe.session.user)
 	return status()
+
+
+def _store_pin(doc, pin):
+	update_password(doc.user, pin, doctype=PIN_DT, fieldname="pin")
+	doc.pin_set_on = now_datetime()
+	doc.failed_attempts = 0
+	doc.locked_until = None
+	_save_internal(doc)
+
+
+def _expires_on(rec, settings):
+	if not rec or not rec.pin_set_on or not settings.pin_expiry_days:
+		return None
+	return add_to_date(get_datetime(rec.pin_set_on), days=settings.pin_expiry_days)
+
+
+def _pin_expired(rec, settings):
+	expires = _expires_on(rec, settings)
+	return bool(expires and expires <= now_datetime())
+
+
+def _reset_key(token):
+	import hashlib
+
+	return "salary_privacy:reset:" + hashlib.sha256(token.encode()).hexdigest()
+
+
+def _pin_email(user, subject, body):
+	"""Mail to the PIN owner. Tagged with Salary Access PIN so Email Queue hides it from non-custodians."""
+	frappe.sendmail(
+		recipients=[frappe.db.get_value("User", user, "email") or user],
+		subject=subject,
+		message=body,
+		reference_doctype=PIN_DT,
+		reference_name=user,
+		now=False,
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def request_pin_reset():
+	"""Forgot PIN: email the user a one-time link (the token is kept only as a hash)."""
+	settings, doc = _viewer_record()
+	if not settings.allow_email_reset:
+		frappe.throw(_("PIN reset by email is turned off. Ask another Salary Viewer to reset your PIN."))
+	counter = f"salary_privacy:reset_requests:{doc.user}"
+	count = cint(frappe.cache.get_value(counter))
+	if count >= 3:
+		return _result(False, _("Too many reset requests. Try again in an hour."))
+	frappe.cache.set_value(counter, count + 1, expires_in_sec=3600)
+	token = frappe.generate_hash(length=40)
+	frappe.cache.set_value(_reset_key(token), doc.user, expires_in_sec=settings.reset_link_minutes * 60)
+	link = frappe.utils.get_url(f"/app?salary_pin_reset={token}")
+	try:
+		_send_reset_email(doc, link, settings)
+	except frappe.OutgoingEmailError:
+		frappe.clear_last_message()
+		return _result(False, _("Email is not set up on this site. Ask another Salary Viewer to reset your PIN."))
+	log("PIN Reset Requested", PIN_DT, doc.name, alert=True)
+	return _result(True, _("A reset link was sent to your email. It is valid for {0} minutes.").format(settings.reset_link_minutes))
+
+
+def _send_reset_email(doc, link, settings):
+	_pin_email(
+		doc.user,
+		_("Reset your salary PIN"),
+		_("<p>You asked to reset your salary PIN on {0}.</p>"
+		  "<p><a href=\"{1}\">Set a new PIN</a> (valid for {2} minutes, works once, only while logged in as you).</p>"
+		  "<p>If you did not ask for this, tell your administrator.</p>").format(
+			frappe.utils.get_url(), link, settings.reset_link_minutes),
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def reset_pin_with_token(token, pin, password=None):
+	settings, doc = _viewer_record()
+	key = _reset_key(str(token or ""))
+	if not token or frappe.cache.get_value(key) != doc.user:
+		return _result(False, _("This reset link is invalid or has expired. Ask for a new one."))
+	if settings.reset_requires_password:
+		try:
+			check_password(doc.user, str(password or ""), delete_tracker_cache=False)
+		except frappe.AuthenticationError:
+			tries_key = key + ":tries"
+			tries = cint(frappe.cache.get_value(tries_key)) + 1
+			frappe.cache.set_value(tries_key, tries, expires_in_sec=settings.reset_link_minutes * 60)
+			log("Wrong PIN", PIN_DT, doc.name, "Wrong login password on PIN reset", alert=True)
+			if tries >= 3:
+				frappe.cache.delete_value(key)
+				return _result(False, _("Wrong login password 3 times. This reset link is cancelled."))
+			return _result(False, _("Wrong login password."))
+	pin = _check_pin_format(pin)
+	if doc.pin_set_on and _verify(doc.user, pin):
+		return _result(False, _("The new PIN must be different from the old one."))
+	frappe.cache.delete_value(key)
+	_store_pin(doc, pin)
+	log("PIN Reset", PIN_DT, doc.name, f"{doc.user} reset their PIN by email", alert=True)
+	_start_unlock(doc.user, settings)
+	return _result(True, _("New PIN saved. Salary figures are unlocked."))
+
+
+def send_expiry_reminders():
+	"""Daily: remind PIN owners N days and 1 day before their PIN expires."""
+	settings = get_settings()
+	if not settings or not settings.pin_expiry_days:
+		return
+	today = now_datetime().date()
+	for rec in frappe.get_all(PIN_DT, {"disabled": 0, "pin_set_on": ("is", "set")}, ["name", "user", "pin_set_on"]):
+		expires = _expires_on(rec, settings)
+		days_left = (expires.date() - today).days
+		if days_left not in {settings.expiry_reminder_days, 1}:
+			continue
+		try:
+			_send_expiry_email(rec, expires, days_left)
+		except frappe.OutgoingEmailError:
+			frappe.clear_last_message()
+			continue
+		log("PIN Expiry Reminder", PIN_DT, rec.name, f"Expires {expires.date()}", user=rec.user)
+
+
+def _send_expiry_email(rec, expires, days_left):
+	_pin_email(
+		rec.user,
+		_("Your salary PIN expires in {0} day(s)").format(days_left),
+		_("<p>Your salary PIN on {0} expires on {1}.</p><p>Open any salary document and use <b>Change salary PIN</b>, "
+		  "or you will be asked for a new PIN the next time you unlock.</p>").format(
+			frappe.utils.get_url(), frappe.utils.format_date(expires)),
+	)
 
 
 @frappe.whitelist(methods=["POST"])
