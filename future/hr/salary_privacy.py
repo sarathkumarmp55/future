@@ -536,6 +536,10 @@ def set_pin(pin, current_pin=None):
 	if _locked_out(doc):
 		return _result(False, _("Locked after wrong PINs. Try again after {0}.").format(doc.locked_until))
 	changing = bool(doc.pin_set_on)
+	if changing and not current_pin:
+		# A stale screen asked to "set" a PIN that already exists: nothing was verified, so this is
+		# not a wrong attempt. The browser switches to the unlock box from the returned status.
+		return _result(False, _("You already have a salary PIN. Enter it to unlock."))
 	if changing and not _verify(doc.user, current_pin):
 		return _wrong_pin(doc, settings)
 	pin = _check_pin_format(pin)

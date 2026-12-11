@@ -8,6 +8,11 @@ frappe.provide("future.salary_privacy");
 	let relock_timer = null;
 
 	sp.state = () => frappe.boot.salary_privacy || {};
+	sp.refresh = () =>
+		frappe.xcall(API + "status").then((status) => {
+			frappe.boot.salary_privacy = status;
+			return status;
+		});
 	sp.is_unlocked = () => {
 		const until = sp.state().unlocked_until;
 		return !!until && moment(until).isAfter(moment());
@@ -92,6 +97,11 @@ frappe.provide("future.salary_privacy");
 					if (!res.ok) {
 						d.fields_dict.pin && d.set_value("pin", "");
 						frappe.msgprint({ message: res.message, indicator: "red" });
+						if (mode === "set" && res.status.pin_set) {
+							d.hide();
+							setTimeout(() => sp.prompt("unlock", on_done), 300);
+							return;
+						}
 						if (mode === "unlock" && res.status.pin_expired) {
 							d.hide();
 							setTimeout(() => sp.prompt("expired", on_done), 300);
@@ -153,8 +163,12 @@ frappe.provide("future.salary_privacy");
 			});
 			return;
 		}
-		const reload = () => window.location.reload();
-		sp.prompt(!s.pin_set ? "set" : s.pin_expired ? "expired" : "unlock", reload);
+		// frappe.boot is cached per user on the server, so ask for the current PIN state first.
+		sp.refresh().then((fresh) => {
+			if (sp.is_unlocked() || !is_salary_route(frappe.get_route())) return;
+			const reload = () => window.location.reload();
+			sp.prompt(!fresh.pin_set ? "set" : fresh.pin_expired ? "expired" : "unlock", reload);
+		});
 	}
 
 	function check_reset_link() {
@@ -166,8 +180,10 @@ frappe.provide("future.salary_privacy");
 		sp.prompt("reset", null, token);
 	}
 
-	$(document).on("app_ready", () => {
-		const s = sp.state();
+	// Always ask the server: the cached boot may predate enabling salary privacy or setting a PIN.
+	$(document).on("app_ready", () => sp.refresh().then(start));
+
+	function start(s) {
 		if (!s.enabled) return;
 		(s.protected || []).forEach((doctype) =>
 			frappe.ui.form.on(doctype, "refresh", (frm) => {
@@ -180,5 +196,5 @@ frappe.provide("future.salary_privacy");
 		sp.schedule_relock();
 		check_reset_link();
 		check_route();
-	});
+	}
 })();
