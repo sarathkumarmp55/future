@@ -118,10 +118,11 @@ frappe.provide("future.salary_privacy");
 		d.onhide = () => (sp.dialog = null);
 		sp.dialog = d;
 		d.show();
+		// "one-time-code": Chrome ignores "off" and would offer the saved login password in the PIN box.
 		d.$wrapper
 			.find("input[type=password]")
 			.not("[data-fieldname=password]")
-			.attr({ inputmode: "numeric", maxlength: 6, autocomplete: "off" });
+			.attr({ inputmode: "numeric", maxlength: 6, autocomplete: "one-time-code" });
 		d.$wrapper.find(".salary-pin-forgot").on("click", (e) => {
 			e.preventDefault();
 			frappe.confirm(__("Email a PIN reset link to your own email address?"), () =>
