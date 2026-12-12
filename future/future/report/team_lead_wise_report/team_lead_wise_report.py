@@ -16,7 +16,9 @@ def execute(filters=None):
 	to_date = getdate(filters.get("to_date") or today)
 
 	if not is_team_lead(team_lead) and not is_lead_manager(frappe.session.user):
-		frappe.throw(_("{0} is not a Team Lead in Team Heirarchy").format(team_lead))
+		# Not an error (it filled the Error Log): ask for a Team Lead instead.
+		frappe.msgprint(_("Choose a Team Lead. {0} is not a Team Lead in Team Heirarchy.").format(team_lead), indicator="orange")
+		return [], []
 
 	lead_users = _get_lead_users(team_lead, filters.get("lead_users"))
 	counts = _get_counts([user.value for user in lead_users], from_date, to_date, today)

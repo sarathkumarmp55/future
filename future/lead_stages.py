@@ -27,6 +27,37 @@ STAGES = {
 }
 
 
+# Every Lead.status the app sets (lead.js call outcomes, hand-overs, admissions). Kept in the
+# Status field's options after each migrate; options added in Customize Form are kept as well.
+LEAD_STATUSES = (
+	"Lead", "New", "Contacted", "Interested", "Demo Scheduled", "Negotiation", "Follow-up",
+	"Payment Done", "Opportunity", "Qualified", "Manager Approval", "Set Reminder",
+	"Schedule Callback", "Disqualified", "Did Not Pick", "Reassign", "Invalid", "Won",
+	"Close Lead", "Lost", "Converted Student", "Payment Approval Pending",
+	"Discount Approval Pending", "Discount Approved",
+)
+
+
+def ensure_status_options():
+	"""Lead.status must offer every status the app sets, or saving such a lead fails with
+	'Status cannot be "Did Not Pick"'. Missing ones are appended; nothing is removed."""
+	from frappe.custom.doctype.property_setter.property_setter import (
+		make_property_setter,
+	)
+
+	current = all_statuses()
+	missing = [s for s in LEAD_STATUSES if s not in current]
+	used = frappe.db.sql_list("select distinct status from tabLead where ifnull(status, '') != ''")
+	missing += [s for s in used if s not in current and s not in missing]
+	if not missing:
+		return
+	make_property_setter(
+		"Lead", "status", "options", "\n".join(current + missing), "Small Text",
+		validate_fields_for_doctype=False, is_system_generated=True,
+	)
+	frappe.clear_cache(doctype="Lead")
+
+
 def all_statuses():
 	options = frappe.get_meta("Lead").get_field("status").options or ""
 	return [s for s in options.split("\n") if s.strip()]

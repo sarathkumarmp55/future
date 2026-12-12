@@ -226,18 +226,30 @@ def throttle_assignment_email(doc, method=None):
 	if recent < ASSIGN_EMAILS_PER_WINDOW:
 		return
 	doc.type = "Alert"  # still in the bell; "Alert" logs are never emailed by Frappe
-	frappe.enqueue(
-		"future.notifications.email_assignment_summary",
-		user=doc.for_user,
-		queue="short",
-		enqueue_after_commit=True,
-		job_id=f"future-assignment-summary-{doc.for_user}",
-		deduplicate=True,
-	)
+	schedule_assignment_summary(doc.for_user)
+
+
+def schedule_assignment_summary(user):
+	"""At most one pending summary job per user. A cache flag replaces RQ's deduplicate, which
+	raised InvalidJobOperation on stale job ids; a failure here must never block the assignment."""
+	flag = f"future:assignment_summary_queued:{user}"
+	if frappe.cache.get_value(flag):
+		return
+	try:
+		frappe.enqueue(
+			"future.notifications.email_assignment_summary",
+			user=user,
+			queue="short",
+			enqueue_after_commit=True,
+		)
+		frappe.cache.set_value(flag, 1, expires_in_sec=ASSIGN_WINDOW_MINUTES * 60)
+	except Exception:  # noqa: BLE001 - never block the assignment
+		frappe.log_error(f"Assignment summary for {user} not queued", reference_doctype="User")
 
 
 def email_assignment_summary(user):
 	"""One email listing the assignments that were kept out of email since the last summary."""
+	frappe.cache.delete_value(f"future:assignment_summary_queued:{user}")
 	key = f"future:assignment_summary:{user}"
 	last = frappe.cache.get_value(key) or frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-24)
 	rows = frappe.get_all(

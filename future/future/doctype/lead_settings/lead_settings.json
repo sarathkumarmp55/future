@@ -9,6 +9,8 @@
   "full_access_roles",
   "column_break_visibility",
   "uploader_role",
+  "section_bulk",
+  "bulk_assign_background_after",
   "section_sla",
   "sla_alerts",
   "first_call_hours",
@@ -46,6 +48,19 @@
    "options": "Role",
    "label": "Lead uploader role",
    "description": "Leave empty to use \"Lead Uploader\". People with this role (e.g. marketing) keep read-only access to the leads they uploaded after they are assigned, and see their own figures in the Lead Conversion by Uploader report."
+  },
+  {
+   "fieldname": "section_bulk",
+   "fieldtype": "Section Break",
+   "label": "Bulk Assign"
+  },
+  {
+   "fieldname": "bulk_assign_background_after",
+   "fieldtype": "Int",
+   "label": "Assign in Background Above (Records)",
+   "default": "20",
+   "non_negative": 1,
+   "description": "Bulk assigning more records than this runs in the background: one notification per person instead of one per record, and failed records are listed. 0 = always in the browser."
   },
   {
    "fieldname": "section_sla",
@@ -126,7 +141,7 @@
    "description": "Each salesperson, every day at 7:30."
   }
  ],
- "modified": "2026-12-02 12:00:00.000000",
+ "modified": "2026-12-12 20:53:53.004616",
  "modified_by": "Administrator",
  "module": "future",
  "name": "Lead Settings",
