@@ -47,7 +47,7 @@ def acknowledge(policy: str, app_version: str = "") -> dict:
 	if not row or not row.published:
 		frappe.throw(_("Policy not found."), frappe.DoesNotExistError)
 	if not frappe.db.exists("Policy Acknowledgement", {"policy": policy, "version": row.version, "user": user}):
-		frappe.get_doc(
+		ack = frappe.get_doc(
 			{
 				"doctype": "Policy Acknowledgement",
 				"policy": policy,
@@ -57,7 +57,11 @@ def acknowledge(policy: str, app_version: str = "") -> dict:
 				"acknowledged_on": now_datetime(),
 				"app_version": (app_version or "")[:140],
 			}
-		).insert(ignore_permissions=True)
+		)
+		try:
+			ack.insert(ignore_permissions=True)
+		except frappe.DuplicateEntryError:
+			pass  # a concurrent acknowledgement of the same version: already done
 	clear_pending_cache()
 	return {"pending": len(pending_policies())}
 

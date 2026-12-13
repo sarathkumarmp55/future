@@ -8,7 +8,7 @@ class HRPolicy(Document):
 		if self.is_new() or not self.published or not self.has_value_changed("policy_file"):
 			return
 		before = self.get_doc_before_save()
-		if before and before.policy_file and not self.has_value_changed("version"):
+		if before and not self.has_value_changed("version"):
 			self.version = (before.version or 1) + 1
 
 	def on_update(self):

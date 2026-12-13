@@ -5,6 +5,7 @@ import frappe
 from frappe import _
 
 from future.mobile.connect.context import get_settings
+from future.mobile.exceptions import PoliciesPending
 
 GATED_PREFIX = "future.mobile."
 EXEMPT_PREFIXES = (
@@ -14,13 +15,8 @@ EXEMPT_PREFIXES = (
 	"future.mobile.connect.policies.",
 	"future.mobile.api.v1.push.",
 )
-METHOD_PATHS = ("/api/method/", "/api/v2/method/")
-
-
-class PoliciesPending(frappe.PermissionError):
-	"""Mandatory policies are waiting for the employee's acknowledgement."""
-
-	http_status_code = 403
+# future.mobile functions that desk JS calls: the desk is never gated
+DESK_EXEMPT = frozenset({"future.mobile.connect.chain.decide_from_desk"})
 
 
 def requested_method() -> str:
@@ -29,15 +25,23 @@ def requested_method() -> str:
 	if cmd:
 		return str(cmd)
 	request = getattr(frappe.local, "request", None)
-	path = (getattr(request, "path", "") or "") if request else ""
-	for prefix in METHOD_PATHS:
-		if path.startswith(prefix):
-			return path[len(prefix) :].strip("/")
-	return ""
+	if not request:
+		return ""
+	try:
+		from frappe.api import API_URL_MAP
+
+		_, arguments = API_URL_MAP.bind_to_environ(request.environ).match()
+	except Exception:
+		return ""
+	return str(arguments.get("method") or "")
 
 
 def is_gated_method(method: str) -> bool:
-	return method.startswith(GATED_PREFIX) and not method.startswith(EXEMPT_PREFIXES)
+	return (
+		method.startswith(GATED_PREFIX)
+		and method not in DESK_EXEMPT
+		and not method.startswith(EXEMPT_PREFIXES)
+	)
 
 
 def pending_policies(user: str | None = None) -> list[str]:

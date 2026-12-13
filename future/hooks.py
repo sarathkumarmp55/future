@@ -494,10 +494,10 @@ override_whitelisted_methods = {
     "frappe.integrations.oauth2.authorize": "future.mobile.oauth.authorize",
     "frappe.integrations.oauth2.approve": "future.mobile.oauth.approve",
 }
-before_request = [
-    "future.hr.salary_privacy.before_request",
-    "future.mobile.connect.gate.before_request",
-]
+before_request = ["future.hr.salary_privacy.before_request"]
+# Runs inside validate_auth, after cookie, OAuth bearer, token and basic auth have set the user
+# (before_request runs while the user is still Guest for bearer/token calls).
+auth_hooks = ["future.mobile.connect.gate.before_request"]
 on_login = "future.hr.salary_privacy.on_login"
 boot_session = "future.hr.salary_privacy.boot_session"
 

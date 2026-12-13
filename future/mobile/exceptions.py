@@ -10,3 +10,9 @@ class SocialLoginNotAllowed(frappe.ValidationError):
 	is not this site's OAuth authorize URL for the mobile client."""
 
 	http_status_code = 417
+
+
+class PoliciesPending(frappe.PermissionError):
+	"""Mandatory HR policies are waiting for the employee's acknowledgement (the app reads exc_type)."""
+
+	http_status_code = 403

@@ -1,6 +1,6 @@
-from types import SimpleNamespace
-
 import frappe
+from werkzeug.test import Client, EnvironBuilder
+from werkzeug.wrappers import Request, Response
 from frappe.tests import IntegrationTestCase
 
 from future.mobile.connect import gate, policies
@@ -11,7 +11,8 @@ LEAVE_CALL = "future.mobile.api.v1.leave.balances"
 
 
 def _request(path):
-	frappe.local.request = SimpleNamespace(path=path)
+	"""A werkzeug request for `path` on the real router, so the gate resolves it like Frappe does."""
+	frappe.local.request = Request(EnvironBuilder(path=path).get_environ())
 	frappe.form_dict.pop("cmd", None)
 	gate.clear_pending_cache()
 
@@ -72,6 +73,7 @@ class TestConnectPolicies(IntegrationTestCase):
 		self.assertTrue(policies.list()[0]["acknowledged"])
 		# acknowledging twice is harmless
 		self.assertEqual(policies.acknowledge(self.policy.name), {"pending": 0})
+		self.assertEqual(frappe.db.count("Policy Acknowledgement"), 1)
 
 	def test_v2_path_and_cmd_resolved(self):
 		frappe.set_user(seed.EMPLOYEE_USER)
@@ -118,10 +120,10 @@ class TestConnectPolicies(IntegrationTestCase):
 		doc = frappe.get_doc("HR Policy", self.policy.name)
 		doc.policy_file = "/files/a.pdf"
 		doc.save()
-		self.assertEqual(doc.version, 1)  # first upload on a policy with no file
+		self.assertEqual(doc.version, 2)  # any change to the document re-gates, the first file included
 		doc.policy_file = "/files/b.pdf"
 		doc.save()
-		self.assertEqual(doc.version, 2)
+		self.assertEqual(doc.version, 3)
 
 	def test_non_mandatory_and_unpublished_never_block(self):
 		frappe.db.delete("HR Policy")
@@ -137,7 +139,8 @@ class TestConnectPolicies(IntegrationTestCase):
 		_call("frappe.desk.search.search_link")
 		_request("/app/todo")
 		gate.before_request()
-		_call("future.other.thing".replace("future.", "erpnext."))
+		_call("erpnext.some.module.method")
+		_call("future.mobile.connect.chain.decide_from_desk")
 
 	def test_users_without_employee_and_guest_pass(self):
 		frappe.set_user("Administrator")
@@ -169,6 +172,76 @@ class TestConnectPolicies(IntegrationTestCase):
 		self.assertFalse(frappe.has_permission("Policy Acknowledgement", "write", ack))
 		self.assertFalse(frappe.has_permission("Policy Acknowledgement", "delete", ack))
 		self.assertFalse(frappe.has_permission("Policy Acknowledgement", "create"))
+
+
+class TestGateThroughRealRequests(IntegrationTestCase):
+	"""The full pipeline (frappe.app.application: init_request, validate_auth, auth hooks)."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.seed = seed.run()
+		frappe.db.commit()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		frappe.db.delete("Policy Acknowledgement")
+		frappe.db.delete("HR Policy")
+		self.secret = frappe.generate_hash(length=20)
+		user = frappe.get_doc("User", seed.EMPLOYEE_USER)
+		user.api_key = user.api_key or frappe.generate_hash(length=15)
+		user.api_secret = self.secret
+		user.save(ignore_permissions=True)
+		self.auth = f"token {user.api_key}:{self.secret}"
+		self.policy = frappe.get_doc(
+			{"doctype": "HR Policy", "title": "E2E", "category": "Other", "mandatory": 1, "published": 1}
+		).insert(ignore_permissions=True)
+		frappe.db.commit()
+
+	def tearDown(self):
+		self._reconnect()
+		frappe.set_user("Administrator")
+		frappe.db.delete("Policy Acknowledgement")
+		frappe.db.delete("HR Policy")
+		frappe.db.commit()
+
+	def _reconnect(self):
+		site = self.site if hasattr(self, "site") else frappe.local.site
+		frappe.init(site, force=True)
+		frappe.connect()
+
+	def _get(self, path, method="GET"):
+		import frappe.app
+
+		site = frappe.local.site
+		frappe.app._site = site
+		client = Client(frappe.app.application, Response)
+		response = client.open(path, method=method, headers={"Authorization": self.auth})
+		self._reconnect()
+		return response
+
+	def test_gate_through_all_api_versions(self):
+		for prefix in ("/api/method/", "/api/v1/method/", "/api/v2/method/"):
+			res = self._get(prefix + LEAVE_CALL)
+			self.assertEqual(res.status_code, 403, prefix)
+			self.assertIn("PoliciesPending", res.get_data(as_text=True), prefix)
+
+	def test_exempt_endpoint_open_and_ack_unblocks(self):
+		res = self._get("/api/method/future.mobile.connect.policies.pending")
+		self.assertEqual(res.status_code, 200)
+		self.assertIn(self.policy.name, res.get_data(as_text=True))
+		res = self._get("/api/method/future.mobile.connect.policies.acknowledge?policy=" + self.policy.name, "POST")
+		self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+		for prefix in ("/api/method/", "/api/v1/method/", "/api/v2/method/"):
+			res = self._get(prefix + LEAVE_CALL)
+			self.assertNotIn("PoliciesPending", res.get_data(as_text=True), prefix)
+			self.assertNotEqual(res.status_code, 403, prefix)
+
+	def test_desk_and_other_apps_not_gated(self):
+		res = self._get("/api/method/future.mobile.connect.chain.decide_from_desk")
+		self.assertNotIn("PoliciesPending", res.get_data(as_text=True))
+		res = self._get("/api/method/frappe.auth.get_logged_user")
+		self.assertEqual(res.status_code, 200)
 
 
 class _noop:

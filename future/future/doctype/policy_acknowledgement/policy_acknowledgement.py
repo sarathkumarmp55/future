@@ -14,3 +14,7 @@ class PolicyAcknowledgement(Document):
 	def on_trash(self):
 		if frappe.session.user != "Administrator" and "System Manager" not in frappe.get_roles():
 			frappe.throw(_("Acknowledgements cannot be deleted."), frappe.PermissionError)
+
+
+def on_doctype_update():
+	frappe.db.add_unique("Policy Acknowledgement", ["policy", "version", "user"], "unique_policy_version_user")
