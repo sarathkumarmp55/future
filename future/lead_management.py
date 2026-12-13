@@ -425,6 +425,7 @@ def on_todo_update(doc, method=None):
 		return
 	if frappe.flags.future_handover:
 		return  # hand-overs set the fields themselves
+	_cancel_twin_assignments(doc)
 	if frappe.db.exists(
 		"ToDo",
 		{"reference_type": "Lead", "reference_name": doc.reference_name, "allocated_to": doc.allocated_to, "status": "Open"},
@@ -434,6 +435,70 @@ def on_todo_update(doc, method=None):
 	clear = {field: None for field in ROLE_FIELDS.values() if lead and lead.get(field) == doc.allocated_to}
 	if clear:
 		frappe.db.set_value("Lead", doc.reference_name, clear, update_modified=False)
+
+
+def _is_assignment_todo(description, lead):
+	"""ToDos made by assigning (Frappe's "Assignment for Lead X" or our hand-over), not follow-up tasks."""
+	text = frappe.utils.strip_html(description or "").strip()
+	return text in (_("Lead handed over to you"), _("Assignment for {0} {1}").format(_("Lead"), lead))
+
+
+def _cancel_twin_assignments(doc):
+	"""Removing someone's assignment cancels one ToDo; a second assignment ToDo for the same person
+	(e.g. "Lead handed over to you" next to "Assignment for Lead") would stay Open, keep them on the
+	lead and show up as a task nobody else can close. Cancel those twins too."""
+	if frappe.flags.future_cancelling_twins or not _is_assignment_todo(doc.description, doc.reference_name):
+		return
+	twins = frappe.get_all(
+		"ToDo",
+		filters={
+			"reference_type": "Lead",
+			"reference_name": doc.reference_name,
+			"allocated_to": doc.allocated_to,
+			"status": "Open",
+			"name": ["!=", doc.name],
+		},
+		fields=["name", "description"],
+	)
+	frappe.flags.future_cancelling_twins = True
+	try:
+		for twin in twins:
+			if _is_assignment_todo(twin.description, doc.reference_name):
+				todo = frappe.get_doc("ToDo", twin.name)
+				todo.status = "Cancelled"
+				todo.flags.ignore_permissions = True
+				todo.save()
+	finally:
+		frappe.flags.future_cancelling_twins = False
+
+
+@frappe.whitelist()
+def remove_assignment(doctype: str, name: str | int, assign_to: str):
+	"""Override of frappe.desk.form.assign_to.remove. Frappe cancels whichever open ToDo of that
+	person it finds first, which on a Lead can be a follow-up task while the assignment stays.
+	For Leads, cancel the assignment ToDo (its twin goes via _cancel_twin_assignments)."""
+	from frappe.desk.form import assign_to as frappe_assign
+
+	if doctype == "Lead":
+		for todo in frappe.get_all(
+			"ToDo",
+			filters={"reference_type": "Lead", "reference_name": name, "allocated_to": assign_to, "status": "Open"},
+			fields=["name", "description"],
+			order_by="creation asc",
+		):
+			if _is_assignment_todo(todo.description, name):
+				return frappe_assign.set_status(doctype, name, todo=todo.name, assign_to=assign_to, status="Cancelled")
+	return frappe_assign.remove(doctype, name, assign_to)
+
+
+@frappe.whitelist()
+def remove_multiple_assignments(doctype: str, names: str):
+	"""Override of frappe.desk.form.assign_to.remove_multiple (list view), using remove_assignment."""
+	from frappe.desk.form import assign_to as frappe_assign
+
+	for name in frappe.parse_json(names):
+		for assignment in frappe_assign.get({"doctype": doctype, "name": name}) or []:
+			remove_assignment(doctype, name, assignment.get("owner"))
 
 
 # ----------------------------------------------------------------------------- SLA and digest

@@ -38,9 +38,13 @@ function patch_assign_to_dialog_role_field() {
 
             frappe.call = function (opts) {
                 if (opts && opts.method === "frappe.desk.form.assign_to.add_multiple" && opts.args) {
+                    // Large batches are assigned in a background job (future.bulk_assign), which
+                    // applies the role itself once each ToDo exists.
+                    opts.args.custom_role = role;
                     const _callback = opts.callback;
                     opts.callback = function (r) {
-                        if (r && !r.exc && role && assign_to && assign_to.length) {
+                        const queued = r && r.message && r.message.queued;
+                        if (r && !r.exc && !queued && role && assign_to && assign_to.length) {
                             frappe.xcall("future.api.set_lead_assignment_role", {
                                 doctype: me.doctype,
                                 names: me.docname,

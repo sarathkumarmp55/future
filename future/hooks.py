@@ -341,6 +341,8 @@ override_whitelisted_methods = {
     "frappe.desk.doctype.system_console.system_console.execute_code": "future.hr.salary_privacy.console_execute",
     "frappe.desk.doctype.system_console.system_console.show_processlist": "future.hr.salary_privacy.console_processlist",
     "frappe.desk.form.assign_to.add_multiple": "future.bulk_assign.add_multiple",
+    "frappe.desk.form.assign_to.remove": "future.lead_management.remove_assignment",
+    "frappe.desk.form.assign_to.remove_multiple": "future.lead_management.remove_multiple_assignments",
 }
 before_request = ["future.hr.salary_privacy.before_request"]
 on_login = "future.hr.salary_privacy.on_login"

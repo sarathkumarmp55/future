@@ -60,7 +60,9 @@ def add_multiple(args: dict[str, Any] | None = None):
 		alert=True,
 		indicator="blue",
 	)
-	return {}
+	# The Assign To dialog's role step (assign_role_patch.js) must not run before this job: it would
+	# create a second open ToDo for the same person. The job does that step itself (see run).
+	return {"queued": True}
 
 
 def run(args, names, user):
@@ -80,6 +82,7 @@ def run(args, names, user):
 			frappe.db.savepoint("future_bulk_assign")
 			try:
 				assign_to.add(dict(args, name=name))
+				_apply_role(doctype, name, args)
 			except Exception as e:  # noqa: BLE001 - report the record, carry on with the rest
 				frappe.db.rollback(save_point="future_bulk_assign")
 				failed.append((name, frappe.utils.strip_html(str(e)) or e.__class__.__name__))
@@ -93,6 +96,18 @@ def run(args, names, user):
 
 	_notify_assignees(doctype, names, assigned, user)
 	_notify_actor(doctype, names, assigned, failed, user)
+
+
+def _apply_role(doctype, name, args):
+	"""The Assign To dialog's Role (Lead User / Team Lead / Lead Manager), applied after the ToDo
+	exists, exactly as future.api.set_lead_assignment_role does for small batches."""
+	role = args.get("custom_role")
+	if not role:
+		return
+	from future.api import set_lead_assignment_role
+
+	for assignee in frappe.parse_json(args.get("assign_to")) or []:
+		set_lead_assignment_role(doctype, [name], assignee, role)
 
 
 def _notify_assignees(doctype, names, assigned, user):
