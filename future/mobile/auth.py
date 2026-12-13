@@ -13,7 +13,10 @@ from frappe.oauth import get_url_delimiter
 from frappe.utils import add_to_date, now_datetime
 
 CLIENT_APP_NAME = "Future Connect"
-DEFAULT_REDIRECT_URI = "com.crenya.hr://oauth"
+DEFAULT_REDIRECT_URI = "in.edfuture.hr://oauth"
+# The scheme of the app this API was ported from: removed from the client, as nothing uses it here
+# and a registered custom scheme another app could claim is a code-interception risk.
+LEGACY_REDIRECT_URIS = ("com.crenya.hr://oauth",)
 
 
 def get_oauth_client_id() -> str | None:
@@ -69,7 +72,7 @@ def ensure_oauth_client() -> str:
 	# Frappe's OAuth validator splits redirect_uris on get_url_delimiter() (a space), so the
 	# field is space-joined. Any whitespace is read as a separator, which also normalises a
 	# newline-joined value an earlier hr_api wrote. Other URIs an admin added are kept.
-	uris = (client.redirect_uris or "").split()
+	uris = [uri for uri in (client.redirect_uris or "").split() if uri not in LEGACY_REDIRECT_URIS]
 	if DEFAULT_REDIRECT_URI not in uris:
 		uris.append(DEFAULT_REDIRECT_URI)
 	redirect_uris = get_url_delimiter().join(uris)

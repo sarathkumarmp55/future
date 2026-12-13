@@ -7,6 +7,7 @@ from frappe.utils import add_to_date, now_datetime
 from future.mobile.auth import (
 	CLIENT_APP_NAME,
 	DEFAULT_REDIRECT_URI,
+	LEGACY_REDIRECT_URIS,
 	ensure_oauth_client,
 	ensure_refresh_token_index,
 	expire_idle_mobile_tokens,
@@ -93,7 +94,7 @@ class TestOAuthClient(IntegrationTestCase):
 		client = frappe.get_doc("OAuth Client", first)
 		self.assertEqual(client.client_id, first)
 		self.assertEqual(client.scopes, "all")
-		self.assertEqual(client.default_redirect_uri, "com.crenya.hr://oauth")
+		self.assertEqual(client.default_redirect_uri, "in.edfuture.hr://oauth")
 		self.assertEqual(client.grant_type, "Authorization Code")
 		self.assertEqual(client.response_type, "Code")
 		self.assertEqual(client.skip_authorization, int(social_login_enabled()))
@@ -115,7 +116,7 @@ class TestOAuthClient(IntegrationTestCase):
 	def test_ensure_oauth_client_updates_existing(self):
 		frappe.db.savepoint("updates_existing")
 		self.addCleanup(frappe.db.rollback, save_point="updates_existing")
-		_social_key("crenya IdP Update", 1)
+		_social_key("Test IdP Update", 1)
 		frappe.db.set_value(
 			"OAuth Client",
 			self.client_id,
@@ -133,6 +134,21 @@ class TestOAuthClient(IntegrationTestCase):
 		self.assertEqual(client.response_type, "Code")
 		# Space-joined: Frappe's OAuth validator splits redirect_uris on get_url_delimiter() (" ").
 		self.assertEqual(client.redirect_uris, f"https://x.example/cb {DEFAULT_REDIRECT_URI}")
+
+	def test_ensure_oauth_client_drops_the_legacy_redirect_uri(self):
+		"""The ported app's old scheme goes; an admin's own URI stays."""
+		frappe.db.savepoint("legacy_uri")
+		self.addCleanup(frappe.db.rollback, save_point="legacy_uri")
+		frappe.db.set_value(
+			"OAuth Client",
+			self.client_id,
+			"redirect_uris",
+			f"{LEGACY_REDIRECT_URIS[0]} https://x.example/cb",
+		)
+		ensure_oauth_client()
+		client = frappe.get_doc("OAuth Client", self.client_id)
+		self.assertEqual(client.redirect_uris, f"https://x.example/cb {DEFAULT_REDIRECT_URI}")
+		self.assertEqual(client.default_redirect_uri, "in.edfuture.hr://oauth")
 
 	def test_ensure_oauth_client_normalises_newline_joined_uris(self):
 		"""A value joined with newlines (as an earlier hr_api wrote it) is rewritten space-joined."""
@@ -170,14 +186,14 @@ class TestOAuthClient(IntegrationTestCase):
 		self._without_enabled_keys()
 		self.assertFalse(social_login_enabled())
 		self.assertEqual(self._consent_skipped(), 0)
-		_social_key("crenya IdP Disabled", 0)
+		_social_key("Test IdP Disabled", 0)
 		self.assertEqual(self._consent_skipped(), 0)
 
 	def test_enabling_a_key_skips_consent_and_disabling_the_last_restores_it(self):
 		self._without_enabled_keys()
-		first = _social_key("crenya IdP One", 1)
+		first = _social_key("Test IdP One", 1)
 		self.assertEqual(self._consent_skipped(), 1)
-		second = _social_key("crenya IdP Two", 1)
+		second = _social_key("Test IdP Two", 1)
 		first.enable_social_login = 0
 		first.save(ignore_permissions=True)
 		self.assertEqual(self._consent_skipped(), 1)  # the second is still enabled
@@ -190,7 +206,7 @@ class TestOAuthClient(IntegrationTestCase):
 
 	def test_deleting_the_last_enabled_key_restores_consent(self):
 		self._without_enabled_keys()
-		key = _social_key("crenya IdP Gone", 1)
+		key = _social_key("Test IdP Gone", 1)
 		self.assertEqual(self._consent_skipped(), 1)
 		frappe.delete_doc("Social Login Key", key.name, force=True, ignore_permissions=True)
 		self.assertEqual(self._consent_skipped(), 0)
@@ -201,7 +217,7 @@ class TestOAuthClient(IntegrationTestCase):
 		frappe.db.set_value("OAuth Client", self.client_id, "skip_authorization", 1)
 		ensure_oauth_client()
 		self.assertEqual(self._consent_skipped(), 0)
-		_social_key("crenya IdP Sync", 1)
+		_social_key("Test IdP Sync", 1)
 		frappe.db.set_value("OAuth Client", self.client_id, "skip_authorization", 0)
 		ensure_oauth_client()
 		self.assertEqual(self._consent_skipped(), 1)

@@ -62,7 +62,7 @@ class TestSocialLoginUrl(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		frappe.db.savepoint("social_login")
 		self.addCleanup(frappe.db.rollback, save_point="social_login")
-		self.provider = self._social_key("crenya IdP Test", 1).name
+		self.provider = self._social_key("Test IdP Test", 1).name
 		frappe.set_user("Guest")
 
 	def tearDown(self):
@@ -181,7 +181,7 @@ class TestSocialLoginUrl(IntegrationTestCase):
 
 	def test_refuses_other_redirect_uri(self):
 		self.assertRefused(self.provider, self._authorize_url(redirect_uri="https://evil.example/cb"))
-		self.assertRefused(self.provider, self._authorize_url(redirect_uri="com.crenya.hr://oauth/x"))
+		self.assertRefused(self.provider, self._authorize_url(redirect_uri="in.edfuture.hr://oauth/x"))
 		self.assertRefused(self.provider, self._authorize_url(redirect_uri=None))
 
 	def test_refuses_other_response_type(self):
@@ -227,7 +227,7 @@ class TestSocialLoginUrl(IntegrationTestCase):
 
 	def test_refuses_disabled_provider(self):
 		frappe.set_user("Administrator")
-		disabled = self._social_key("crenya IdP Off", 0).name
+		disabled = self._social_key("Test IdP Off", 0).name
 		frappe.set_user("Guest")
 		self.assertRefused(disabled, self._authorize_url())
 
@@ -298,14 +298,14 @@ class TestAuthorizationCodeFlow(IntegrationTestCase):
 			frappe.get_doc(
 				{
 					"doctype": SOCIAL_KEY,
-					"provider_name": "crenya IdP Flow",
+					"provider_name": "Test IdP Flow",
 					"social_login_provider": "Custom",
 					"enable_social_login": 1,
 					"client_id": "test-client-id",
 					"client_secret": "test-client-secret",
 					"authorize_url": IDP_AUTHORIZE,
 					"access_token_url": "https://idp.example/token",
-					"redirect_url": "/api/method/frappe.integrations.oauth2_logins.custom/crenya_idp_flow",
+					"redirect_url": "/api/method/frappe.integrations.oauth2_logins.custom/test_idp_flow",
 				}
 			)
 			.insert(ignore_permissions=True)

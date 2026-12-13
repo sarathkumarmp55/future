@@ -1,4 +1,4 @@
-"""Client for the crenya push relay (Plan 5 R2-R5; the relay is ~/crenya-push-relay).
+"""Client for the Future Connect push relay (Plan 5 R2-R5; the relay is ~/crenya-push-relay).
 
 Every request is signed with the site's HMAC key: headers X-Crenya-Site, X-Crenya-Timestamp (unix
 seconds, canonical decimal) and X-Crenya-Signature "v1=<hex>" over

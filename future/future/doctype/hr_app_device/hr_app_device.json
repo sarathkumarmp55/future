@@ -2,7 +2,7 @@
  "actions": [],
  "autoname": "field:device_id",
  "creation": "2026-10-07 12:00:00.000000",
- "description": "App installs registered for push notifications. Rows are managed by the crenya HR app; delete a row to stop pushes to that install until it registers again.",
+ "description": "App installs registered for push notifications. Rows are managed by the Future Connect app; delete a row to stop pushes to that install until it registers again.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [

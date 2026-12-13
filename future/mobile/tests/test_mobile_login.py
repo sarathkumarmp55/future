@@ -33,7 +33,7 @@ SETTINGS_FIELDS = (
 
 
 def _refuse_employee_on_login(login_manager=None):
-	"""A stand-in for another app's on_login hook (e.g. crenya_pos_api.refuse_login)."""
+	"""A stand-in for another app's on_login hook (e.g. another_app.refuse_login)."""
 	if login_manager.user == seed.EMPLOYEE_USER:
 		raise frappe.AuthenticationError("A device user has no password login")
 

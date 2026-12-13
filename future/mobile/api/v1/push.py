@@ -1,4 +1,4 @@
-"""Push registration for the crenya HR app (Plan 5 R8, R9).
+"""Push registration for the Future Connect app (Plan 5 R8, R9).
 
 register binds an install (device_id) to the session user and to the OAuth session it signed in
 with; unregister removes the session user's own row. The FCM token never reaches the database or
@@ -28,7 +28,7 @@ DEVICE_ID_RE = re.compile(r"[0-9a-f]{32}")
 PLATFORMS = ("ios", "android")
 MAX_TOKEN_LENGTH = 4096
 MAX_APP_VERSION_LENGTH = 32
-RELAY_ERROR_TITLE = "crenya HR push relay"
+RELAY_ERROR_TITLE = "Future Connect push relay"
 # Seals per user per hour (the relay's own seal limit is per site: one user must not spend it).
 SEAL_BUDGET = 10
 SEAL_BUDGET_WINDOW = 3600
@@ -126,7 +126,9 @@ def _lock_session(user: str) -> str:
 			for_update=True,
 		)
 	):
-		frappe.throw(_("Sign in from the crenyaHR app to receive notifications."), frappe.PermissionError)
+		frappe.throw(
+			_("Sign in from the Future Connect app to receive notifications."), frappe.PermissionError
+		)
 	return sha256_hex(access_token)
 
 

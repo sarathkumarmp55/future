@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Plan 5 final review M10: run hr_api's relay contract test (test_relay_contract) against a real
-# crenya push relay and its fake FCM server, both started here on localhost and stopped on exit.
+# push relay and its fake FCM server, both started here on localhost and stopped on exit.
 #
 #   future/mobile/tests/run_relay_contract.sh <relay checkout> [site]
 #

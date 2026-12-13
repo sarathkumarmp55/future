@@ -626,7 +626,7 @@ class TestPushSender(IntegrationTestCase):
 		new = self._error_logs() - before
 		self.assertEqual(len(new), 1)
 		log = frappe.get_doc("Error Log", new.pop())
-		self.assertEqual(log.method, "crenya HR push delivery")
+		self.assertEqual(log.method, "Future Connect push delivery")
 		self.assertEqual(log.error, "relay /v1/send: HTTP 503")
 		self.assertEqual((log.reference_doctype, log.reference_name), (PWA, calls[0]["notification"]))
 		# The device stays: a relay outage says nothing about it.
@@ -645,7 +645,7 @@ class TestPushSender(IntegrationTestCase):
 		new = self._error_logs() - before
 		self.assertEqual(len(new), 1)
 		log = frappe.get_doc("Error Log", new.pop())
-		self.assertEqual(log.method, "crenya HR push not queued")
+		self.assertEqual(log.method, "Future Connect push not queued")
 		self.assertEqual(log.reference_name, self._notification(name, EMPLOYEE_USER))
 
 	def test_announcement_push(self):
@@ -664,7 +664,9 @@ class TestPushSender(IntegrationTestCase):
 			).insert(ignore_permissions=True)
 		self.assertEqual(len(calls), 1)
 		(send,) = relay.sends
-		self.assertEqual((send["title"], send["body"]), ("New announcement", "Open crenyaHR to read it."))
+		self.assertEqual(
+			(send["title"], send["body"]), ("New announcement", "Open Future Connect to read it.")
+		)
 		self.assertEqual(
 			{k: send["data"][k] for k in ("event", "kind", "doc")},
 			{"event": "announcement", "kind": "", "doc": ""},

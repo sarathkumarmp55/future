@@ -33,7 +33,7 @@ TOKEN = "OAuth Bearer Token"
 KEY = "ab" * 32
 DEVICE_A = "a" * 32
 DEVICE_B = "b" * 32
-RELAY_ERROR_TITLE = "crenya HR push relay"
+RELAY_ERROR_TITLE = "Future Connect push relay"
 # A raw FCM token whose variable names in these tests never contain "token" or "key" (frappe's
 # traceback redacts locals by those names, which would hide a leak).
 RAW_FCM = "fcm-raw-5e1f0c2a9d7b4436"
@@ -441,12 +441,12 @@ class TestPushDevices(IntegrationTestCase):
 		with FakeRelay():
 			# A cookie session: no Authorization header.
 			with self.assertRaisesRegex(
-				frappe.PermissionError, "^Sign in from the crenyaHR app to receive notifications.$"
+				frappe.PermissionError, "^Sign in from the Future Connect app to receive notifications.$"
 			):
 				push.register(device_id=DEVICE_A, platform="ios", token="tok-1")
 			frappe.local.lang = "ar"
 			with self.assertRaisesRegex(
-				frappe.PermissionError, "^سجّل الدخول من تطبيق crenyaHR لتلقي الإشعارات.$"
+				frappe.PermissionError, "^سجّل الدخول من تطبيق Future Connect لتلقي الإشعارات.$"
 			):
 				push.register(device_id=DEVICE_A, platform="ios", token="tok-1")
 			frappe.local.lang = "en"

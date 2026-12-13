@@ -52,26 +52,26 @@
    "fieldname": "push_section",
    "fieldtype": "Section Break",
    "label": "Push",
-   "description": "The crenya push relay that delivers notifications to the app. Set all three fields, or none to turn push notifications off."
+   "description": "The Future Connect push relay that delivers notifications to the app. Set all three fields, or none to turn push notifications off."
   },
   {
    "fieldname": "push_relay_url",
    "fieldtype": "Data",
    "label": "Push Relay URL",
-   "description": "For example https://push.crenya.com. Must use HTTPS."
+   "description": "For example https://push.example.com. Must use HTTPS."
   },
   {
    "fieldname": "push_site_id",
    "fieldtype": "Data",
    "label": "Push Site ID",
-   "description": "This site's ID at the relay, as given by crenya."
+   "description": "This site's ID at the relay, as given by the push relay operator."
   },
   {
    "fieldname": "push_site_key",
    "fieldtype": "Password",
    "label": "Push Site Key",
    "length": 64,
-   "description": "This site's relay key: 64 hexadecimal characters, as given by crenya."
+   "description": "This site's relay key: 64 hexadecimal characters, as given by the push relay operator."
   }
  ],
  "issingle": 1,

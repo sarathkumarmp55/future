@@ -34,7 +34,7 @@ COPY_EN = {
 	"New announcement",
 	"Notification",
 	"Tap to see the details.",
-	"Open crenyaHR to read it.",
+	"Open Future Connect to read it.",
 	"You have a new notification.",
 }
 COPY_AR = {
@@ -53,7 +53,7 @@ COPY_AR = {
 	"إعلان جديد",
 	"إشعار",
 	"اضغط لعرض التفاصيل.",
-	"افتح crenyaHR لقراءته.",
+	"افتح Future Connect لقراءته.",
 	"لديك إشعار جديد.",
 }
 FSI, PDI = "\u2068", "\u2069"
@@ -314,7 +314,7 @@ class TestNotificationsApi(IntegrationTestCase):
 		)
 		self.assertEqual(
 			render.lock_screen({"hr_api_event": "announcement"}, "en"),
-			{"title": "New announcement", "body": "Open crenyaHR to read it."},
+			{"title": "New announcement", "body": "Open Future Connect to read it."},
 		)
 
 	def test_read_own(self):

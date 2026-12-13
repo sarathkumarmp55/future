@@ -30,7 +30,9 @@ def site_info() -> dict:
 
 	company = frappe.db.get_default("company")
 	if not company:
-		frappe.throw(_("This company hasn't finished setting up crenyaHR."), exc=MobileSignInNotConfigured)
+		frappe.throw(
+			_("This company hasn't finished setting up Future Connect."), exc=MobileSignInNotConfigured
+		)
 	logo = frappe.db.get_value("Company", company, "company_logo")
 	settings = "HR App Settings"
 	return {
@@ -103,7 +105,7 @@ _normalised_login_key = normalised_login_key("login")
 @rate_limit(limit=ACCOUNT_PROBE_IP_LIMIT, seconds=ACCOUNT_PROBE_WINDOW)
 @rate_limit(key=ACCOUNT_PROBE_KEY_FIELD, limit=ACCOUNT_PROBE_LOGIN_LIMIT, seconds=ACCOUNT_PROBE_WINDOW)
 def account_exists(login: str | None = None) -> dict:
-	"""Whether [login] can sign in here: the app asks every crenyaHR server this before it
+	"""Whether [login] can sign in here: the app asks every Future Connect server this before it
 	sends the password to the one that answers yes.
 
 	True for an enabled User found the way Frappe's password login finds one (name/email,

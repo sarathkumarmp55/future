@@ -69,7 +69,10 @@ def lock_screen(row: dict, lang: str) -> dict:
 	if event in REQUEST_EVENTS:
 		return {"title": _title(event, kind, lang), "body": _("Tap to see the details.", lang=lang)}
 	if event == "announcement":
-		return {"title": _("New announcement", lang=lang), "body": _("Open crenyaHR to read it.", lang=lang)}
+		return {
+			"title": _("New announcement", lang=lang),
+			"body": _("Open Future Connect to read it.", lang=lang),
+		}
 	return {"title": _("Notification", lang=lang), "body": _("You have a new notification.", lang=lang)}
 
 

@@ -48,8 +48,8 @@ MAX_DATA_VALUE = 200
 COLLAPSE_KEY_RE = re.compile(r"[A-Za-z0-9:_.\-]{1,64}")
 PRUNED_STATUSES = ("unregistered", "invalid")
 RESEAL_STATUS = "reseal"
-DELIVERY_ERROR_TITLE = "crenya HR push delivery"
-ENQUEUE_ERROR_TITLE = "crenya HR push not queued"
+DELIVERY_ERROR_TITLE = "Future Connect push delivery"
+ENQUEUE_ERROR_TITLE = "Future Connect push not queued"
 # Delivery jobs go to `default`: `short` is Frappe's own (and a retry may wait a few seconds).
 DELIVER_QUEUE = "default"
 MAX_ATTEMPTS = 3
