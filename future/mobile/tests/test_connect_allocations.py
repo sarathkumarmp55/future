@@ -266,6 +266,14 @@ class TestCompOffValidity(IntegrationTestCase):
 		self._job("2027-02-19")
 		self.assertEqual(self._balance("2027-02-19"), 0)
 
+	def test_cancel_after_expiry_blocked(self):
+		first, _second = self._two()
+		self._job("2027-02-05")
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			first.reload().cancel()
+		self.assertIn("already expired and cannot be cancelled", str(ctx.exception))
+		self.assertEqual(self._balance("2027-02-10"), 1)
+
 	def test_leave_is_taken_from_earliest_expiring_first(self):
 		self._two()
 		self._take("2027-01-10")

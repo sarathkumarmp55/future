@@ -80,6 +80,7 @@ doc_events = {
     "Compensatory Leave Request": {
         "before_submit": "future.mobile.connect.allocations.remember_comp_off",
         "on_submit": "future.mobile.connect.allocations.apply_comp_off_expiry",
+        "before_cancel": "future.mobile.connect.allocations.block_cancel_after_expiry",
     },
     "Leave Allocation": {"validate": "future.mobile.connect.allocations.set_comp_off_expiry"},
     "Program Enrollment": {
