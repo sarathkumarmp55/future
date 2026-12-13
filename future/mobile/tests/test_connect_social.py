@@ -1,0 +1,205 @@
+from io import BytesIO
+
+import frappe
+from frappe.tests import IntegrationTestCase
+from PIL import Image
+
+from future.mobile.connect import social
+from future.mobile.connect.context import clear_settings_cache
+from future.mobile.tests import seed
+
+HRM_USER = "social-hrm@alnoor.test"
+SETTINGS = "Future Connect Settings"
+
+
+def _png(size=(8, 8)) -> bytes:
+	out = BytesIO()
+	Image.new("RGB", size, (200, 30, 30)).save(out, format="PNG")
+	return out.getvalue()
+
+
+class TestConnectSocial(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.seed = seed.run()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.saved = {
+			k: frappe.db.get_single_value(SETTINGS, k) for k in ("post_moderation", "post_image_max_mb")
+		}
+		frappe.db.set_single_value(SETTINGS, {"post_moderation": 1, "post_image_max_mb": 5})
+		clear_settings_cache()
+		self._clean()
+		if not frappe.db.exists("User", HRM_USER):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": HRM_USER,
+					"first_name": "Social",
+					"send_welcome_email": 0,
+					"roles": [{"role": "HR Manager"}],
+				}
+			).insert(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		self._clean()
+		frappe.db.set_single_value(SETTINGS, self.saved)
+		clear_settings_cache()
+
+	def _clean(self):
+		for dt in ("Social Post Like", "Social Post Comment", "Social Post Report", "Social Post"):
+			frappe.db.delete(dt)
+		frappe.db.delete("File", {"attached_to_doctype": "Social Post"})
+		frappe.db.delete("PWA Notification", {"reference_document_type": "Social Post"})
+
+	def _post(self, content="Hello team", user=seed.EMPLOYEE_USER, approve=True, raw=None):
+		frappe.set_user(user)
+		post = social.create_post(content, raw)
+		frappe.set_user("Administrator")
+		if approve:
+			frappe.get_doc("Social Post", post["name"]).approve()
+		return post["name"]
+
+	def test_post_pending_until_hr_approves(self):
+		frappe.set_user(seed.EMPLOYEE_USER)
+		post = social.create_post("Hi all")
+		frappe.set_user("Administrator")
+		self.assertEqual(post["status"], "Pending")
+		self.assertTrue(
+			frappe.db.exists("PWA Notification", {"to_user": HRM_USER, "reference_document_name": post["name"]})
+		)
+		doc = frappe.get_doc("Social Post", post["name"])
+		doc.approve()
+		doc.reload()
+		self.assertEqual((doc.status, doc.approved_by), ("Approved", "Administrator"))
+		self.assertTrue(
+			frappe.db.exists(
+				"PWA Notification", {"to_user": seed.EMPLOYEE_USER, "reference_document_name": post["name"]}
+			)
+		)
+
+	def test_moderation_off_publishes_at_once(self):
+		frappe.db.set_single_value(SETTINGS, "post_moderation", 0)
+		clear_settings_cache()
+		frappe.set_user(seed.EMPLOYEE_USER)
+		self.assertEqual(social.create_post("Live")["status"], "Approved")
+
+	def test_reject_needs_reason_and_notifies(self):
+		name = self._post(approve=False)
+		doc = frappe.get_doc("Social Post", name)
+		with self.assertRaises(frappe.ValidationError):
+			doc.reject("  ")
+		doc.reload()
+		doc.reject("Off topic")
+		self.assertEqual(frappe.db.get_value("Social Post", name, "status"), "Rejected")
+		self.assertTrue(
+			frappe.db.exists("PWA Notification", {"to_user": seed.EMPLOYEE_USER, "message": ("like", "%rejected%")})
+		)
+
+	def test_feed_only_approved(self):
+		pending = self._post("Pending one", approve=False)
+		approved = self._post("Approved one")
+		frappe.set_user(seed.MANAGER_USER)
+		names = [p["name"] for p in social.feed()]
+		self.assertIn(approved, names)
+		self.assertNotIn(pending, names)
+		self.assertEqual([p["name"] for p in social.slider()], [approved])
+		self.assertEqual(social.feed(kind="birthday"), [])
+		self.assertEqual(social.feed(kind="events"), [])
+		with self.assertRaises(frappe.PermissionError):
+			social.image(pending)
+
+	def test_events_kind(self):
+		name = self._post("Offsite")
+		frappe.db.set_value("Social Post", name, "post_type", "Event")
+		frappe.set_user(seed.MANAGER_USER)
+		self.assertEqual([p["name"] for p in social.feed(kind="events")], [name])
+
+	def test_like_toggles_count(self):
+		name = self._post()
+		frappe.set_user(seed.MANAGER_USER)
+		self.assertEqual(social.like(name), {"liked": True, "like_count": 1})
+		self.assertTrue(social.feed()[0]["liked"])
+		self.assertEqual(social.like(name), {"liked": False, "like_count": 0})
+		self.assertEqual(frappe.db.get_value("Social Post", name, "like_count"), 0)
+
+	def test_reactions_need_approved_post(self):
+		name = self._post(approve=False)
+		frappe.set_user(seed.MANAGER_USER)
+		for call in (lambda: social.like(name), lambda: social.comment(name, "x"), lambda: social.report(name, "x")):
+			with self.assertRaises(frappe.DoesNotExistError):
+				call()
+
+	def test_comment_limits_and_count(self):
+		name = self._post()
+		frappe.set_user(seed.MANAGER_USER)
+		with self.assertRaises(frappe.ValidationError):
+			social.comment(name, "x" * 1001)
+		social.comment(name, "x" * 1000)
+		self.assertEqual(frappe.db.get_value("Social Post", name, "comment_count"), 1)
+		with self.assertRaises(frappe.ValidationError):
+			social.create_post("y" * 2001)
+
+	def test_comment_delete_rights(self):
+		name = self._post()
+		frappe.set_user(seed.MANAGER_USER)
+		c = social.comment(name, "nice")["name"]
+		frappe.set_user(seed.HR_USER)  # neither author nor post owner nor HR Manager
+		with self.assertRaises(frappe.PermissionError):
+			social.delete_comment(c)
+		frappe.set_user(seed.EMPLOYEE_USER)  # the post's owner
+		self.assertEqual(social.delete_comment(c), {"comment_count": 0})
+		self.assertEqual(frappe.db.get_value("Social Post Comment", c, "deleted"), 1)
+		self.assertEqual(social.comments(name), [])
+		frappe.set_user(seed.MANAGER_USER)  # the author deletes theirs
+		c2 = social.comment(name, "again")["name"]
+		self.assertEqual(social.delete_comment(c2), {"comment_count": 0})
+
+	def test_report_once(self):
+		name = self._post()
+		frappe.set_user(seed.MANAGER_USER)
+		social.report(name, "spam")
+		social.report(name, "spam again")
+		self.assertEqual(frappe.db.count("Social Post Report", {"post": name}), 1)
+
+	def test_image_stored_private_and_served_by_status(self):
+		name = self._post(raw=_png(), approve=False)
+		f = frappe.get_all("File", filters={"attached_to_doctype": "Social Post", "attached_to_name": name}, fields=["is_private", "file_url"])
+		self.assertEqual(len(f), 1)
+		self.assertEqual(f[0].is_private, 1)
+		frappe.set_user(seed.MANAGER_USER)
+		with self.assertRaises(frappe.PermissionError):
+			social.image(name)  # still pending, not the author
+		frappe.set_user(seed.EMPLOYEE_USER)
+		social.image(name)  # the author
+		self.assertEqual(frappe.local.response.content_type, "image/png")
+		frappe.set_user("Administrator")
+		frappe.get_doc("Social Post", name).approve()
+		frappe.set_user(seed.MANAGER_USER)
+		social.image(name)
+
+	def test_image_too_large_rejected(self):
+		frappe.db.set_single_value(SETTINGS, "post_image_max_mb", 1)
+		clear_settings_cache()
+		before = (frappe.db.count("Social Post"), frappe.db.count("File"))
+		frappe.set_user(seed.EMPLOYEE_USER)
+		with self.assertRaisesRegex(frappe.ValidationError, r"Image must be smaller than 1 MB\."):
+			social.create_post("Big", b"\x89PNG\r\n\x1a\n" + b"0" * 1_048_576)
+		self.assertEqual((frappe.db.count("Social Post"), frappe.db.count("File")), before)
+
+	def test_non_image_rejected(self):
+		before = (frappe.db.count("Social Post"), frappe.db.count("File"))
+		frappe.set_user(seed.EMPLOYEE_USER)
+		for raw in (b"%PDF-1.4 not an image", b"GIF89a....", b"\x89PNG\r\n\x1a\n truncated"):
+			with self.assertRaisesRegex(frappe.ValidationError, "JPG or PNG"):
+				social.create_post("Bad", raw)
+		self.assertEqual((frappe.db.count("Social Post"), frappe.db.count("File")), before)
+
+	def test_employees_cannot_write_directly(self):
+		frappe.set_user(seed.EMPLOYEE_USER)
+		for dt in ("Social Post", "Social Post Like", "Social Post Comment", "Social Post Report"):
+			self.assertFalse(frappe.has_permission(dt, "create"))
+			self.assertFalse(frappe.has_permission(dt, "write"))
