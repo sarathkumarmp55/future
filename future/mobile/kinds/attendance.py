@@ -248,17 +248,18 @@ class AttendanceKind(Kind):
 		return filters
 
 	def _chain_rows(self, user: str, filters: dict, fields: list, limit: int) -> list:
-		"""A chain approver outside HR: the chain requests routed to them, as the leave queue reads
-		its rows (get_all: the routing is the gate, re-checked per row by can_act; frappe's role
+		"""A chain approver outside HR: the chain requests routed to them (`limit` applied after the
+		per-row re-check; 0 for all), as the leave queue reads its rows (get_all: the routing is the gate, re-checked per row by can_act; frappe's role
 		permissions may give them no read at all, only the chain's share)."""
 		rows = frappe.get_all(
 			self.doctype,
 			filters=filters,
 			fields=list({*fields, "employee", chain.CURRENT_APPROVER_FIELD, chain.LEVEL_FIELD}),
 			order_by="creation desc",
-			limit_page_length=limit,
+			limit_page_length=0,
 		)
-		return [r for r in rows if chain.is_current_approver(user, r, self.doctype)]
+		rows = [r for r in rows if chain.is_current_approver(user, r, self.doctype)]
+		return rows[:limit] if limit else rows
 
 	def _chain_or_filters(self, user: str) -> list:
 		"""HR's queue: requests outside the approval chain, and chain requests at the level `user`

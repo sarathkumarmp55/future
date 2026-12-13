@@ -119,6 +119,10 @@ def level_of(doc, doctype: str | None = None) -> int:
 	before_validate. A row (frappe._dict) is what was read from the database."""
 	if (doctype or doc.get("doctype")) not in APPROVER_FIELDS:
 		return 0
+	# `_doc_before_save` is set from the start of a save until frappe drops it; after a save that
+	# kept it (on_update hooks, the chain's own code after doc.save()) it still holds the value as
+	# it was before that save. Callers after their own save read the database instead (a fresh
+	# get_doc, as decide_from_desk / desk_state do).
 	if isinstance(doc, Document) and not doc.is_new() and doc.name:
 		before = doc.get_doc_before_save()
 		if before is not None:
@@ -538,9 +542,9 @@ def repoint_after_employee_change(doc, method=None):
 
 
 def repoint_open_requests(employee: str) -> dict[str, list[str]]:
-	"""Re-point `employee`'s open chain requests to the chain as it is now: the same level if it
-	still exists, else the nearest remaining one (the last); the ported hr_api routing (level 0,
-	the doctype's default approver) when the employee has no chain left. The approver field, share
+	"""Re-point `employee`'s open chain requests to the chain as it is now, by who has decided
+	(`_next_approver`), never by level number; the ported hr_api routing (level 0, the doctype's
+	default approver) when the employee has no chain left. The approver field, share
 	and the new approver's notification as on a level move. Each request is isolated (savepoint): one
 	that cannot be saved is logged and reported in "failed", the others still move."""
 	result = {"moved": [], "failed": []}
@@ -580,8 +584,8 @@ def _repoint(doc, chain) -> bool:
 	field = approver_field(doc.doctype)
 	old = doc.get(field)
 	if chain:
-		level = min(max(level_of(doc), 1), len(chain))
-		new = chain[level - 1][0]
+		new = _next_approver(doc, [user for user, _label in chain], old)
+		level = [user for user, _label in chain].index(new) + 1
 	else:
 		level, new = 0, _ported_default_approver(doc)
 	if new == old and level == level_of(doc):
@@ -601,6 +605,31 @@ def _repoint(doc, chain) -> bool:
 			_share(doc, new)
 		_notify_new_approver(doc)
 	return True
+
+
+def _next_approver(doc, users: list[str], current: str | None) -> str:
+	"""Who a re-pointed request waits for: its current approver while still in the chain (a level
+	added before them is not asked: the request is past it); otherwise the first approver of the
+	new chain who has not approved it yet (the trail); when all of them have, the last one, for
+	the final decision (a request is never approved by re-pointing)."""
+	if current in users:
+		return current
+	approved = _approved_by(doc)
+	return next((user for user in users if user not in approved), users[-1])
+
+
+def _approved_by(doc) -> set[str]:
+	"""The approvers whose level this request has passed: each Approve in the trail counts for the
+	approver it was given for (`on_behalf_of` when HR acted for them)."""
+	try:
+		trail = json.loads(doc.get(TRAIL_FIELD) or "[]")
+	except ValueError:
+		return set()
+	return {
+		t.get("on_behalf_of") or t.get("user")
+		for t in trail
+		if isinstance(t, dict) and t.get("decision") == "Approve"
+	}
 
 
 def _ported_default_approver(doc) -> str | None:

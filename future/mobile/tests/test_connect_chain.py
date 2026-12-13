@@ -549,3 +549,46 @@ class TestConnectChain(IntegrationTestCase):
 			self._save_as(ADMIN, name, "Compensatory Leave Request", custom_rejected=0)
 		with self.assertRaises(frappe.ValidationError):
 			self._save_as(MANAGER_USER, name, "Compensatory Leave Request", submit=True)
+
+	# --- fix round 2: re-pointing by who has decided
+
+	def _employee_set(self, **values):
+		employee = frappe.get_doc("Employee", self.employee)
+		employee.update(values)
+		employee.save(ignore_permissions=True)
+
+	def _state(self, name):
+		row = self._row(name)
+		return (row.leave_approver, row.custom_approval_level, len(chain.levels(self.employee)))
+
+	def test_repoint_removing_an_earlier_level_keeps_the_team_lead(self):
+		name = self._apply()
+		self._act(ADMIN, name)  # waiting at the Team Lead, level 2 of 3
+		self._employee_set(custom_hr_admin=None)
+		self.assertEqual(self._state(name), (LEAD, 1, 2))
+
+	def test_repoint_adding_an_earlier_level_does_not_ask_it(self):
+		self._levels(None, LEAD)
+		name = self._apply()  # waiting at the Team Lead, level 1 of 2
+		self._employee_set(custom_hr_admin=ADMIN)
+		self.assertEqual(self._state(name), (LEAD, 2, 3))
+		self.assertFalse(
+			frappe.db.exists("PWA Notification", {"reference_document_name": name, "to_user": ADMIN})
+		)
+
+	def test_repoint_current_approver_removed_goes_to_next_undecided(self):
+		name = self._apply()
+		self._act(ADMIN, name)  # ADMIN approved; waiting at the Team Lead
+		self._employee_set(custom_team_lead=None)
+		self.assertEqual(self._state(name), (MANAGER_USER, 2, 2))
+		self.assertTrue(
+			frappe.db.exists("PWA Notification", {"reference_document_name": name, "to_user": MANAGER_USER})
+		)
+
+	def test_repoint_all_approved_waits_for_last_never_approves(self):
+		name = self._apply()
+		self._act(ADMIN, name)  # ADMIN approved; waiting at the Team Lead
+		self._employee_set(custom_team_lead=None, reports_to=None)  # chain: [ADMIN], who approved
+		self.assertEqual(self._state(name), (ADMIN, 1, 1))
+		row = self._row(name)
+		self.assertEqual((row.status, row.docstatus), ("Open", 0))
