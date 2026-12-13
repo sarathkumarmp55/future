@@ -12,6 +12,8 @@ from hrms.hr.doctype.leave_application.leave_application import (
 
 from future.mobile.kinds import get_kind
 from future.mobile.connect.chain import first_approver
+from future.mobile.connect.context import get_settings
+from future.mobile.connect.rules import split_by_month
 from future.mobile.utils.approvers import default_leave_approver
 from future.mobile.utils.dates import parse_date
 from future.mobile.utils.session import get_session_employee, run_locked
@@ -77,21 +79,33 @@ def preview(
 		leave_type, from_date, to_date, half_day, half_day_date
 	)
 
-	days = flt(get_number_of_leave_days(employee, leave_type, from_date, to_date, half_day, half_day_date))
-	balance = balance_after = None
-	if not is_lwp:
-		balance = flt(
-			get_leave_balance_on(
-				employee, leave_type, from_date, to_date, consider_all_leaves_in_the_allocation_period=True
+	parts = _parts(leave_type, from_date, to_date, half_day, half_day_date)
+	rows = []
+	for p_from, p_to, p_half_day, p_half_date in parts:
+		p_days = flt(get_number_of_leave_days(employee, leave_type, p_from, p_to, p_half_day, p_half_date))
+		p_balance = None
+		if not is_lwp:
+			p_balance = flt(
+				get_leave_balance_on(
+					employee, leave_type, p_from, p_to, consider_all_leaves_in_the_allocation_period=True
+				)
 			)
+		rows.append(
+			{"from_date": str(p_from), "to_date": str(p_to), "days": p_days, "balance": p_balance}
 		)
-		balance_after = balance - days
-	return {
+	days = sum(r["days"] for r in rows)
+	# A split request is checked against each month's own allocation: the first part's balance is shown.
+	balance = rows[0]["balance"]
+	balance_after = None if balance is None else balance - rows[0]["days"]
+	result = {
 		"days": days,
 		"balance": balance,
 		"balance_after": balance_after,
 		"approver": _approver(employee),
 	}
+	if len(rows) > 1:
+		result["parts"] = rows
+	return result
 
 
 @frappe.whitelist(methods=["POST"])
@@ -120,25 +134,42 @@ def apply(
 	):
 		frappe.throw(_("No leave approver is set for you. Contact HR."))
 
-	values = {
-		"doctype": "Leave Application",
-		"employee": employee,
-		"company": frappe.db.get_value("Employee", employee, "company"),
-		"leave_type": leave_type,
-		"from_date": from_date,
-		"to_date": to_date,
-		"half_day": half_day,
-		"half_day_date": half_day_date,
-		"description": reason or "",
-		"leave_approver": approver,
-		"posting_date": nowdate(),
-		"status": "Open",
-	}
+	parts = _parts(leave_type, from_date, to_date, half_day, half_day_date)
+	split = len(parts) > 1
+	group = frappe.generate_hash(length=10) if split else None
+	company = frappe.db.get_value("Employee", employee, "company")
 
 	def insert(track):
-		doc = track(frappe.get_doc(dict(values)))
-		doc.insert()
-		return {"name": doc.name, "status": doc.status, "total_leave_days": flt(doc.total_leave_days)}
+		# Every part or none: a failing part rolls back the earlier ones and its error is raised.
+		frappe.db.savepoint("leave_split")
+		results = []
+		try:
+			for p_from, p_to, p_half_day, p_half_date in parts:
+				values = {
+					"doctype": "Leave Application",
+					"employee": employee,
+					"company": company,
+					"leave_type": leave_type,
+					"from_date": p_from,
+					"to_date": p_to,
+					"half_day": p_half_day,
+					"half_day_date": p_half_date,
+					"description": reason or "",
+					"leave_approver": approver,
+					"posting_date": nowdate(),
+					"status": "Open",
+				}
+				if split:
+					values["custom_split_group"] = group
+				doc = track(frappe.get_doc(values))
+				doc.insert()
+				results.append(
+					{"name": doc.name, "status": doc.status, "total_leave_days": flt(doc.total_leave_days)}
+				)
+		except Exception:
+			frappe.db.rollback(save_point="leave_split")
+			raise
+		return {**results[0], "names": [r["name"] for r in results], "split": split}
 
 	# A double tap (or an app retry) must create one draft: queue on this employee's lock, after
 	# which HRMS's own overlap check (plain reads) sees a draft the other request committed.
@@ -175,6 +206,21 @@ def _parse_request(leave_type, from_date, to_date, half_day, half_day_date):
 	if is_lwp is None:
 		frappe.throw(_("Leave Type {0} does not exist.").format(leave_type))
 	return from_date, to_date, half_day, half_day_date, cint(is_lwp)
+
+
+def _parts(leave_type, from_date, to_date, half_day, half_day_date) -> list[tuple]:
+	"""[(from, to, half_day, half_day_date)]: CL and SL, allocated one month at a time, are cut at
+	month ends (HRMS refuses an application across two allocations); every other type is one part."""
+	settings = get_settings()
+	if leave_type not in (settings.cl_leave_type, settings.sl_leave_type) or (
+		from_date.year,
+		from_date.month,
+	) == (to_date.year, to_date.month):
+		return [(from_date, to_date, half_day, half_day_date)]
+	parts = split_by_month(from_date, to_date, half_day_date)
+	if not half_day_date:  # half day without a date: HRMS's own handling, kept on every part
+		return [(a, b, half_day, None) for a, b, _hd in parts]
+	return [(a, b, 1 if hd else 0, hd) for a, b, hd in parts]
 
 
 def _approver(employee: str) -> dict | None:

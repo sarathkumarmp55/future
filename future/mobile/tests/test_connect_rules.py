@@ -196,3 +196,132 @@ class TestConnectRules(IntegrationTestCase):
 		# cannot be across two allocation records"), so call our validator directly on the unsaved doc.
 		doc = _leave(self.female, CL, f"{year}-01-31", f"{year}-02-01")
 		rules.validate_leave_application(doc)  # the rules add no per-month CL cap
+
+
+class TestSplitLeave(IntegrationTestCase):
+	"""CL/SL are allocated per calendar month, so the apply endpoint splits a month-crossing request."""
+
+	CL_TYPE, SL_TYPE, EL_TYPE = "Test Split CL", "Test Split SL", "Test Split EL"
+	USER = "fatma@alnoor.test"
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.seed = seed.run()
+		cls.employee = frappe.db.get_value("Employee", {"user_id": cls.USER}, "name")
+
+	def setUp(self):
+		for name in (self.CL_TYPE, self.SL_TYPE, self.EL_TYPE):
+			_leave_type(name)
+		year = now_datetime().year + 1
+		self.year = year
+		for lt in (self.CL_TYPE, self.EL_TYPE):
+			for a, b in ((f"{year}-01-01", f"{year}-01-31"), (f"{year}-02-01", f"{year}-02-28")):
+				if not frappe.db.exists(
+					"Leave Allocation",
+					{"employee": self.employee, "leave_type": lt, "from_date": a, "docstatus": 1},
+				):
+					frappe.get_doc(
+						{"doctype": "Leave Allocation", "employee": self.employee, "leave_type": lt,
+						 "from_date": a, "to_date": b, "new_leaves_allocated": 5}
+					).insert(ignore_permissions=True).submit()
+		# February has no SL allocation, so a part in it fails.
+		for a, b in ((f"{year}-01-01", f"{year}-01-31"),):
+			if not frappe.db.exists(
+				"Leave Allocation",
+				{"employee": self.employee, "leave_type": self.SL_TYPE, "from_date": a, "docstatus": 1},
+			):
+				frappe.get_doc(
+					{"doctype": "Leave Allocation", "employee": self.employee, "leave_type": self.SL_TYPE,
+					 "from_date": a, "to_date": b, "new_leaves_allocated": 5}
+				).insert(ignore_permissions=True).submit()
+		frappe.db.set_single_value(
+			"Future Connect Settings",
+			{"cl_leave_type": self.CL_TYPE, "sl_leave_type": self.SL_TYPE, "el_leave_type": self.EL_TYPE,
+			 "el_min_days": 1, "el_max_days": 31},
+		)
+		clear_settings_cache()
+		self._clean()
+		frappe.set_user(self.USER)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		self._clean()
+		clear_settings_cache()
+
+	def _clean(self):
+		# apply() commits its work (run_locked), so the applications outlive the test's rollback
+		frappe.db.delete(
+			"Leave Application",
+			{"employee": self.employee, "leave_type": ("in", (self.CL_TYPE, self.SL_TYPE, self.EL_TYPE))},
+		)
+		frappe.db.commit()
+
+	def _apply(self, leave_type, from_date, to_date, **kw):
+		from future.mobile.api.v1 import leave
+
+		return leave.apply(leave_type, str(from_date), str(to_date), **kw)
+
+	def test_split_by_month_helper(self):
+		self.assertEqual(
+			rules.split_by_month(date(2027, 1, 30), date(2027, 3, 2)),
+			[
+				(date(2027, 1, 30), date(2027, 1, 31), None),
+				(date(2027, 2, 1), date(2027, 2, 28), None),
+				(date(2027, 3, 1), date(2027, 3, 2), None),
+			],
+		)
+
+	def test_cl_31jan_1feb_creates_two_applications(self):
+		res = self._apply(self.CL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01", reason="trip")
+		self.assertTrue(res["split"])
+		self.assertEqual(len(res["names"]), 2)
+		self.assertEqual(res["name"], res["names"][0])
+		docs = [frappe.get_doc("Leave Application", n) for n in res["names"]]
+		self.assertEqual(
+			[(str(d.from_date), str(d.to_date)) for d in docs],
+			[(f"{self.year}-01-31",) * 2, (f"{self.year}-02-01",) * 2],
+		)
+		self.assertTrue(docs[0].custom_split_group)
+		self.assertEqual(docs[0].custom_split_group, docs[1].custom_split_group)
+		self.assertEqual({d.description for d in docs}, {"trip"})
+
+	def test_single_month_not_split(self):
+		res = self._apply(self.CL_TYPE, f"{self.year}-01-10", f"{self.year}-01-11")
+		self.assertFalse(res["split"])
+		self.assertEqual(res["names"], [res["name"]])
+		self.assertFalse(frappe.db.get_value("Leave Application", res["name"], "custom_split_group"))
+
+	def test_el_never_split(self):
+		# EL has allocations per month in this test, so HRMS itself refuses the crossing: not split.
+		with self.assertRaises(frappe.ValidationError):
+			self._apply(self.EL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01")
+		self.assertFalse(
+			frappe.db.exists("Leave Application", {"employee": self.employee, "leave_type": self.EL_TYPE})
+		)
+
+	def test_part_failure_keeps_none(self):
+		# no February SL allocation: the second part fails, the first must not be kept
+		with self.assertRaises(frappe.ValidationError):
+			self._apply(self.SL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01")
+		self.assertFalse(
+			frappe.db.exists("Leave Application", {"employee": self.employee, "leave_type": self.SL_TYPE})
+		)
+
+	def test_half_day_kept_on_its_part(self):
+		res = self._apply(
+			self.CL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01", half_day=1,
+			half_day_date=f"{self.year}-02-01",
+		)
+		first, second = (frappe.get_doc("Leave Application", n) for n in res["names"])
+		self.assertFalse(first.half_day)
+		self.assertTrue(second.half_day)
+		self.assertEqual(str(second.half_day_date), f"{self.year}-02-01")
+		self.assertEqual(second.total_leave_days, 0.5)
+
+	def test_preview_lists_parts(self):
+		from future.mobile.api.v1 import leave
+
+		res = leave.preview(self.CL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01")
+		self.assertEqual([p["days"] for p in res["parts"]], [1, 1])
+		self.assertEqual(res["days"], 2)

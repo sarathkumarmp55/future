@@ -11,6 +11,20 @@ from future.mobile.connect.context import get_settings
 IGNORED_STATUSES = ("Rejected", "Cancelled")
 
 
+def split_by_month(from_date, to_date, half_day_date=None) -> list[tuple]:
+	"""Cut a date range at calendar-month ends: [(from, to, half_day_date or None), ...].
+	The half day date stays only on the part that contains it."""
+	from_date, to_date = getdate(from_date), getdate(to_date)
+	half_day_date = getdate(half_day_date) if half_day_date else None
+	parts = []
+	start = from_date
+	while start <= to_date:
+		end = min(getdate(get_last_day(start)), to_date)
+		parts.append((start, end, half_day_date if half_day_date and start <= half_day_date <= end else None))
+		start = getdate(add_days(end, 1))
+	return parts
+
+
 def validate_leave_application(doc, method=None):
 	settings = get_settings()
 	if doc.leave_type == settings.el_leave_type:

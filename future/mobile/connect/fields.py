@@ -70,7 +70,18 @@ CONNECT_FIELDS = {
 			"insert_after": "custom_hr_admin",
 		},
 	],
-	"Leave Application": _chain_fields("leave_approver_name"),
+	"Leave Application": _chain_fields("leave_approver_name")
+	+ [
+		{
+			# Parts of one month-crossing CL/SL request share a group id (api.v1.leave.apply).
+			"fieldname": "custom_split_group",
+			"label": "Split Group",
+			"fieldtype": "Data",
+			"read_only": 1,
+			"no_copy": 1,
+			"insert_after": "custom_approval_trail",
+		}
+	],
 	"Expense Claim": _chain_fields("expense_approver"),
 	"Attendance Request": _chain_fields("explanation", with_approver=True),
 	"Compensatory Leave Request": _chain_fields("reason", with_approver=True, with_rejected=True),
