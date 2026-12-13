@@ -234,6 +234,8 @@ scheduler_events = {
     "cron": {
         # 7:30 every morning: each salesperson's follow-ups due today or overdue.
         "30 7 * * *": ["future.notifications.send_followup_emails"],
+        # 00:05 on the 1st: this month's CL/SL for every active employee (Future Connect).
+        "5 0 1 * *": ["future.mobile.connect.allocations.allocate_month"],
     },
     "daily": [
         "future.lead_management.send_daily_digest",
