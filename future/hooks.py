@@ -80,7 +80,6 @@ doc_events = {
     "Compensatory Leave Request": {
         "before_submit": "future.mobile.connect.allocations.remember_comp_off",
         "on_submit": "future.mobile.connect.allocations.apply_comp_off_expiry",
-        "before_cancel": "future.mobile.connect.allocations.block_cancel_after_expiry",
     },
     "Leave Allocation": {"validate": "future.mobile.connect.allocations.set_comp_off_expiry"},
     "Program Enrollment": {
@@ -256,8 +255,6 @@ scheduler_events = {
         "future.mobile.auth.expire_idle_mobile_tokens",
         "future.mobile.auth.purge_revoked_mobile_tokens",
         "future.mobile.push.devices.prune_devices",
-        # Future Connect: expire each comp-off 60 days after its worked date.
-        "future.mobile.connect.allocations.expire_comp_offs",
     ],
 }
 

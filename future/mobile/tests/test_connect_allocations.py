@@ -136,9 +136,6 @@ class TestCompOffValidity(IntegrationTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		seed.run()
-		from future.mobile.custom_fields import ensure_custom_fields
-
-		ensure_custom_fields()
 
 	def setUp(self):
 		_leave_type(COMP)
@@ -217,82 +214,49 @@ class TestCompOffValidity(IntegrationTestCase):
 			}
 		).insert(ignore_permissions=True).submit()
 
-	def _job(self, day):
-		return allocations.expire_comp_offs(day)
-
 	def _two(self):
 		first = self._approve("2026-12-06")
 		second = self._approve("2026-12-20")
 		return first, second
+
+	def _balance_error(self, day):
+		with self.assertRaises(frappe.ValidationError):
+			self._take(day)
 
 	def test_comp_off_expires_after_60_days(self):
 		request = self._approve("2026-12-06")
 		allocation = frappe.get_doc("Leave Allocation", request.leave_allocation)
 		self.assertEqual(str(allocation.to_date), "2027-02-04")
 		self.assertEqual(self._entries(), [("2026-12-07", "2027-02-04", 1, 0)])
-		self.assertEqual(self._job("2027-02-04"), 0)
 		self.assertEqual(self._balance("2027-02-04"), 1)
-		self._job("2027-02-05")
 		self.assertEqual(self._balance("2027-02-05"), 0)
 
-	def test_two_comp_offs_expire_separately(self):
+	def test_comp_offs_expire_together_after_the_latest_worked_date(self):
 		self._two()
 		self.assertEqual(
 			{str(r.to_date) for r in frappe.get_all("Leave Allocation", {"employee": self.emp}, ["to_date"])},
 			{"2027-02-18"},
 		)
-		self.assertEqual(self._balance("2027-02-04"), 2)
-		self.assertEqual(self._job("2027-02-05"), 1)
-		self.assertEqual(self._balance("2027-02-04"), 2)
-		self.assertEqual(self._balance("2027-02-10"), 1)
-		self.assertEqual(self._job("2027-02-19"), 1)
-		self.assertEqual(self._balance("2027-02-18"), 1)
+		self.assertEqual({e[1] for e in self._entries()}, {"2027-02-18"})
+		self.assertEqual(self._balance("2027-02-10"), 2)
+		self.assertEqual(self._balance("2027-02-18"), 2)
 		self.assertEqual(self._balance("2027-02-19"), 0)
-
-	def test_job_twice_is_idempotent(self):
-		self._two()
-		self._job("2027-02-05")
-		count = len(self._entries())
-		self.assertEqual(self._job("2027-02-05"), 0)
-		self.assertEqual(self._job("2027-02-06"), 0)
-		self.assertEqual(len(self._entries()), count)
-		self.assertEqual(self._balance("2027-02-10"), 1)
 
 	def test_cancel_earlier_keeps_later(self):
 		first, _second = self._two()
 		first.reload().cancel()
-		self._job("2027-02-05")
-		self.assertEqual(self._balance("2027-02-10"), 1)
-		self._job("2027-02-19")
+		self.assertEqual(self._balance("2027-02-18"), 1)
 		self.assertEqual(self._balance("2027-02-19"), 0)
 
-	def test_cancel_after_expiry_blocked(self):
-		first, _second = self._two()
-		self._job("2027-02-05")
-		with self.assertRaises(frappe.ValidationError) as ctx:
-			first.reload().cancel()
-		self.assertIn("already expired and cannot be cancelled", str(ctx.exception))
-		self.assertEqual(self._balance("2027-02-10"), 1)
-
-	def test_leave_is_taken_from_earliest_expiring_first(self):
+	def test_leave_taken_reduces_the_shared_balance(self):
 		self._two()
 		self._take("2027-01-10")
-		self._job("2027-02-05")
-		self.assertEqual(self._balance("2027-02-10"), 1)
+		self.assertEqual(self._balance("2027-02-18"), 1)
 
-	def test_all_comp_offs_used_leaves_nothing(self):
+	def test_future_dated_leave_respects_the_shared_expiry(self):
 		self._two()
-		self._take("2027-01-10")
-		self._take("2027-01-12")
-		self._job("2027-02-05")
-		self.assertEqual(self._balance("2027-02-10"), 0)
-
-	def test_no_leave_taken(self):
-		self._two()
-		self._job("2027-02-05")
-		self.assertEqual(self._balance("2027-02-10"), 1)
-		self._job("2027-02-19")
-		self.assertEqual(self._balance("2027-02-19"), 0)
+		self._take("2027-02-17")
+		self._balance_error("2027-02-19")
 
 	def test_other_leave_type_untouched(self):
 		_leave_type("Test Connect Other")
@@ -320,8 +284,6 @@ class TestCompOffValidity(IntegrationTestCase):
 			request.submit()
 		allocation = frappe.get_doc("Leave Allocation", request.leave_allocation)
 		self.assertEqual(str(allocation.to_date), "2026-12-31")
-		self.assertEqual(self._job("2027-03-01"), 0)
-		self.assertFalse(frappe.db.get_value("Compensatory Leave Request", request.name, "future_comp_off_expired"))
 		self.assertEqual(
 			frappe.db.count("Leave Ledger Entry", {"employee": self.emp, "leave_type": "Test Connect Other"}), 1
 		)
