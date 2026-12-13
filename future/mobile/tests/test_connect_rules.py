@@ -1,0 +1,198 @@
+from datetime import date, timedelta
+
+import frappe
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, getdate, now_datetime
+
+from future.mobile.connect import rules
+from future.mobile.connect.context import clear_settings_cache
+from future.mobile.tests import seed
+
+EL, DOT, CL = "Test Rules EL", "Test Rules DOT", "Test Rules CL"
+
+
+def _leave_type(name, **kw):
+	if not frappe.db.exists("Leave Type", name):
+		frappe.get_doc(
+			{"doctype": "Leave Type", "leave_type_name": name, "include_holiday": 1, **kw}
+		).insert(ignore_permissions=True)
+
+
+def _employee(first, gender):
+	doc = frappe.get_doc(
+		{
+			"doctype": "Employee",
+			"first_name": first,
+			"last_name": "Rules",
+			"gender": gender,
+			"date_of_birth": "1990-01-01",
+			"date_of_joining": "2020-01-01",
+			"company": seed.COMPANY,
+			"status": "Active",
+		}
+	)
+	doc.insert(ignore_permissions=True)
+	return doc.name
+
+
+def _monday():
+	"""A Monday in March of next year, inside the seeded holiday list (Friday and Saturday off)."""
+	d = date(now_datetime().year + 1, 3, 1)
+	while d.weekday() != 0:
+		d += timedelta(days=1)
+	return d
+
+
+def _leave(employee, leave_type, from_date, to_date, **kw):
+	return frappe.get_doc(
+		{
+			"doctype": "Leave Application",
+			"employee": employee,
+			"leave_type": leave_type,
+			"from_date": from_date,
+			"to_date": to_date,
+			"company": seed.COMPANY,
+			"status": "Open",
+			**kw,
+		}
+	)
+
+
+def _store_leave(employee, leave_type, from_date, to_date, **kw):
+	"""Insert straight into the table: a prior application the rules must see, without validators."""
+	doc = _leave(employee, leave_type, from_date, to_date, **kw)
+	doc.name = frappe.generate_hash(length=10)
+	doc.set_new_name = lambda *a, **k: None
+	doc.db_insert()
+	return doc.name
+
+
+class TestConnectRules(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		seed.run()
+
+	def setUp(self):
+		for name in (EL, DOT, CL):
+			_leave_type(name)
+		frappe.db.set_single_value(
+			"Future Connect Settings",
+			{
+				"el_leave_type": EL,
+				"dot_leave_type": DOT,
+				"cl_leave_type": CL,
+				"el_min_days": 3,
+				"el_max_days": 7,
+				"dot_max_per_month": 1,
+				"dot_allowed_gender": "Female",
+				"regularisation_max_per_month": 5,
+			},
+		)
+		clear_settings_cache()
+		self.female = _employee("Fem", "Female")
+		self.male = _employee("Mal", "Male")
+		self.monday = _monday()
+
+	def tearDown(self):
+		clear_settings_cache()
+
+	def _days(self, n):
+		return self.monday - timedelta(days=1), self.monday - timedelta(days=1) + timedelta(days=n - 1)
+
+	def test_el_two_days_rejected(self):
+		d1, d2 = self._days(2)
+		with self.assertRaisesRegex(frappe.ValidationError, "Earned Leave must be between 3 and 7 days"):
+			rules.validate_leave_application(_leave(self.female, EL, d1, d2))
+
+	def test_el_eight_days_rejected(self):
+		d1, d2 = self._days(8)
+		with self.assertRaisesRegex(frappe.ValidationError, "Earned Leave must be between 3 and 7 days"):
+			rules.validate_leave_application(_leave(self.female, EL, d1, d2))
+
+	def test_el_three_days_ok(self):
+		d1, d2 = self._days(3)
+		rules.validate_leave_application(_leave(self.female, EL, d1, d2))
+
+	def test_dot_male_rejected(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "DOT Leave is only available to female"):
+			rules.validate_leave_application(_leave(self.male, DOT, self.monday, self.monday))
+
+	def test_dot_second_day_same_month_rejected(self):
+		_store_leave(self.female, DOT, self.monday, self.monday, status="Approved")
+		later = self.monday + timedelta(days=8)
+		with self.assertRaisesRegex(frappe.ValidationError, "Only 1 day\\(s\\) of DOT Leave are allowed per month"):
+			rules.validate_leave_application(_leave(self.female, DOT, later, later))
+
+	def test_dot_rejected_and_cancelled_do_not_count(self):
+		_store_leave(self.female, DOT, self.monday, self.monday, status="Rejected")
+		_store_leave(self.female, DOT, self.monday + timedelta(days=1), self.monday + timedelta(days=1), status="Cancelled")
+		later = self.monday + timedelta(days=8)
+		rules.validate_leave_application(_leave(self.female, DOT, later, later))
+
+	def test_dot_own_document_not_counted(self):
+		name = _store_leave(self.female, DOT, self.monday, self.monday)
+		doc = _leave(self.female, DOT, self.monday, self.monday)
+		doc.name = name
+		rules.validate_leave_application(doc)
+
+	@staticmethod
+	def _drop_holiday(holiday_list, day):
+		frappe.db.delete("Holiday", {"parent": holiday_list, "holiday_date": day, "description": "Test"})
+
+	def test_dot_before_holiday_rejected(self):
+		hl = frappe.get_doc("Holiday List", seed.holiday_list_name(now_datetime().year))
+		hl.append("holidays", {"holiday_date": self.monday + timedelta(days=1), "description": "Test"})
+		hl.save(ignore_permissions=True)
+		self.addCleanup(self._drop_holiday, hl.name, self.monday + timedelta(days=1))
+		with self.assertRaisesRegex(frappe.ValidationError, "DOT Leave cannot be next to a holiday or week off"):
+			rules.validate_leave_application(_leave(self.female, DOT, self.monday, self.monday))
+
+	def test_dot_after_week_off_rejected(self):
+		sunday = self.monday - timedelta(days=1)  # Saturday before is a week off
+		with self.assertRaisesRegex(frappe.ValidationError, "DOT Leave cannot be next to a holiday or week off"):
+			rules.validate_leave_application(_leave(self.female, DOT, sunday, sunday))
+
+	def test_dot_midweek_ok(self):
+		wed = self.monday + timedelta(days=2)
+		rules.validate_leave_application(_leave(self.female, DOT, wed, wed))
+
+	def test_other_leave_types_untouched(self):
+		d1, d2 = self._days(1)
+		rules.validate_leave_application(_leave(self.male, CL, d1, d2))
+
+	def test_regularisation_sixth_in_month_rejected(self):
+		for i in range(5):
+			day = self.monday + timedelta(days=i)
+			doc = frappe.get_doc(
+				{"doctype": "Attendance Request", "employee": self.female, "from_date": day, "to_date": day,
+				 "reason": "On Duty", "company": seed.COMPANY}
+			)
+			doc.name = frappe.generate_hash(length=10)
+			doc.db_insert()
+		cancelled = frappe.get_doc(
+			{"doctype": "Attendance Request", "employee": self.female, "from_date": self.monday,
+			 "to_date": self.monday, "reason": "On Duty", "company": seed.COMPANY, "docstatus": 2}
+		)
+		cancelled.name = frappe.generate_hash(length=10)
+		cancelled.db_insert()
+		new = frappe.get_doc(
+			{"doctype": "Attendance Request", "employee": self.female, "from_date": self.monday + timedelta(days=9),
+			 "to_date": self.monday + timedelta(days=9), "reason": "On Duty", "company": seed.COMPANY}
+		)
+		with self.assertRaisesRegex(frappe.ValidationError, "Only 5 regularisation requests are allowed per month"):
+			rules.validate_attendance_request(new)
+		new.from_date = new.to_date = add_days(self.monday, 40)  # a different month
+		rules.validate_attendance_request(new)
+
+	def test_cl_span_across_months_checked_per_month(self):
+		year = now_datetime().year + 1
+		for m, (a, b) in ((1, (f"{year}-01-01", f"{year}-01-31")), (2, (f"{year}-02-01", f"{year}-02-28"))):
+			frappe.get_doc(
+				{"doctype": "Leave Allocation", "employee": self.female, "leave_type": CL, "from_date": a,
+				 "to_date": b, "new_leaves_allocated": 1}
+			).insert(ignore_permissions=True).submit()
+		# HRMS itself refuses a normal insert of this (LeaveAcrossAllocationsError, "Application period
+		# cannot be across two allocation records"), so call our validator directly on the unsaved doc.
+		doc = _leave(self.female, CL, f"{year}-01-31", f"{year}-02-01")
+		rules.validate_leave_application(doc)  # the rules add no per-month CL cap

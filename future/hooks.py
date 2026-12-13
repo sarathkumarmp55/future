@@ -135,11 +135,15 @@ doc_events = {
         "validate": [
             "future.mobile.utils.approvers.validate_leave_approver",
             "future.mobile.utils.approvers.guard_withdrawn_leave",
+            "future.mobile.connect.rules.validate_leave_application",
         ],
     },
     "Attendance Request": {
         "before_validate": _REQUEST_EMPLOYEE_GUARD,
-        "validate": "future.mobile.utils.approvers.guard_attendance_rejection",
+        "validate": [
+            "future.mobile.utils.approvers.guard_attendance_rejection",
+            "future.mobile.connect.rules.validate_attendance_request",
+        ],
         "on_trash": "future.mobile.utils.approvers.guard_attendance_request_delete",
         "after_delete": "future.mobile.kinds.base.remove_request_references",
     },
