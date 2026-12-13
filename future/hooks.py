@@ -26,7 +26,7 @@ app_license = "mit"
 
 # Future adds fields and logic to ERPNext (Lead, Opportunity, invoices) and Education
 # (Student, Program, Program Enrollment), so those install first.
-required_apps = ["frappe/erpnext", "frappe/education"]
+required_apps = ["frappe/erpnext", "frappe/education", "frappe/hrms"]
 
 # Each item in the list will be shown as an app in the apps page
 # add_to_apps_screen = [
@@ -309,6 +309,8 @@ _MOBILE_SETUP = [
     "future.mobile.utils.approvers.ensure_leave_approver_index",
     "future.mobile.custom_fields.ensure_custom_fields",
     "future.mobile.custom_fields.ensure_property_setters",
+    # After future.setup.install (salary privacy's role): Salary Viewer is a payslip admin role.
+    "future.mobile.utils.payslip_access.ensure_salary_viewer_payslip_admin",
 ]
 after_install = ["future.setup.install.after_install", *_MOBILE_SETUP]
 after_migrate = [

@@ -16,12 +16,11 @@ future.patches.remove_broken_workspace_links #2026-11-07
 future.patches.lead_form_fixes #gender-reqd
 future.patches.course_category_master
 future.patches.lead_board_and_categories #copy-after-sync
-# Future Connect mobile API (ported from hr_api 40b94a5)
+# Future Connect mobile API (ported from hr_api 40b94a5). Not listed on purpose: the
+# future.patches.mobile.reroute_orphaned_* patches rewrite approvers of live drafts and email them;
+# run them (or their audit functions) by hand when HR decides.
 future.patches.mobile.oauth_client_no_skip_auth
 future.patches.mobile.index_oauth_refresh_token
-future.patches.mobile.reroute_orphaned_leave_applications
-future.patches.mobile.reroute_orphaned_shift_requests
-future.patches.mobile.reroute_orphaned_expense_claims
 future.patches.mobile.classify_pwa_notifications
 future.patches.mobile.index_oauth_bearer_user_status
 future.patches.mobile.notification_log_field_to_data

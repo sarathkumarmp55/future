@@ -31,12 +31,21 @@ submitting slips; its background jobs run as the user who enqueued them) is unaf
 Not covered by hooks (stock frappe/HRMS behaviour, out of hr_api's reach; see the README's
 onboarding checklist): a slip explicitly shared with a user (shares bypass the controller hook), a
 Document Share Key passed to printview, and HRMS script reports that query with frappe.qb (they
-need the Salary Slip "report" permission, which Employee does not have on stock)."""
+need the Salary Slip "report" permission, which Employee does not have on stock).
+
+Edfuture salary privacy (future.hr.salary_privacy) is the authority on who sees other people's
+pay: while it is active, in a web request, "sees every slip" means its unlocked custodian
+(salary_privacy.can_view_all: Salary Viewer role, approved PIN, unlocked), not the payslip admin
+roles. Frappe ANDs both apps' hooks, and salary privacy never lets HR User/HR Manager through, so
+using the HR roles here would leave nobody but the employee able to open a slip. Outside web
+requests salary privacy does not apply (payroll jobs run as the HR user who enqueued them), and
+neither does this rule: the payslip admin roles decide there, as they do when privacy is off."""
 
 import frappe
 from frappe import _
 from frappe.utils.caching import request_cache
 
+from future.hr import salary_privacy
 from future.mobile.utils.approvers import HR_ROLES, SYSTEM_FLAGS, _require_roles
 
 DOCTYPE = "Salary Slip"
@@ -77,6 +86,36 @@ def is_payslip_admin(user: str | None = None) -> bool:
 	return bool(payslip_admin_roles().intersection(frappe.get_roles(user)))
 
 
+def sees_every_slip(user: str | None = None) -> bool:
+	"""Whether `user` may see other employees' slips: a system context or Administrator; else,
+	with salary privacy active in a web request, an unlocked salary privacy custodian; else a
+	payslip admin (see the module docstring)."""
+	user = user or frappe.session.user
+	if user == "Administrator" or any(frappe.flags.get(flag) for flag in SYSTEM_FLAGS):
+		return True
+	if salary_privacy.active() and salary_privacy.in_request():
+		return salary_privacy.can_view_all(user)
+	return is_payslip_admin(user)
+
+
+def ensure_salary_viewer_payslip_admin() -> None:
+	"""after_install / after_migrate: the salary privacy viewer role (Salary Privacy Settings
+	viewer_role, default Salary Viewer) is a payslip admin role, added once if missing, so
+	custodians keep their access outside web requests too."""
+	role = (
+		frappe.db.get_single_value(salary_privacy.SETTINGS, "viewer_role")
+		or salary_privacy.DEFAULT_VIEWER_ROLE
+	)
+	if not frappe.db.exists("Role", role):
+		return
+	settings = frappe.get_single("HR App Settings")
+	if any(row.role == role for row in settings.get(PAYSLIP_ADMIN_FIELD) or []):
+		return
+	settings.append(PAYSLIP_ADMIN_FIELD, {"role": role})
+	settings.flags.ignore_permissions = True
+	settings.save()
+
+
 @request_cache
 def _employee_of(user: str) -> str | None:
 	"""`user`'s Active Employee (get_session_employee's rule, for any user), once per request."""
@@ -89,7 +128,7 @@ def has_permission(doc, ptype=None, user=None, **kwargs) -> bool:
 	slip is the user's own and submitted. Applies to every ptype, so a non-admin creates, edits
 	and cancels no slip either."""
 	user = user or frappe.session.user
-	if is_payslip_admin(user):
+	if sees_every_slip(user):
 		return True
 	employee = _employee_of(user)
 	return bool(employee) and doc.get("employee") == employee and doc.get("docstatus") == 1
@@ -106,7 +145,7 @@ def query_conditions(user=None, doctype=None) -> str:
 	"""permission_query_conditions hook (Salary Slip): "" for admins, else the user's own
 	submitted slips ("1=0" without an Active Employee)."""
 	user = user or frappe.session.user
-	if is_payslip_admin(user):
+	if sees_every_slip(user):
 		return ""
 	employee = _employee_of(user)
 	if not employee:
@@ -119,7 +158,7 @@ def child_query_conditions(user=None, doctype=None) -> str:
 	"" for admins, else only the rows of the user's own submitted slips (so no Salary Structure
 	rows either)."""
 	user = user or frappe.session.user
-	if is_payslip_admin(user):
+	if sees_every_slip(user):
 		return ""
 	employee = _employee_of(user)
 	if not employee or doctype not in SLIP_CHILD_TABLES:

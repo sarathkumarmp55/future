@@ -12,6 +12,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import getdate, nowdate
 
+from future.hr import salary_privacy
 from future.mobile.api.v1 import payslip
 from future.mobile.tests.seed import EMPLOYEE_USER, HR_USER, MANAGER_USER, run
 from future.mobile.utils import payslip_access
@@ -40,6 +41,22 @@ class TestPayslip(IntegrationTestCase):
 		cls.draft = frappe.get_all(DOCTYPE, {"name": ("in", names), "docstatus": 0}, pluck="name")[0]
 		cls.salim_slip = cls.seed["payslips"][cls.salim][0]
 		cls.roles = {user: set(frappe.get_roles(user)) for user in SEED_USERS}
+		# These tests assume hr_api's default admin roles; Edfuture's after_migrate adds Salary Viewer.
+		cls.saved_admin_roles = frappe.get_all(
+			"HR App Routing Role",
+			filters={"parenttype": "HR App Settings", "parentfield": "payslip_admin_roles"},
+			pluck="role",
+			order_by="idx",
+		)
+		set_payslip_admin_roles([])
+		frappe.db.commit()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		set_payslip_admin_roles(cls.saved_admin_roles)
+		frappe.db.commit()
+		super().tearDownClass()
 
 	def setUp(self):
 		# The hooks cache the user's employee and the admin roles per request; a test is not one.
@@ -357,6 +374,126 @@ class TestPayslip(IntegrationTestCase):
 		self.assertEqual(payslip_access.query_conditions(user), "")
 		for table in payslip_access.SLIP_CHILD_TABLES:
 			self.assertEqual(payslip_access.child_query_conditions(user, table), "")
+
+	# --- with Edfuture salary privacy on (future.hr.salary_privacy decides who sees others' pay)
+
+	@contextmanager
+	def _salary_privacy(self, viewer=None, unlocked=False):
+		"""Salary Privacy Settings enabled, inside a web request. `viewer`: a user given the Salary
+		Viewer role and an approved PIN record, unlocked or not."""
+		frappe.set_user("Administrator")
+		salary_privacy.ensure_setup()
+		if viewer:
+			frappe.get_doc("User", viewer).add_roles(salary_privacy.DEFAULT_VIEWER_ROLE)
+			pin = frappe.get_doc({"doctype": salary_privacy.PIN_DT, "user": viewer}).insert()
+			pin.db_set("pin_set_on", frappe.utils.now_datetime())
+			if unlocked:
+				now = frappe.utils.now_datetime()
+				salary_privacy._save_unlock(viewer, now, frappe.utils.add_to_date(now, minutes=15))
+		frappe.db.set_single_value(salary_privacy.SETTINGS, "enabled", 1)
+		frappe.clear_cache(doctype=salary_privacy.SETTINGS)
+		request = frappe._dict(path="/api/method/x", headers={}, host=None, method="GET")
+		try:
+			with patch.object(frappe.local, "request", request, create=True):
+				salary_privacy.clear_memo()
+				getattr(frappe.local, "request_cache", {}).clear()
+				yield
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.set_single_value(salary_privacy.SETTINGS, "enabled", 0)
+			frappe.clear_cache(doctype=salary_privacy.SETTINGS)
+			salary_privacy.clear_memo()
+			getattr(frappe.local, "request_cache", {}).clear()
+			if viewer:
+				frappe.cache.delete_value(salary_privacy._unlock_key(viewer))
+				frappe.db.delete(salary_privacy.PIN_DT, {"user": viewer})
+
+	def _salim_detail_rows(self):
+		return {
+			r.parent
+			for r in frappe.get_list(
+				"Salary Detail",
+				filters={"parent": self.salim_slip},
+				fields=["parent"],
+				parent_doctype=DOCTYPE,
+				limit=0,
+			)
+		}
+
+	def test_salary_privacy_unlocked_viewer_reads_others_slips(self):
+		"""(a) An unlocked Salary Viewer with no HR role (fatma, Employee role, her Employee User
+		Permission removed) reads salim's slip and its earnings rows."""
+		with without_employee_user_permission(EMPLOYEE_USER):
+			with self._salary_privacy(viewer=EMPLOYEE_USER, unlocked=True):
+				frappe.set_user(EMPLOYEE_USER)
+				self.assertFalse(payslip_access.is_payslip_admin(EMPLOYEE_USER))
+				self.assertTrue(payslip_access.sees_every_slip(EMPLOYEE_USER))
+				self.assertTrue(frappe.has_permission(DOCTYPE, "read", self.salim_slip))
+				self.assertIn(self.salim_slip, frappe.get_list(DOCTYPE, pluck="name", limit=0))
+				self.assertEqual(self._salim_detail_rows(), {self.salim_slip})
+
+	def test_salary_privacy_locked_viewer_sees_only_own(self):
+		"""(b) The same viewer without an unlock: only her own slips."""
+		with without_employee_user_permission(EMPLOYEE_USER):
+			with self._salary_privacy(viewer=EMPLOYEE_USER, unlocked=False):
+				frappe.set_user(EMPLOYEE_USER)
+				self.assertFalse(payslip_access.sees_every_slip(EMPLOYEE_USER))
+				self.assertFalse(frappe.has_permission(DOCTYPE, "read", self.salim_slip))
+				self.assertNotIn(self.salim_slip, frappe.get_list(DOCTYPE, pluck="name", limit=0))
+				self.assertEqual(self._salim_detail_rows(), set())
+				own = sorted(s.name for s in self.submitted)
+				self.assertEqual(sorted(frappe.get_list(DOCTYPE, pluck="name", limit=0)), own)
+
+	def test_salary_privacy_hr_manager_cannot_read_others(self):
+		"""(c) Salary privacy never lets HR roles through; payslip_access agrees instead of
+		answering with its own HR list."""
+		frappe.set_user("Administrator")
+		frappe.get_doc("User", HR_USER).add_roles("HR Manager")
+		with self._salary_privacy():
+			frappe.set_user(HR_USER)
+			self.assertTrue(payslip_access.is_payslip_admin(HR_USER))
+			self.assertFalse(payslip_access.sees_every_slip(HR_USER))
+			self.assertFalse(frappe.has_permission(DOCTYPE, "read", self.salim_slip))
+			self.assertNotIn(self.salim_slip, frappe.get_list(DOCTYPE, pluck="name", limit=0))
+			self.assertEqual(self._salim_detail_rows(), set())
+		# Privacy off again: HR sees every slip, as before.
+		frappe.set_user(HR_USER)
+		self.assertTrue(frappe.has_permission(DOCTYPE, "read", self.salim_slip))
+
+	def test_salary_privacy_outside_a_request_keeps_payslip_admins(self):
+		"""Salary privacy does not apply outside web requests (payroll jobs); nor does its rule here."""
+		frappe.set_user("Administrator")
+		frappe.get_doc("User", HR_USER).add_roles("HR Manager")
+		frappe.db.set_single_value(salary_privacy.SETTINGS, "enabled", 1)
+		frappe.clear_cache(doctype=salary_privacy.SETTINGS)
+		salary_privacy.clear_memo()
+		try:
+			self.assertTrue(salary_privacy.active())
+			self.assertTrue(payslip_access.sees_every_slip(HR_USER))
+		finally:
+			frappe.db.set_single_value(salary_privacy.SETTINGS, "enabled", 0)
+			frappe.clear_cache(doctype=salary_privacy.SETTINGS)
+			salary_privacy.clear_memo()
+
+	def test_ensure_salary_viewer_payslip_admin(self):
+		frappe.set_user("Administrator")
+		salary_privacy.ensure_setup()
+		try:
+			payslip_access.ensure_salary_viewer_payslip_admin()
+			payslip_access.ensure_salary_viewer_payslip_admin()  # idempotent
+			roles = frappe.get_all(
+				"HR App Routing Role",
+				filters={"parenttype": "HR App Settings", "parentfield": "payslip_admin_roles"},
+				pluck="role",
+			)
+			self.assertEqual(roles, [salary_privacy.DEFAULT_VIEWER_ROLE])
+		finally:
+			set_payslip_admin_roles([])
+		for hook in ("after_install", "after_migrate"):
+			self.assertIn(
+				"future.mobile.utils.payslip_access.ensure_salary_viewer_payslip_admin",
+				frappe.get_hooks(hook, app_name="future"),
+			)
 
 	def test_payroll_by_hr_manager_still_works(self):
 		"""A Payroll Entry-style run (frappe.flags.via_payroll_entry) by an HR Manager creates,

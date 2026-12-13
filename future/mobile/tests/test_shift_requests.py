@@ -858,9 +858,10 @@ class TestShiftRerouting(ShiftTestCase):
 		self.assertNotIn(dated, audit)
 		self.assertNotIn(open_ended, audit)
 
-	def test_patch_registered(self):
+	def test_patch_not_run_on_migrate(self):
+		"""Edfuture: it rewrites live drafts' approvers and emails them, so it is run by hand only."""
 		patches = frappe.get_file_items(frappe.get_app_path("future", "patches.txt"))
-		self.assertIn("future.patches.mobile.reroute_orphaned_shift_requests", patches)
+		self.assertNotIn("future.patches.mobile.reroute_orphaned_shift_requests", patches)
 
 	# --- audit
 

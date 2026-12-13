@@ -592,9 +592,10 @@ class TestExpenseRerouting(ExpenseTestCase):
 		audit = {r["name"]: r for r in approvers.audit_expense_routing()}
 		self.assertEqual(set(audit), {bad, old})
 
-	def test_patch_registered(self):
+	def test_patch_not_run_on_migrate(self):
+		"""Edfuture: it rewrites live drafts' approvers and emails them, so it is run by hand only."""
 		patches = frappe.get_file_items(frappe.get_app_path("future", "patches.txt"))
-		self.assertIn("future.patches.mobile.reroute_orphaned_expense_claims", patches)
+		self.assertNotIn("future.patches.mobile.reroute_orphaned_expense_claims", patches)
 
 	# --- audit
 
