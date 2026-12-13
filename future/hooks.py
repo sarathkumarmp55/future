@@ -67,6 +67,9 @@ app_include_js = ["hrms_datatable_fix.bundle.js", "salary_privacy.bundle.js"]
 
 # Document Events
 # ---------------
+# Future Connect: a request's employee is fixed once it exists (outside HR): before_validate, so it
+# answers before HRMS's own validate (which may refuse the move with its own message) and the other guards.
+_REQUEST_EMPLOYEE_GUARD = "future.mobile.utils.approvers.guard_request_employee"
 doc_events = {
     # Salary privacy guards (no-ops until Salary Privacy Settings is enabled). See future/hr/salary_privacy.py.
     "*": {
@@ -95,7 +98,9 @@ doc_events = {
         ],
     },
     "Notification Log": {
-        "before_insert": "future.notifications.throttle_assignment_email",
+        "before_insert": ["future.notifications.throttle_assignment_email"],
+        # Future Connect: announcements mirrored to the app's notification feed.
+        "after_insert": ["future.mobile.notifications.events.mirror_alert"],
     },
     "ToDo": {
         "validate": "future.lead_management.validate_todo_assignment",
@@ -112,13 +117,83 @@ doc_events = {
             "future.events.lead.on_update",
             "future.lead_management.on_lead_update",
         ],
-    }
+    },
+    # ---- Future Connect mobile API (future/mobile, ported from hr_api) ----
+    "OAuth Bearer Token": {
+        "after_insert": "future.mobile.auth.revoke_superseded_token",
+    },
+    "User": {
+        "on_trash": "future.mobile.push.devices.delete_user_devices",
+    },
+    # The mobile OAuth Client skips its consent page only while social login is on.
+    "Social Login Key": {
+        "on_update": "future.mobile.auth.sync_consent_skip",
+        "on_trash": "future.mobile.auth.sync_consent_skip",
+    },
+    "Leave Application": {
+        "before_validate": _REQUEST_EMPLOYEE_GUARD,
+        "validate": [
+            "future.mobile.utils.approvers.validate_leave_approver",
+            "future.mobile.utils.approvers.guard_withdrawn_leave",
+        ],
+    },
+    "Attendance Request": {
+        "before_validate": _REQUEST_EMPLOYEE_GUARD,
+        "validate": "future.mobile.utils.approvers.guard_attendance_rejection",
+        "on_trash": "future.mobile.utils.approvers.guard_attendance_request_delete",
+        "after_delete": "future.mobile.kinds.base.remove_request_references",
+    },
+    "Shift Request": {
+        "before_validate": _REQUEST_EMPLOYEE_GUARD,
+        "validate": [
+            "future.mobile.utils.approvers.validate_shift_approver",
+            "future.mobile.utils.approvers.validate_shift_request_status",
+        ],
+    },
+    "Expense Claim": {
+        "before_validate": _REQUEST_EMPLOYEE_GUARD,
+        "validate": [
+            "future.mobile.utils.approvers.validate_expense_approver",
+            "future.mobile.utils.approvers.guard_claim_payment_terms",
+            "future.mobile.utils.approvers.guard_expense_approval_status",
+            "future.mobile.utils.approvers.guard_decided_claim_items",
+        ],
+        "on_trash": "future.mobile.utils.approvers.guard_expense_claim_delete",
+        "after_delete": "future.mobile.kinds.base.remove_request_references",
+    },
+    "Employee Advance": {
+        "before_validate": _REQUEST_EMPLOYEE_GUARD,
+        "on_trash": "future.mobile.utils.approvers.guard_employee_advance_delete",
+        "after_delete": "future.mobile.kinds.base.remove_request_references",
+    },
+    "Employee": {
+        "validate": "future.mobile.utils.approvers.validate_employee_routing",
+        "on_update": "future.mobile.utils.approvers.reroute_after_employee_change",
+    },
+    "Department": {
+        "validate": "future.mobile.utils.approvers.validate_department_routing",
+        "on_update": "future.mobile.utils.approvers.reroute_after_department_change",
+        "before_rename": "future.mobile.utils.approvers.guard_department_merge",
+        "after_rename": "future.mobile.utils.approvers.after_department_rename",
+    },
+    "PWA Notification": {
+        "before_insert": "future.mobile.notifications.events.classify",
+        # Push through the relay after commit; never fails the insert.
+        "after_insert": "future.mobile.push.sender.on_notification_insert",
+    },
+    "Department Approver": {
+        "validate": "future.mobile.utils.approvers.guard_department_approver_row",
+        "on_trash": "future.mobile.utils.approvers.guard_department_approver_row",
+        "on_update": "future.mobile.utils.approvers.reroute_after_department_approver_change",
+        "after_delete": "future.mobile.utils.approvers.reroute_after_department_approver_change",
+    },
 }
 
 # Permission Query Conditions
 # ---------------------------
 # Salespeople compete, so Leads and Opportunities are private to the people
 # working them and their managers. See future/permissions/visibility.py.
+_SLIP_CHILD_CONDITIONS = "future.mobile.utils.payslip_access.child_query_conditions"
 permission_query_conditions = {
     "*": "future.hr.salary_privacy.query_conditions",
     "Lead": "future.permissions.visibility.lead_query_conditions",
@@ -129,6 +204,14 @@ permission_query_conditions = {
     "Discount Approval Log": "future.permissions.visibility.discount_log_query_conditions",
     "Fee Refund Request": "future.permissions.visibility.refund_query_conditions",
     "Fee Transfer Request": "future.permissions.visibility.transfer_query_conditions",
+    # Future Connect: Salary Slip isolation (future.mobile.utils.payslip_access) on top of salary
+    # privacy's "*" rule; both can only narrow. The slip's child tables (payslip_access.SLIP_CHILD_TABLES).
+    "Salary Slip": "future.mobile.utils.payslip_access.query_conditions",
+    "Salary Detail": _SLIP_CHILD_CONDITIONS,
+    "Salary Slip Leave": _SLIP_CHILD_CONDITIONS,
+    "Salary Slip Timesheet": _SLIP_CHILD_CONDITIONS,
+    "Salary Slip Loan": _SLIP_CHILD_CONDITIONS,
+    "PWA Notification": "future.mobile.notifications.permissions.pwa_notification_query",
 }
 
 has_permission = {
@@ -141,6 +224,9 @@ has_permission = {
     "Discount Approval Log": "future.permissions.visibility.owner_has_permission",
     "Fee Refund Request": "future.permissions.visibility.owner_has_permission",
     "Fee Transfer Request": "future.permissions.visibility.owner_has_permission",
+    # Future Connect (future/mobile)
+    "Salary Slip": "future.mobile.utils.payslip_access.has_permission",
+    "PWA Notification": "future.mobile.notifications.permissions.pwa_notification_has_permission",
 }
 
 scheduler_events = {
@@ -154,6 +240,10 @@ scheduler_events = {
         "future.hostel_management.refresh_all_occupancy",
         "future.admissions.refresh_overdue",
         "future.hr.salary_privacy.send_expiry_reminders",
+        # Future Connect: idle/revoked mobile tokens, push devices without an Active mobile session.
+        "future.mobile.auth.expire_idle_mobile_tokens",
+        "future.mobile.auth.purge_revoked_mobile_tokens",
+        "future.mobile.push.devices.prune_devices",
     ],
 }
 
@@ -210,10 +300,21 @@ add_to_apps_screen = [
 # before_install = "future.install.before_install"
 # after_install = "future.install.after_install"
 
-after_install = "future.setup.install.after_install"
+# Future Connect (future/mobile): provision the app's OAuth Client, index refresh tokens and
+# sessions and the leave approval queue, add its Custom Fields and Property Setters.
+_MOBILE_SETUP = [
+    "future.mobile.auth.ensure_oauth_client",
+    "future.mobile.auth.ensure_refresh_token_index",
+    "future.mobile.auth.ensure_session_index",
+    "future.mobile.utils.approvers.ensure_leave_approver_index",
+    "future.mobile.custom_fields.ensure_custom_fields",
+    "future.mobile.custom_fields.ensure_property_setters",
+]
+after_install = ["future.setup.install.after_install", *_MOBILE_SETUP]
 after_migrate = [
     "future.setup.workspace.hide_unused_workspaces",
     "future.setup.install.after_migrate",
+    *_MOBILE_SETUP,
 ]
 
 # Uninstallation
@@ -329,7 +430,7 @@ doctype_list_js = {
 # Testing
 # -------
 
-# before_tests = "future.install.before_tests"
+before_tests = "future.mobile.tests.seed.before_tests"
 
 # Overriding Methods
 # ------------------------------
@@ -343,6 +444,10 @@ override_whitelisted_methods = {
     "frappe.desk.form.assign_to.add_multiple": "future.bulk_assign.add_multiple",
     "frappe.desk.form.assign_to.remove": "future.lead_management.remove_assignment",
     "frappe.desk.form.assign_to.remove_multiple": "future.lead_management.remove_multiple_assignments",
+    # Future Connect social sign-in: sign-in policies, then the web session ends (future.mobile.oauth).
+    # authorize: frappe 16 issues the code there when it skips consent; send the app on to approve.
+    "frappe.integrations.oauth2.authorize": "future.mobile.oauth.authorize",
+    "frappe.integrations.oauth2.approve": "future.mobile.oauth.approve",
 }
 before_request = ["future.hr.salary_privacy.before_request"]
 on_login = "future.hr.salary_privacy.on_login"

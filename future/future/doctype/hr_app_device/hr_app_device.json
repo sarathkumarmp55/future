@@ -1,0 +1,117 @@
+{
+ "actions": [],
+ "autoname": "field:device_id",
+ "creation": "2026-10-07 12:00:00.000000",
+ "description": "App installs registered for push notifications. Rows are managed by the crenya HR app; delete a row to stop pushes to that install until it registers again.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "device_id",
+  "user",
+  "platform",
+  "app_version",
+  "last_seen",
+  "sealed_token",
+  "sealed_at",
+  "token_sha256",
+  "session_hash"
+ ],
+ "fields": [
+  {
+   "fieldname": "device_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Device ID",
+   "length": 32,
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "User",
+   "options": "User",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "platform",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Platform",
+   "options": "ios\nandroid",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "app_version",
+   "fieldtype": "Data",
+   "label": "App Version",
+   "length": 32,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_seen",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Last Seen",
+   "read_only": 1
+  },
+  {
+   "description": "Sealed by the push relay; only the relay can open it. Empty after the relay asked for a new seal: the install gets no push until it registers again.",
+   "fieldname": "sealed_token",
+   "fieldtype": "Small Text",
+   "label": "Sealed Token",
+   "read_only": 1
+  },
+  {
+   "description": "When the relay sealed the token. A seal older than 7 days is not reused: the next register seals the token again.",
+   "fieldname": "sealed_at",
+   "fieldtype": "Datetime",
+   "label": "Sealed At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "token_sha256",
+   "fieldtype": "Data",
+   "label": "Token SHA-256",
+   "length": 64,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "description": "SHA-256 of the OAuth access token the install registered with. Pushes go only to installs whose session is still active.",
+   "fieldname": "session_hash",
+   "fieldtype": "Data",
+   "label": "Session Hash",
+   "length": 64,
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-10-07 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "name": "HR App Device",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "delete": 1,
+   "read": 1,
+   "role": "System Manager"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

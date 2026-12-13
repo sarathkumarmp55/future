@@ -1,0 +1,341 @@
+"""Expense Claims of the session employee (Plan 4): what can be claimed, creating a claim with its
+receipt photos in one request, and reading a receipt back. The list, detail, timeline and withdraw
+are the `requests` endpoints, kind "expense".
+
+PD1, one request: the claim and every receipt are stored together or not at all. Every receipt is
+checked and re-encoded (utils.receipts) before anything is written; then the claim is inserted, then
+each receipt as a private File attached to it. If anything fails after that, the request rolls back,
+and frappe's File.on_rollback deletes the files it already wrote to disk.
+
+PD15, idempotent: a create carries the app's request id (one per form session, reused on every
+retry). A known id answers with the claim it made (`duplicate: true`) and writes nothing.
+
+Nothing the client sends decides who the claim is for, whom it goes to, which company, accounts or
+cost center it books to, or what is sanctioned: the employee is the session's, the approver is
+default_expense_approver's, the rest comes from the Employee and the Company."""
+
+import json
+import re
+
+import erpnext
+import frappe
+from frappe import _
+from frappe.utils import getdate, nowdate
+
+from future.mobile.kinds import get_kind
+from future.mobile.kinds.base import user_ref
+from future.mobile.kinds.expense import company_money, plain
+from future.mobile.utils.approvers import can_decide_expense, default_expense_approver
+from future.mobile.utils.dates import parse_date
+from future.mobile.utils.receipts import (
+	MAX_ITEMS,
+	MAX_RECEIPT_BYTES,
+	MAX_RECEIPTS,
+	claim_receipts,
+	normalise_receipt,
+	sniff,
+)
+from future.mobile.utils.request_input import (
+	REQUEST_ID_FIELD,
+	REQUEST_ID_RE,
+	create_once,
+	invalid,
+	parse_amount,
+)
+from future.mobile.utils.session import get_session_employee
+
+DOCTYPE = "Expense Claim"
+DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+MAX_DESCRIPTION_LENGTH = 500
+MAX_REMARK_LENGTH = 1000
+RECEIPT_FOLDER = "Home/Attachments"
+DUPLICATE_SAVEPOINT = "hr_api_expense_create"
+
+
+@frappe.whitelist(methods=["GET"])
+def options() -> dict:
+	"""What the claim form needs: {"currency", "precision", "types": [{name, description}],
+	"approver": {user, full_name} | None, "limits": {max_items, max_receipts, max_receipt_bytes},
+	"unavailable": the PD8 sentence | None}. The types are those with an account for the employee's
+	company (HRMS refuses any other on save)."""
+	employee = get_session_employee()
+	company = frappe.db.get_value("Employee", employee, "company")
+	currency, precision = company_money(company)
+	types = frappe.get_all(
+		"Expense Claim Type",
+		filters={"name": ("in", sorted(configured_types(company)) or [""])},
+		fields=["name", "description"],
+		order_by="name asc",
+	)
+	return {
+		"currency": currency,
+		"precision": precision,
+		"types": [{"name": t.name, "description": plain(t.description)} for t in types],
+		"approver": user_ref(default_expense_approver(employee)),
+		"limits": {
+			"max_items": MAX_ITEMS,
+			"max_receipts": MAX_RECEIPTS,
+			"max_receipt_bytes": MAX_RECEIPT_BYTES,
+		},
+		"unavailable": unavailable(company),
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def create(items: str, remark: str = "", request_id: str = "") -> dict:
+	"""Create an Open claim for the session employee from a multipart POST: `items` (JSON
+	[{expense_type, expense_date "YYYY-MM-DD", amount "12.500", description}]), `remark`,
+	`request_id` (PD15) and up to MAX_RECEIPTS file parts named `receipts`.
+	-> {"name", "status", "receipts": how many were stored, "duplicate": bool}.
+
+	Werkzeug has already parsed and spooled the body (the request-size limit is frappe's
+	max_content_length / site config `max_file_size`); each part is then read only up to one byte
+	past MAX_RECEIPT_BYTES, which bounds memory, and a larger one is refused. Other form fields are ignored (frappe passes only the named arguments)."""
+	employee = get_session_employee()
+	parts = frappe.request.files.getlist("receipts") if frappe.request and frappe.request.files else []
+	# More parts than allowed are refused (by _create) without reading any of them.
+	if len(parts) > MAX_RECEIPTS:
+		receipts = [b""] * len(parts)
+	else:
+		receipts = [part.stream.read(MAX_RECEIPT_BYTES + 1) for part in parts]
+	# frappe's File.validate copies a `file_size` form field over the size it measured.
+	frappe.form_dict.pop("file_size", None)
+	try:
+		parsed = json.loads(items) if isinstance(items, str) else items
+	except ValueError:
+		parsed = None
+	if not isinstance(parsed, list):
+		invalid()
+	return _create(employee, parsed, remark, request_id, receipts)
+
+
+def _create(employee: str, items: list[dict], remark: str, request_id: str, receipts: list[bytes]) -> dict:
+	"""The body of `create` (see the module docstring for the order of the checks)."""
+	request_id = (request_id or "").strip() if isinstance(request_id, str) else invalid()
+	if request_id and not REQUEST_ID_RE.fullmatch(request_id):
+		invalid()
+	if request_id:
+		existing = _existing(employee, request_id)
+		if existing:
+			return existing
+
+	company = frappe.db.get_value("Employee", employee, "company")
+	sentence = unavailable(company)
+	if sentence:
+		frappe.throw(sentence)
+	precision = company_money(company)[1]
+	rows = _validate_items(employee, company, items, precision)
+	remark = (remark or "").strip() if isinstance(remark, str) else invalid()
+	if len(remark) > MAX_REMARK_LENGTH:
+		frappe.throw(_("Remark is too long."))
+	if len(receipts) > MAX_RECEIPTS:
+		frappe.throw(_("A claim can have at most {0} receipts.").format(MAX_RECEIPTS))
+	files = [normalise_receipt(raw, n) for n, raw in enumerate(receipts, 1)]
+	approver = default_expense_approver(employee)
+	if not approver:
+		frappe.throw(_("No expense approver is set for you. Contact HR."))
+
+	cost_center = erpnext.get_default_cost_center(company)
+	values = {
+		"doctype": DOCTYPE,
+		"employee": employee,
+		"company": company,
+		"posting_date": nowdate(),
+		"expense_approver": approver,
+		"approval_status": "Draft",
+		"payable_account": frappe.get_cached_value(
+			"Company", company, "default_expense_claim_payable_account"
+		),
+		"cost_center": cost_center,
+		"remark": remark,
+		"expenses": [dict(row, cost_center=cost_center, sanctioned_amount=row["amount"]) for row in rows],
+		REQUEST_ID_FIELD: request_id or None,
+	}
+
+	def build():
+		doc = frappe.get_doc(dict(values))
+		# HRMS tells the approver from after_insert, as a push that no rollback recalls: held back
+		# until the receipts are stored too.
+		doc.notify_approver = _held_back
+		return doc
+
+	def after(doc):
+		for file_name, content in files:
+			_attach(doc.name, file_name, content)
+		del doc.notify_approver
+		doc.notify_approver()
+		return {
+			"name": doc.name,
+			"status": get_kind("expense").status(doc),
+			"receipts": len(files),
+			"duplicate": False,
+		}
+
+	return create_once(employee, request_id, _existing, build, after, DUPLICATE_SAVEPOINT)
+
+
+def _held_back() -> None:
+	"""Stands in for HRMS's notify_approver while the claim's receipts are stored."""
+
+
+def _attach(claim: str, file_name: str, content: bytes) -> None:
+	"""One receipt as a private File of `claim`, with the caller's own permissions.
+
+	On disk it gets a unique, unguessable name (receipt-1-<16 random chars>.jpg): frappe picks the
+	disk name by checking whether a path exists and then writing it, so with the same name for every
+	claim two concurrent creates could write the same path, leaving a File that shows a colleague's
+	image and a rollback that deletes a committed claim's file. The File's `file_name` is then set
+	back to the receipt's own name (receipt-1.jpg), which detail and download show."""
+	stem, extension = file_name.rsplit(".", 1)
+	file = frappe.get_doc(
+		{
+			"doctype": "File",
+			"file_name": f"{stem}-{frappe.generate_hash(length=16)}.{extension}",
+			"attached_to_doctype": DOCTYPE,
+			"attached_to_name": claim,
+			"folder": RECEIPT_FOLDER,
+			"is_private": 1,
+			"content": content,
+		}
+	)
+	file.insert()
+	if file.file_name != file_name:
+		file.db_set("file_name", file_name, update_modified=False)
+
+
+def _existing(employee: str, request_id: str, for_update: bool = False) -> dict | None:
+	"""The claim this employee's request id already made, as `create` answers it; None if none.
+	`for_update` reads the latest committed row (a locking read), past this transaction's
+	snapshot."""
+	row = frappe.db.get_value(
+		DOCTYPE,
+		{REQUEST_ID_FIELD: request_id, "employee": employee},
+		["name", "docstatus", "approval_status", "employee"],
+		as_dict=True,
+		for_update=for_update,
+	)
+	if not row:
+		return None
+	return {
+		"name": row.name,
+		"status": get_kind("expense").status(row),
+		"receipts": len(claim_receipts(row.name)),
+		"duplicate": True,
+	}
+
+
+def _validate_items(employee: str, company: str, items, precision: int) -> list[dict]:
+	"""The claim's rows from the client's items: {expense_type, expense_date, amount, description}."""
+	if not isinstance(items, list):
+		invalid()
+	if not items:
+		frappe.throw(_("Add at least one expense."))
+	if len(items) > MAX_ITEMS:
+		frappe.throw(_("A claim can have at most {0} expenses.").format(MAX_ITEMS))
+	types = configured_types(company)
+	today = getdate(nowdate())
+	joining = frappe.db.get_value("Employee", employee, "date_of_joining")
+	rows = []
+	for item in items:
+		if not isinstance(item, dict):
+			invalid()
+		expense_type = item.get("expense_type")
+		if not isinstance(expense_type, str) or expense_type not in types:
+			frappe.throw(
+				_("Expense type {0} is not set up for your company. Contact HR.").format(
+					str(expense_type or "")[:140]
+				)
+			)
+		amount = parse_amount(item.get("amount"), precision)
+		expense_date = item.get("expense_date")
+		if not isinstance(expense_date, str) or not DATE_RE.fullmatch(expense_date):
+			frappe.throw(_("Invalid date."))
+		expense_date = parse_date(expense_date)
+		if expense_date > today:
+			frappe.throw(_("An expense date cannot be in the future."))
+		if joining and expense_date < getdate(joining):
+			frappe.throw(_("An expense date cannot be before your joining date."))
+		description = item.get("description") or ""
+		if not isinstance(description, str):
+			invalid()
+		description = description.strip()
+		if len(description) > MAX_DESCRIPTION_LENGTH:
+			frappe.throw(_("Description is too long."))
+		rows.append(
+			{
+				"expense_type": expense_type,
+				"expense_date": expense_date,
+				"amount": amount,
+				"description": description,
+			}
+		)
+	return rows
+
+
+def configured_types(company: str | None) -> set[str]:
+	"""Expense Claim Types with an account for `company` (PD8): HRMS refuses any other on save."""
+	if not company:
+		return set()
+	return set(
+		frappe.get_all(
+			"Expense Claim Account",
+			filters={
+				"parenttype": "Expense Claim Type",
+				"company": company,
+				"default_account": ("is", "set"),
+			},
+			pluck="parent",
+			distinct=True,
+		)
+	)
+
+
+def unavailable(company: str | None) -> str | None:
+	"""PD8: one plain sentence when the company is not set up for claims (no payable account, no
+	default cost center, or no expense type with an account), else None. HRMS would answer later,
+	on save or approval, with a message full of links."""
+	if not company:
+		return _("Expense claims are not set up for your company yet. Contact HR.")
+	payable, cost_center = frappe.get_cached_value(
+		"Company", company, ["default_expense_claim_payable_account", "cost_center"]
+	)
+	if not payable or not cost_center or not configured_types(company):
+		return _("Expense claims are not set up for your company yet. Contact HR.")
+	return None
+
+
+@frappe.whitelist(methods=["GET"])
+def receipt(name: str, file: str):
+	"""One receipt of a claim, as the image itself (inline). For the claim's employee, or whoever
+	may decide the claim (can_decide_expense, re-checked here); and only a receipt of that claim
+	(utils.receipts.claim_receipts), looked up by its File name (never by a path). Anything else, a
+	missing claim or file, another attachment (a PDF or a link added in the desk), or a file whose
+	content is gone or is not a JPEG/PNG image, is the same PermissionError (403), never a 500."""
+	denied = _("You cannot view this receipt.")
+	if not isinstance(name, str) or not isinstance(file, str) or not name or not file:
+		frappe.throw(denied, frappe.PermissionError)
+	claim = frappe.db.get_value(DOCTYPE, name, ["name", "employee", "expense_approver"], as_dict=True)
+	user = frappe.session.user
+	if not claim or not (
+		user == frappe.db.get_value("Employee", claim.employee, "user_id") or can_decide_expense(user, claim)
+	):
+		frappe.throw(denied, frappe.PermissionError)
+	if file not in {f.name for f in claim_receipts(claim.name)}:
+		frappe.throw(denied, frappe.PermissionError)
+	doc = frappe.get_doc("File", file)
+	messages = len(frappe.local.message_log)
+	try:
+		content = doc.get_content()
+	except Exception:
+		content = None  # the disk file is gone, or unreadable: frappe's own message is dropped
+		del frappe.local.message_log[messages:]
+	if isinstance(content, str):
+		content = content.encode()
+	content_type = sniff(content) if content else None
+	if not content_type:
+		frappe.throw(denied, frappe.PermissionError)
+	frappe.local.response.filename = doc.file_name
+	frappe.local.response.filecontent = content
+	frappe.local.response.type = "download"
+	frappe.local.response.display_content_as = "inline"
+	frappe.local.response.content_type = content_type

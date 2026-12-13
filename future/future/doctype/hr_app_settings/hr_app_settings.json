@@ -1,0 +1,94 @@
+{
+ "actions": [],
+ "creation": "2026-10-06 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "accent_light",
+  "accent_dark",
+  "min_app_version",
+  "routing_admin_roles",
+  "payslip_admin_roles",
+  "push_section",
+  "push_relay_url",
+  "push_site_id",
+  "push_site_key"
+ ],
+ "fields": [
+  {
+   "fieldname": "accent_light",
+   "fieldtype": "Color",
+   "label": "Accent (light)",
+   "description": "Brand accent for light mode. Must have contrast of at least 4.5:1 against white."
+  },
+  {
+   "fieldname": "accent_dark",
+   "fieldtype": "Color",
+   "label": "Accent (dark)",
+   "description": "Brand accent for dark mode. Must have contrast of at least 4.5:1 against #141417."
+  },
+  {
+   "default": "1.0.0",
+   "fieldname": "min_app_version",
+   "fieldtype": "Data",
+   "label": "Minimum App Version",
+   "reqd": 1
+  },
+  {
+   "fieldname": "routing_admin_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Routing Admin Roles",
+   "options": "HR App Routing Role",
+   "description": "Roles, besides HR User, HR Manager and System Manager, whose holders may change leave approvers, departments and reporting lines. Add a role here only if your HR staff use their own role instead of HR User or HR Manager."
+  },
+  {
+   "fieldname": "payslip_admin_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Payslip Admin Roles",
+   "options": "HR App Routing Role",
+   "description": "Roles, besides HR User and HR Manager, whose holders see every employee's salary slips (for example Accounts User, for a payroll accounts team). Leave empty unless that team needs it: everyone else sees only their own submitted payslips."
+  },
+  {
+   "fieldname": "push_section",
+   "fieldtype": "Section Break",
+   "label": "Push",
+   "description": "The crenya push relay that delivers notifications to the app. Set all three fields, or none to turn push notifications off."
+  },
+  {
+   "fieldname": "push_relay_url",
+   "fieldtype": "Data",
+   "label": "Push Relay URL",
+   "description": "For example https://push.crenya.com. Must use HTTPS."
+  },
+  {
+   "fieldname": "push_site_id",
+   "fieldtype": "Data",
+   "label": "Push Site ID",
+   "description": "This site's ID at the relay, as given by crenya."
+  },
+  {
+   "fieldname": "push_site_key",
+   "fieldtype": "Password",
+   "label": "Push Site Key",
+   "length": 64,
+   "description": "This site's relay key: 64 hexadecimal characters, as given by crenya."
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-10-07 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "name": "HR App Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
