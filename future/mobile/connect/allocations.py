@@ -5,6 +5,7 @@ unused days lapse at month end."""
 from datetime import date
 
 import frappe
+from frappe import _
 from frappe.utils import add_days, cint, date_diff, flt, get_first_day, get_last_day, getdate, nowdate
 
 from future.mobile.connect.context import get_settings
@@ -166,6 +167,13 @@ def apply_comp_off_expiry(doc, method=None):
 		expiry,
 		update_modified=False,
 	)
+
+
+def block_cancel_after_expiry(doc, method=None):
+	"""Compensatory Leave Request before_cancel: once the expiry job has handled a comp-off, HRMS's
+	reversal would take its days out a second time."""
+	if doc.get(EXPIRED_FIELD):
+		frappe.throw(_("This comp-off has already expired and cannot be cancelled."))
 
 
 def expire_comp_offs(today=None) -> int:
