@@ -658,7 +658,7 @@ class TestPushSender(IntegrationTestCase):
 					"for_user": EMPLOYEE_USER,
 					"from_user": "Administrator",
 					"subject": f"<b>Office closed</b> Thursday ({MARKER})",
-					"document_type": "Company",
+					"document_type": "Leave Type",
 					"document_name": COMPANY,
 				}
 			).insert(ignore_permissions=True)

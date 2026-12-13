@@ -98,7 +98,7 @@ class TestNotificationsApi(IntegrationTestCase):
 				"from_user": "Administrator",
 				"subject": f"<b>Office closed</b> Thursday ({MARKER})",
 				"email_content": "<p>The office is closed on <b>Thursday</b>.</p><p>Q&amp;A at 9</p>",
-				"document_type": "Company",
+				"document_type": "Leave Type",
 				"document_name": COMPANY,
 			}
 		).insert(ignore_permissions=True)
@@ -351,7 +351,7 @@ class TestNotificationsApi(IntegrationTestCase):
 				"for_user": MANAGER_USER,
 				"from_user": "Administrator",
 				"subject": f"Managers meeting ({MARKER})",
-				"document_type": "Company",
+				"document_type": "Leave Type",
 				"document_name": COMPANY,
 			}
 		).insert(ignore_permissions=True)
