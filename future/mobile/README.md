@@ -68,6 +68,9 @@ Desk -> OAuth Client -> **Future Connect** -> "Redirect URIs" (one per line). Ke
 | `api.v1.leave.preview` (GET) | `leave_type, from_date, to_date`, [`half_day, half_day_date`] | `{days, balance, balance_after, approver, parts?}` |
 | `api.v1.leave.apply` (POST) | `leave_type, from_date, to_date`, [`half_day, half_day_date, reason`] | `{name, status, total_leave_days, names[], split}` |
 | `api.v1.leave.withdraw` (POST) | `name` | `{name, status}` |
+| `connect.leave.types` (GET) | - | `[{leave_type, role, hint, balance}]`: the `api.v1.leave.types` rows (same order) with the policy role (`CL`, `SL`, `EL`, `DOT`, `COFF` or null, from the `*_leave_type` settings), a hint from the settings (`"1 per month"`, `"3–7 days"`, `"Valid 60 days"`; null for DOT and others) and the balance (null for types without one) |
+| `connect.compoff.request` (POST) | `work_date`, [`reason, half_day`=0] | `{name, status}`. Creates a Compensatory Leave Request for the caller (comp-off leave type); HRMS's holiday and attendance checks come back as a `ValidationError`; the approval chain routes it |
+| `connect.compoff.requests` (GET) | - | the caller's comp-off credit requests, newest first: `[{name, work_date, reason, status: Pending/Approved/Rejected/Cancelled, creation}]` |
 
 **Split leave.** A request that crosses a month boundary is split into one Leave Application per month so each is checked against its own allocation. `preview` then adds `parts: [{from_date, to_date, days, balance}]` (the top-level `balance` and `balance_after` are the first part's). `apply` returns the first part's `name, status, total_leave_days` plus `names` (all application names, in date order) and `split: true`. Either every part is created or none. A request inside one month returns `names: [name]`, `split: false`.
 
@@ -113,6 +116,13 @@ The approval chain is HR Admin (level 1) -> Team Lead (level 2) -> Reporting Man
 | `api.v1.payslip.pdf` (GET) | `name` | `application/pdf` |
 
 Payslips are only ever served to the employee they belong to; a custodian or approver sees nothing.
+
+### Profile documents
+
+| Path | Params | Response |
+| --- | --- | --- |
+| `connect.profile.documents` (GET) | - | `[{name, file_name, file_type, file_size, creation}]`: Files attached to the caller's own Employee record, newest first |
+| `connect.profile.document` (GET) | `file` (File name) | the file as a download; `PermissionError` unless it is attached to the caller's own Employee |
 
 ### Social wall (community)
 
