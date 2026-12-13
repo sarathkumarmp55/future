@@ -52,6 +52,7 @@ from future.mobile.kinds.base import (
 	timeline,
 	user_ref,
 )
+from future.mobile.connect.chain import LEVEL_FIELD, is_chain_approver
 from future.mobile.utils.approvers import (
 	EXPENSE_APPROVER_ROLE,
 	EXPENSE_APPROVER_TABLE,
@@ -81,9 +82,10 @@ QUEUE_FIELDS = (
 	"total_claimed_amount",
 	"remark",
 	"creation",
+	LEVEL_FIELD,
 )
 # What can_decide_expense needs; enough for the count.
-COUNT_FIELDS = ("name", "employee", "expense_approver")
+COUNT_FIELDS = ("name", "employee", "expense_approver", LEVEL_FIELD)
 
 
 class ExpenseKind(WithdrawDeletesDraft, Kind):
@@ -107,6 +109,7 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 		"docstatus",
 		"creation",
 		"owner",
+		LEVEL_FIELD,
 	)
 	summary_fields = (
 		"name",
@@ -242,10 +245,13 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 		"""D9: whom HRMS routes claims to: the Expense Approver role, and named as some Active
 		Employee's expense_approver or in a Department's expense approver table (the lookups
 		bootstrap shares with is_approver)."""
-		return EXPENSE_APPROVER_ROLE in frappe.get_roles(user) and (
-			named_on_employee(user, "expense_approver")
-			or EXPENSE_APPROVER_TABLE in department_approver_tables(user)
-		)
+		return (
+			EXPENSE_APPROVER_ROLE in frappe.get_roles(user)
+			and (
+				named_on_employee(user, "expense_approver")
+				or EXPENSE_APPROVER_TABLE in department_approver_tables(user)
+			)
+		) or is_chain_approver(user)
 
 	def queue(self, user: str) -> list:
 		rows = self._queue_rows(user, QUEUE_FIELDS)
@@ -260,7 +266,7 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 
 		A user who is neither HR nor an Expense Approver can decide nothing (can_decide_expense), so
 		they get an empty queue without a query."""
-		if not (is_hr(user) or EXPENSE_APPROVER_ROLE in frappe.get_roles(user)):
+		if not (is_hr(user) or EXPENSE_APPROVER_ROLE in frappe.get_roles(user) or is_chain_approver(user)):
 			return []
 		filters = {"docstatus": 0, "approval_status": "Draft", "expense_approver": user}
 		employee = get_session_employee(required=False)

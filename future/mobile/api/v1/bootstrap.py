@@ -28,7 +28,8 @@ def get() -> dict:
 		# named as an approver somewhere, and the leave queue's length. Newer builds read
 		# approvals_counts (one segment per key) and approvals_total.
 		is_approver = is_named_approver(user)
-	leave_count = approvals_counts["leave"] if "leave" in approvals_counts else approvals.count("leave")
+		# Inside the block: the leave queue asks the same chain-approver question (connect.chain).
+		leave_count = approvals_counts["leave"] if "leave" in approvals_counts else approvals.count("leave")
 	return {
 		"user": {"email": user, "full_name": user_row.full_name, "language": user_row.language},
 		"employee": _employee(),

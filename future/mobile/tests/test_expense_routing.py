@@ -168,13 +168,16 @@ class TestExpenseApprovers(ExpenseTestCase):
 				"future.mobile.utils.approvers.guard_claim_payment_terms",
 				"future.mobile.utils.approvers.guard_expense_approval_status",
 				"future.mobile.utils.approvers.guard_decided_claim_items",
+				# Task 6: the approval chain's guard, appended last.
+				"future.mobile.connect.chain.validate",
 			],
 		)
-		for doctype in (DOCTYPE, "Employee Advance"):
+		# Task 6: the approval chain starts a new claim after the employee guard.
+		for doctype, after in ((DOCTYPE, ["future.mobile.connect.chain.start"]), ("Employee Advance", [])):
 			with self.subTest(doctype):
 				self.assertEqual(
 					events[doctype]["before_validate"],
-					["future.mobile.utils.approvers.guard_request_employee"],
+					["future.mobile.utils.approvers.guard_request_employee", *after],
 				)
 
 	def test_legitimate_includes_parent_department_rows(self):

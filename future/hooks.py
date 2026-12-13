@@ -70,6 +70,11 @@ app_include_js = ["hrms_datatable_fix.bundle.js", "salary_privacy.bundle.js"]
 # Future Connect: a request's employee is fixed once it exists (outside HR): before_validate, so it
 # answers before HRMS's own validate (which may refuse the move with its own message) and the other guards.
 _REQUEST_EMPLOYEE_GUARD = "future.mobile.utils.approvers.guard_request_employee"
+# Future Connect approval chain (future/mobile/connect/chain.py): a new request goes to level 1
+# before HRMS's own validate (which may require an approver); the guard runs last in validate.
+_CHAIN_START = "future.mobile.connect.chain.start"
+_CHAIN_VALIDATE = "future.mobile.connect.chain.validate"
+_CHAIN_ONLOAD = "future.mobile.connect.chain.set_desk_onload"
 doc_events = {
     # Salary privacy guards (no-ops until Salary Privacy Settings is enabled). See future/hr/salary_privacy.py.
     "*": {
@@ -78,7 +83,14 @@ doc_events = {
         "onload": "future.hr.salary_privacy.on_load",
     },
     "Compensatory Leave Request": {
-        "before_submit": "future.mobile.connect.allocations.remember_comp_off",
+        "before_validate": _CHAIN_START,
+        "validate": _CHAIN_VALIDATE,
+        "onload": _CHAIN_ONLOAD,
+        "after_insert": "future.mobile.connect.chain.after_insert",
+        "before_submit": [
+            "future.mobile.connect.allocations.remember_comp_off",
+            "future.mobile.connect.chain.block_rejected_submit",
+        ],
         "on_submit": "future.mobile.connect.allocations.apply_comp_off_expiry",
     },
     "Leave Allocation": {"validate": "future.mobile.connect.allocations.set_comp_off_expiry"},
@@ -136,19 +148,24 @@ doc_events = {
         "on_trash": "future.mobile.auth.sync_consent_skip",
     },
     "Leave Application": {
-        "before_validate": _REQUEST_EMPLOYEE_GUARD,
+        "before_validate": [_REQUEST_EMPLOYEE_GUARD, _CHAIN_START],
         "validate": [
             "future.mobile.utils.approvers.validate_leave_approver",
             "future.mobile.utils.approvers.guard_withdrawn_leave",
             "future.mobile.connect.rules.validate_leave_application",
+            _CHAIN_VALIDATE,
         ],
+        "onload": _CHAIN_ONLOAD,
     },
     "Attendance Request": {
-        "before_validate": _REQUEST_EMPLOYEE_GUARD,
+        "before_validate": [_REQUEST_EMPLOYEE_GUARD, _CHAIN_START],
         "validate": [
             "future.mobile.utils.approvers.guard_attendance_rejection",
             "future.mobile.connect.rules.validate_attendance_request",
+            _CHAIN_VALIDATE,
         ],
+        "onload": _CHAIN_ONLOAD,
+        "after_insert": "future.mobile.connect.chain.after_insert",
         "on_trash": "future.mobile.utils.approvers.guard_attendance_request_delete",
         "after_delete": "future.mobile.kinds.base.remove_request_references",
     },
@@ -160,13 +177,15 @@ doc_events = {
         ],
     },
     "Expense Claim": {
-        "before_validate": _REQUEST_EMPLOYEE_GUARD,
+        "before_validate": [_REQUEST_EMPLOYEE_GUARD, _CHAIN_START],
         "validate": [
             "future.mobile.utils.approvers.validate_expense_approver",
             "future.mobile.utils.approvers.guard_claim_payment_terms",
             "future.mobile.utils.approvers.guard_expense_approval_status",
             "future.mobile.utils.approvers.guard_decided_claim_items",
+            _CHAIN_VALIDATE,
         ],
+        "onload": _CHAIN_ONLOAD,
         "on_trash": "future.mobile.utils.approvers.guard_expense_claim_delete",
         "after_delete": "future.mobile.kinds.base.remove_request_references",
     },
@@ -322,6 +341,8 @@ _MOBILE_SETUP = [
     "future.mobile.custom_fields.ensure_property_setters",
     # After future.setup.install (salary privacy's role): Salary Viewer is a payslip admin role.
     "future.mobile.utils.payslip_access.ensure_salary_viewer_payslip_admin",
+    # Future Connect approval chain: Employee level approvers, request level and trail.
+    "future.mobile.connect.fields.ensure_connect_fields",
 ]
 after_install = ["future.setup.install.after_install", *_MOBILE_SETUP]
 after_migrate = [
@@ -400,6 +421,11 @@ doctype_js = {
     "Program" : "public/js/program.js",
     "Program Enrollment" : "public/js/program_enrollment.js",
     "Student" : "public/js/student.js",
+    # Future Connect approval chain: Approve (level n of m) / Reject for the current level's approver.
+    "Leave Application" : "public/js/connect_chain.js",
+    "Attendance Request" : "public/js/connect_chain.js",
+    "Compensatory Leave Request" : "public/js/connect_chain.js",
+    "Expense Claim" : "public/js/connect_chain.js",
     
 }
 

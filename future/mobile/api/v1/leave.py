@@ -11,6 +11,7 @@ from hrms.hr.doctype.leave_application.leave_application import (
 )
 
 from future.mobile.kinds import get_kind
+from future.mobile.connect.chain import first_approver
 from future.mobile.utils.approvers import default_leave_approver
 from future.mobile.utils.dates import parse_date
 from future.mobile.utils.session import get_session_employee, run_locked
@@ -112,7 +113,8 @@ def apply(
 	)
 	# HRMS's choice (Employee.leave_approver, else the department's first row), never the
 	# employee's own user: their queue leaves it out, so it would wait forever (Plan 4 I2).
-	approver = default_leave_approver(employee)
+	# An employee with an approval chain goes to its level 1 (connect.chain.start sets it too).
+	approver = first_approver(employee) or default_leave_approver(employee)
 	if not approver and frappe.db.get_single_value(
 		"HR Settings", "leave_approver_mandatory_in_leave_application"
 	):
@@ -176,7 +178,7 @@ def _parse_request(leave_type, from_date, to_date, half_day, half_day_date):
 
 
 def _approver(employee: str) -> dict | None:
-	user = default_leave_approver(employee)
+	user = first_approver(employee) or default_leave_approver(employee)
 	if not user:
 		return None
 	return {"user": user, "full_name": frappe.db.get_value("User", user, "full_name") or user}

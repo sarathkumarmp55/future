@@ -76,6 +76,9 @@ EMPLOYEE_ROUTING_FIELDS = (
 	"department",
 	"reports_to",
 	"user_id",
+	# Future Connect approval chain levels 1 and 2 (connect.chain; level 3 is reports_to).
+	"custom_hr_admin",
+	"custom_team_lead",
 )
 # System contexts without a meaningful session user. Not in_import: Data Import runs as a real
 # user, so the role check below decides (HR imports pass; a non-HR importer must not).
@@ -242,10 +245,20 @@ def department_approver_tables(user: str) -> frozenset[str]:
 
 
 def is_named_approver(user: str) -> bool:
-	"""Some Employee or Department names `user` as an approver of any kind (leave, expense, shift)."""
-	return any(named_on_employee(user, field) for field in APPROVER_FIELDS) or bool(
-		department_approver_tables(user)
+	"""Some Employee or Department names `user` as an approver of any kind (leave, expense, shift),
+	or `user` holds a level of some employee's approval chain (connect.chain)."""
+	return (
+		any(named_on_employee(user, field) for field in APPROVER_FIELDS)
+		or bool(department_approver_tables(user))
+		or _chain().is_chain_approver(user)
 	)
+
+
+def _chain():
+	"""future.mobile.connect.chain (imported late: it imports this module)."""
+	from future.mobile.connect import chain
+
+	return chain
 
 
 def is_shift_approver(user: str) -> bool:
@@ -294,13 +307,21 @@ def can_decide_leave(user: str, doc, cache: dict | None = None) -> bool:
 	"""HR decides any request it may read (hr_may_open); anyone else as approver_decides_leave.
 
 	`cache` (employee -> approvers), when given, is shared across calls by the caller, e.g. one
-	queue listing; it is never kept beyond that."""
+	queue listing; it is never kept beyond that.
+
+	A request in the approval chain (connect.chain): its current level's approver, or HR Manager /
+	System Manager on their behalf (chain.can_act)."""
+	if _chain().is_chain_doc(doc, "Leave Application"):
+		return _chain().can_act(user, doc, "Leave Application")
 	return hr_may_open(user, "Leave Application", doc) or approver_decides_leave(user, doc, cache)
 
 
 def approver_decides_leave(user: str, doc, cache: dict | None = None) -> bool:
 	"""The approver's path to a leave request: the Leave Approver role, one of the employee's
-	legitimate approvers, on a request routed to one of them too."""
+	legitimate approvers, on a request routed to one of them too. In the approval chain: the
+	current level's approver (chain.is_current_approver)."""
+	if _chain().is_chain_doc(doc, "Leave Application"):
+		return _chain().is_current_approver(user, doc, "Leave Application")
 	if LEAVE_APPROVER_ROLE not in frappe.get_roles(user):
 		return False
 	legitimate = _legitimate(legitimate_leave_approvers, doc.employee, cache)
@@ -322,13 +343,19 @@ def approver_decides_shift(user: str, doc, cache: dict | None = None) -> bool:
 
 def can_decide_expense(user: str, doc, cache: dict | None = None) -> bool:
 	"""HR decides any Expense Claim it may read (hr_may_open); anyone else as
-	approver_decides_expense (`cache` as in can_decide_leave)."""
+	approver_decides_expense (`cache` as in can_decide_leave); in the approval chain as
+	can_decide_leave."""
+	if _chain().is_chain_doc(doc, "Expense Claim"):
+		return _chain().can_act(user, doc, "Expense Claim")
 	return hr_may_open(user, "Expense Claim", doc) or approver_decides_expense(user, doc, cache)
 
 
 def approver_decides_expense(user: str, doc, cache: dict | None = None) -> bool:
 	"""The approver's path to an Expense Claim: the Expense Approver role, one of the employee's
-	legitimate expense approvers (PD3), on a claim routed to one of them too."""
+	legitimate expense approvers (PD3), on a claim routed to one of them too. In the approval chain:
+	the current level's approver (chain.is_current_approver)."""
+	if _chain().is_chain_doc(doc, "Expense Claim"):
+		return _chain().is_current_approver(user, doc, "Expense Claim")
 	if EXPENSE_APPROVER_ROLE not in frappe.get_roles(user):
 		return False
 	legitimate = _legitimate(legitimate_expense_approvers, doc.employee, cache)
@@ -646,8 +673,9 @@ def guard_request_employee(doc, method=None):
 
 def validate_leave_approver(doc, method=None):
 	"""doc_events hook (Leave Application, validate): outside HR, the approver must be one of the
-	employee's legitimate approvers, or empty where HR Settings allow that."""
-	if _is_privileged():
+	employee's legitimate approvers, or empty where HR Settings allow that. A request in the approval
+	chain is routed by the chain (connect.chain.validate guards it)."""
+	if _is_privileged() or _chain().is_chain_doc(doc):
 		return
 	if not (doc.is_new() or doc.has_value_changed("leave_approver")):
 		return
@@ -755,8 +783,9 @@ def validate_expense_approver(doc, method=None):
 	"""doc_events hook (Expense Claim, validate): validate_leave_approver's twin. Outside a
 	privileged context the approver must be one of the employee's legitimate expense approvers
 	(PD3) other than the employee's own user (Plan 4 I2: nobody decides their own claim, PD5, and
-	their queue leaves it out), or empty where HR Settings allow that."""
-	if _is_privileged():
+	their queue leaves it out), or empty where HR Settings allow that. A claim in the approval chain
+	is routed by the chain (connect.chain.validate guards it)."""
+	if _is_privileged() or _chain().is_chain_doc(doc):
 		return
 	if not (doc.is_new() or doc.has_value_changed("expense_approver")):
 		return
@@ -1159,7 +1188,14 @@ def reroute_open(routing: Routing, employees=(), *, names=None) -> dict[str, lis
 		filters["name"] = ("in", list(names) or [""])
 	if employees:
 		filters["employee"] = ("in", employees)
-	rows = frappe.get_all(doctype, filters=filters, fields=["name", "employee", field], order_by="name asc")
+	fields = ["name", "employee", field]
+	# A request in the approval chain is routed by the chain (connect.chain), not re-routed here.
+	in_chain = frappe.get_meta(doctype).has_field("custom_approval_level")
+	if in_chain:
+		fields.append("custom_approval_level")
+	rows = frappe.get_all(doctype, filters=filters, fields=fields, order_by="name asc")
+	if in_chain:
+		rows = [r for r in rows if not cint(r.custom_approval_level)]
 	cache: dict[str, set[str]] = {}
 	users = _applicant_users([r.employee for r in rows])
 	for r in rows:

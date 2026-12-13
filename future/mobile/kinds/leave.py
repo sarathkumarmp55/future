@@ -14,6 +14,7 @@ from frappe import _
 from frappe.utils import flt
 from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
 
+from future.mobile.connect.chain import LEVEL_FIELD, is_chain_approver
 from future.mobile.kinds.base import (
 	DECISION_STATUSES,
 	Kind,
@@ -50,9 +51,10 @@ QUEUE_FIELDS = (
 	"total_leave_days",
 	"posting_date",
 	"description",
+	LEVEL_FIELD,
 )
 # What can_decide_leave needs; enough for the count.
-COUNT_FIELDS = ("name", "employee", "leave_approver")
+COUNT_FIELDS = ("name", "employee", "leave_approver", LEVEL_FIELD)
 
 
 class LeaveKind(Kind):
@@ -76,6 +78,7 @@ class LeaveKind(Kind):
 		"leave_approver",
 		"creation",
 		"owner",
+		LEVEL_FIELD,
 	)
 	summary_fields = (
 		"name",
@@ -132,8 +135,9 @@ class LeaveKind(Kind):
 		return can_decide_leave(user, doc, cache)
 
 	def has_queue(self, user: str) -> bool:
-		"""D9: the Leave Approver role, which HRMS grants to whoever an Employee routes leave to."""
-		return LEAVE_APPROVER_ROLE in frappe.get_roles(user)
+		"""D9: the Leave Approver role, which HRMS grants to whoever an Employee routes leave to, or a
+		level of some employee's approval chain (connect.chain)."""
+		return LEAVE_APPROVER_ROLE in frappe.get_roles(user) or is_chain_approver(user)
 
 	def queue(self, user: str) -> list:
 		return self._queue_rows(user, QUEUE_FIELDS)
@@ -148,7 +152,7 @@ class LeaveKind(Kind):
 
 		A user who is neither HR nor a Leave Approver can decide nothing (can_decide_leave), so they
 		get an empty queue without a query (bootstrap counts the queue for every user)."""
-		if not (is_hr(user) or LEAVE_APPROVER_ROLE in frappe.get_roles(user)):
+		if not (is_hr(user) or LEAVE_APPROVER_ROLE in frappe.get_roles(user) or is_chain_approver(user)):
 			return []
 		# Status Open in every case: a withdrawn draft keeps a separate workflow state as it was.
 		filters = {"docstatus": 0, "leave_approver": user, "status": "Open"}

@@ -23,6 +23,7 @@ from frappe import _
 from frappe.model.workflow import get_transitions
 from frappe.utils import get_datetime
 
+from future.mobile.connect import chain
 from future.mobile.kinds import KINDS, get_kind
 from future.mobile.kinds.base import DECISIONS, frappe_allows, transition_allowed
 
@@ -108,8 +109,9 @@ def act(kind: str, name: str, decision: str, reason: str = "", expected_modified
 
 
 def _act_directly(kind, row, decision: str, reason: str) -> None:
-	"""No workflow: "approve" or "reject", applied by the kind with the approver's own submit
-	permission."""
+	"""No workflow: "approve" or "reject", applied through the approval chain (connect.chain.decide:
+	a request in the chain moves to its next level or gets its final decision; any other request
+	gets the kind's decision, as before) with the approver's own submit permission."""
 	if decision not in DECISIONS:
 		frappe.throw(_("Unsupported decision."))
 	if decision == "reject" and not reason:
@@ -118,7 +120,7 @@ def _act_directly(kind, row, decision: str, reason: str) -> None:
 	if not frappe_allows(kind.doctype, row.name, "submit"):
 		_deny_frappe_permission()
 	_check_self_decision(kind, row, decision)
-	kind.decide(row, decision, reason)
+	chain.decide(frappe._dict(row, doctype=kind.doctype), decision, reason)
 
 
 def _act_by_workflow(kind, row, workflow: str, decision: str, reason: str) -> None:

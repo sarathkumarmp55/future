@@ -25,6 +25,7 @@ from frappe.utils import getdate, nowdate
 from future.mobile.kinds import get_kind
 from future.mobile.kinds.base import user_ref
 from future.mobile.kinds.expense import company_money, plain
+from future.mobile.connect.chain import first_approver
 from future.mobile.utils.approvers import can_decide_expense, default_expense_approver
 from future.mobile.utils.dates import parse_date
 from future.mobile.utils.receipts import (
@@ -71,7 +72,7 @@ def options() -> dict:
 		"currency": currency,
 		"precision": precision,
 		"types": [{"name": t.name, "description": plain(t.description)} for t in types],
-		"approver": user_ref(default_expense_approver(employee)),
+		"approver": user_ref(first_approver(employee) or default_expense_approver(employee)),
 		"limits": {
 			"max_items": MAX_ITEMS,
 			"max_receipts": MAX_RECEIPTS,
@@ -131,7 +132,8 @@ def _create(employee: str, items: list[dict], remark: str, request_id: str, rece
 	if len(receipts) > MAX_RECEIPTS:
 		frappe.throw(_("A claim can have at most {0} receipts.").format(MAX_RECEIPTS))
 	files = [normalise_receipt(raw, n) for n, raw in enumerate(receipts, 1)]
-	approver = default_expense_approver(employee)
+	# An employee with an approval chain goes to its level 1 (connect.chain.start sets it too).
+	approver = first_approver(employee) or default_expense_approver(employee)
 	if not approver:
 		frappe.throw(_("No expense approver is set for you. Contact HR."))
 

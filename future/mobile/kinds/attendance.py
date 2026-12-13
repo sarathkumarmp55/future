@@ -19,6 +19,7 @@ import frappe
 from frappe import _, bold
 from frappe.utils import cint, date_diff, getdate
 
+from future.mobile.connect import chain
 from future.mobile.kinds.base import (
 	DECIDE_OWN_REQUEST,
 	Kind,
@@ -82,6 +83,8 @@ class AttendanceKind(Kind):
 		"docstatus",
 		"creation",
 		"owner",
+		chain.LEVEL_FIELD,
+		chain.CURRENT_APPROVER_FIELD,
 	)
 	summary_fields = ("name", "reason", "from_date", "to_date", "docstatus", REJECTED_FIELD, "creation")
 	summary_order_by = "creation desc"
@@ -177,12 +180,17 @@ class AttendanceKind(Kind):
 
 	def can_decide(self, user: str, doc, cache: dict | None = None) -> bool:
 		"""D1: HR roles only (HRMS gives submit to nobody else and routes attendance to nobody), on a
-		request frappe lets them read (D13: HR's own User Permissions apply)."""
+		request frappe lets them read (D13: HR's own User Permissions apply). A request in the
+		approval chain: its current level's approver, or HR Manager / System Manager on their behalf
+		(connect.chain.can_act)."""
+		if chain.is_chain_doc(doc, self.doctype):
+			return chain.can_act(user, doc, self.doctype)
 		return hr_may_open(user, self.doctype, doc)
 
 	def has_queue(self, user: str) -> bool:
-		"""D9: HR roles, who decide every attendance request."""
-		return is_hr(user)
+		"""D9: HR roles, who decide every attendance request outside the approval chain, and the
+		chain's level approvers (connect.chain)."""
+		return is_hr(user) or chain.is_chain_approver(user)
 
 	def queue(self, user: str) -> list:
 		"""The newest QUEUE_LIMIT open requests (see _queue_filters)."""
@@ -192,6 +200,7 @@ class AttendanceKind(Kind):
 		return frappe.get_list(
 			self.doctype,
 			filters=filters,
+			or_filters=self._chain_or_filters(user),
 			fields=list(QUEUE_FIELDS),
 			order_by="creation desc",
 			limit_page_length=QUEUE_LIMIT,
@@ -205,15 +214,25 @@ class AttendanceKind(Kind):
 			return 0
 		# Names, not "count(name)": Frappe 16 refuses SQL functions written as strings.
 		return len(
-			frappe.get_list(self.doctype, filters=filters, pluck="name", limit_page_length=0, user=user)
+			frappe.get_list(
+				self.doctype,
+				filters=filters,
+				or_filters=self._chain_or_filters(user),
+				pluck="name",
+				limit_page_length=0,
+				user=user,
+			)
 		)
 
 	def _queue_filters(self, user: str) -> dict | None:
 		"""Open requests of other employees that frappe lets `user` see (get_list with `user`: D13);
 		with a workflow, in a state `user` can act from. None when there is nothing to query: nobody
-		but HR decides, so nobody else queries."""
+		but HR and the approval chain's level approvers decide, so nobody else queries. A chain
+		approver outside HR gets the chain requests routed to them (_chain_or_filters)."""
 		if not is_hr(user):
-			return None
+			if not chain.is_chain_approver(user):
+				return None
+			return {"docstatus": 0, REJECTED_FIELD: 0, chain.CURRENT_APPROVER_FIELD: user}
 		filters = {"docstatus": 0, REJECTED_FIELD: 0}
 		employee = get_session_employee(required=False)
 		if employee:
@@ -223,6 +242,11 @@ class AttendanceKind(Kind):
 			return None
 		filters.update(workflow_filters)
 		return filters
+
+	def _chain_or_filters(self, user: str) -> list:
+		"""HR's queue: requests outside the approval chain, and chain requests at the level `user`
+		holds (a chain request shows only to its current level's approver)."""
+		return [[chain.LEVEL_FIELD, "=", 0], [chain.CURRENT_APPROVER_FIELD, "=", user]]
 
 	def queue_row(self, row) -> dict:
 		return {

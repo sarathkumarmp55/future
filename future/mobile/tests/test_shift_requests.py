@@ -949,11 +949,17 @@ class TestRequestEmployeeGuard(ShiftTestCase):
 		doc.save()
 
 	def test_hooks_registered_before_validate(self):
-		for doctype in ("Leave Application", "Attendance Request", DOCTYPE):
+		# Task 6: the approval chain starts a new leave / attendance request after the employee guard.
+		chain_start = ["future.mobile.connect.chain.start"]
+		for doctype, after in (
+			("Leave Application", chain_start),
+			("Attendance Request", chain_start),
+			(DOCTYPE, []),
+		):
 			with self.subTest(doctype):
 				events = frappe.get_hooks("doc_events")[doctype]
 				self.assertEqual(
-					events["before_validate"], ["future.mobile.utils.approvers.guard_request_employee"]
+					events["before_validate"], ["future.mobile.utils.approvers.guard_request_employee", *after]
 				)
 
 	def test_two_step_status_forgery_refused(self):
