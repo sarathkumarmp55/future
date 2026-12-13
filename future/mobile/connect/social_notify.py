@@ -7,7 +7,7 @@ from frappe import _, bold
 MODERATOR_ROLES = ("HR Manager",)
 
 
-def _notify(from_user: str, to_user: str, message: str, post: str) -> None:
+def _notify(from_user: str, to_user: str, message: str, post: str, doctype: str = "Social Post") -> None:
 	if not to_user or to_user == from_user:
 		return
 	frappe.get_doc(
@@ -16,7 +16,7 @@ def _notify(from_user: str, to_user: str, message: str, post: str) -> None:
 			"from_user": from_user,
 			"to_user": to_user,
 			"message": message,
-			"reference_document_type": "Social Post",
+			"reference_document_type": doctype,
 			"reference_document_name": post,
 		}
 	).insert(ignore_permissions=True)

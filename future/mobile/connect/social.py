@@ -53,15 +53,18 @@ def _post_kind(post_type: str | None):
 	return provider
 
 
-def _empty(start: int, page_length: int) -> list[dict]:
-	return []
+def _community():
+	# imported late: community imports this module's helpers
+	from future.mobile.connect import community
+
+	return community
 
 
 FEED_KINDS = {
 	"all": _post_kind(None),
 	"events": _post_kind("Event"),
-	"birthday": _empty,  # Task 9 replaces this provider
-	"anniversary": _empty,  # Task 9 replaces this provider
+	"birthday": lambda start, page_length: _community().birthday_feed(start, page_length),
+	"anniversary": lambda start, page_length: _community().anniversary_feed(start, page_length),
 }
 
 _POST_FIELDS = [

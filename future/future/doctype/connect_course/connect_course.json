@@ -1,0 +1,31 @@
+{
+ "actions": [],
+ "autoname": "format:CCRS-{#####}",
+ "creation": "2026-12-13 13:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["title", "program", "published", "fees", "brochure", "video_url", "description"],
+ "fields": [
+  {"fieldname": "title", "fieldtype": "Data", "in_list_view": 1, "label": "Title", "reqd": 1},
+  {"fieldname": "program", "fieldtype": "Link", "in_list_view": 1, "label": "Program", "options": "Program"},
+  {"fieldname": "published", "fieldtype": "Check", "in_list_view": 1, "label": "Published"},
+  {"fieldname": "fees", "fieldtype": "Currency", "label": "Fees"},
+  {"fieldname": "brochure", "fieldtype": "Attach", "label": "Brochure"},
+  {"fieldname": "video_url", "fieldtype": "Data", "label": "Video URL", "options": "URL"},
+  {"fieldname": "description", "fieldtype": "Text Editor", "label": "Description"}
+ ],
+ "links": [],
+ "modified": "2026-12-13 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "name": "Connect Course",
+ "owner": "Administrator",
+ "permissions": [
+  {"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "export": 1, "report": 1},
+  {"role": "HR Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "export": 1, "report": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title"
+}

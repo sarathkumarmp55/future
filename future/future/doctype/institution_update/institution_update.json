@@ -1,0 +1,31 @@
+{
+ "actions": [],
+ "autoname": "format:IUP-{#####}",
+ "creation": "2026-12-13 13:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["title", "update_type", "published", "published_on", "cover_image", "video_url", "body"],
+ "fields": [
+  {"fieldname": "title", "fieldtype": "Data", "in_list_view": 1, "label": "Title", "reqd": 1},
+  {"fieldname": "update_type", "fieldtype": "Select", "in_list_view": 1, "in_standard_filter": 1, "label": "Update Type", "options": "Announcement\nEvent\nBlog\nPhotos\nVideo\nAchievement", "default": "Announcement"},
+  {"fieldname": "published", "fieldtype": "Check", "in_list_view": 1, "label": "Published"},
+  {"fieldname": "published_on", "fieldtype": "Datetime", "label": "Published On", "read_only": 1},
+  {"fieldname": "cover_image", "fieldtype": "Attach Image", "label": "Cover Image"},
+  {"fieldname": "video_url", "fieldtype": "Data", "label": "Video URL", "options": "URL"},
+  {"fieldname": "body", "fieldtype": "Text Editor", "label": "Body"}
+ ],
+ "links": [],
+ "modified": "2026-12-13 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "name": "Institution Update",
+ "owner": "Administrator",
+ "permissions": [
+  {"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "export": 1, "report": 1},
+  {"role": "HR Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "export": 1, "report": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title"
+}
