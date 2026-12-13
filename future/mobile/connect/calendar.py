@@ -56,7 +56,9 @@ def month(month: str | None = None) -> dict:
 	joining = getdate(emp.date_of_joining) if emp.date_of_joining else None
 	relieving = getdate(emp.relieving_date) if emp.relieving_date else None
 
-	lwps = set(frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name"))
+	types = frappe.get_all("Leave Type", fields=["name", "is_lwp", "include_holiday"])
+	lwps = {t.name for t in types if t.is_lwp}
+	with_holidays = {t.name for t in types if t.include_holiday}
 	holidays = _holidays(name, first, last)
 
 	attendance = {}
@@ -82,6 +84,9 @@ def month(month: str | None = None) -> dict:
 		if r.docstatus == 1 and r.status == "Approved":
 			code = leave_code(r.leave_type, lwps, settings)
 			for day in _dates(first, last, r.from_date, r.to_date):
+				# HRMS deducts a holiday / week off only for a type with include_holiday
+				if day in holidays and r.leave_type not in with_holidays:
+					continue
 				half = bool(cint(r.half_day)) and (
 					getdate(r.half_day_date) == day if r.half_day_date else r.from_date == r.to_date
 				)
@@ -130,7 +135,7 @@ def month(month: str | None = None) -> dict:
 				code = ATTENDANCE_CODES[att.status]
 			elif att and att.status in ("On Leave", "Half Day"):
 				code = leave_code(att.leave_type, lwps, settings) if att.leave_type else (
-					LOP if att.status == "Half Day" else OTHER_LEAVE
+					"AB" if att.status == "Half Day" else OTHER_LEAVE
 				)
 				half_code = "PR" if att.status == "Half Day" else None
 			elif day in regularised:

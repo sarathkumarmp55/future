@@ -173,6 +173,28 @@ class TestConnectCalendar(IntegrationTestCase):
 		finally:
 			frappe.db.set_value("Leave Type", "Sick Leave", "is_lwp", 0)
 
+	def test_leave_over_week_off_follows_include_holiday(self):
+		self._leave(d(7), d(13))  # Monday to Sunday
+		self.holidays = {date(2026, 12, 13): ("", True)}
+		original = frappe.db.get_value("Leave Type", "Annual Leave", "include_holiday")
+		try:
+			frappe.db.set_value("Leave Type", "Annual Leave", "include_holiday", 0)
+			out, by = self._days()
+			self.assertEqual(by[d(13)]["code"], "WO")
+			self.assertEqual((out["summary"]["leave"], out["summary"]["week_off"]), (6, 1))
+			frappe.db.set_value("Leave Type", "Annual Leave", "include_holiday", 1)
+			out, by = self._days()
+			self.assertEqual(by[d(13)]["code"], "CL")
+			self.assertEqual((out["summary"]["leave"], out["summary"]["week_off"]), (7, 0))
+		finally:
+			frappe.db.set_value("Leave Type", "Annual Leave", "include_holiday", original)
+
+	def test_half_day_without_leave_type_is_absence(self):
+		self._att(d(2), "Half Day")
+		out, by = self._days()
+		self.assertEqual((by[d(2)]["code"], by[d(2)]["half_code"]), ("AB", "PR"))
+		self.assertEqual((out["summary"]["absent"], out["summary"]["present"]), (0.5, 0.5))
+
 	def test_summary_counts(self):
 		self._att(d(1), "Present")
 		self._att(d(2), "Absent")
