@@ -110,7 +110,8 @@ anniversary_feed = _feed("anniversaries", "anniversary")
 
 @connect_api(methods=["POST"])
 def wish(employee: str, message: str = "") -> None:
-	"""Send an in-app wish (and push, via the notifications mirror) to a colleague."""
+	"""Send an in-app wish (and push, via the notifications mirror) to a colleague. One per sender
+	and colleague per day: a repeat succeeds without sending another."""
 	me = current_employee()
 	if employee == me.name:
 		frappe.throw(_("You cannot send a wish to yourself."))
@@ -123,6 +124,18 @@ def wish(employee: str, message: str = "") -> None:
 		frappe.throw(_("Employee not found."))
 	if not target.user_id:
 		frappe.throw(_("{0} has no user login yet, so a wish cannot be delivered.").format(target.employee_name))
+	# one wish per sender and colleague per day: a repeat returns quietly without a second notification
+	if frappe.db.exists(
+		"PWA Notification",
+		{
+			"from_user": frappe.session.user,
+			"to_user": target.user_id,
+			"reference_document_type": "Employee",
+			"reference_document_name": employee,
+			"creation": (">=", f"{nowdate()} 00:00:00"),
+		},
+	):
+		return
 	message = (message or "").strip()[:MAX_WISH_CHARS]
 	text = _("{0} sent you their wishes.").format(bold(me.employee_name))
 	if message:
@@ -139,7 +152,16 @@ def photo(employee: str):
 	)
 	if not row or not row.image or row.status != "Active" or not current_employee(throw=False):
 		frappe.throw(denied, frappe.PermissionError)
-	name = frappe.db.get_value("File", {"file_url": row.image, "is_private": 1})
+	# the file must be attached to this very employee, not merely share the URL
+	name = frappe.db.get_value(
+		"File",
+		{
+			"file_url": row.image,
+			"is_private": 1,
+			"attached_to_doctype": "Employee",
+			"attached_to_name": employee,
+		},
+	)
 	if not name:
 		frappe.throw(denied, frappe.PermissionError)
 	doc = frappe.get_doc("File", name)

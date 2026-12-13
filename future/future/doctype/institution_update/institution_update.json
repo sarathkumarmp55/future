@@ -15,6 +15,7 @@
   {"fieldname": "body", "fieldtype": "Text Editor", "label": "Body"}
  ],
  "links": [],
+ "make_attachments_public": 1,
  "modified": "2026-12-13 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",

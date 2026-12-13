@@ -239,3 +239,58 @@ class TestConnectCommunity(IntegrationTestCase):
 			doc.reload()
 			doc.set("leave_approvers", [{"approver": r["approver"]} for r in before])
 			doc.save(ignore_permissions=True)
+
+	def test_wish_once_per_day(self):
+		frappe.set_user(seed.MANAGER_USER)
+		community.wish(self.fatma, "One")
+		community.wish(self.fatma, "Two")
+		self.assertEqual(frappe.db.count("PWA Notification", {"reference_document_type": "Employee"}), 1)
+
+	def test_private_cover_null_public_url(self):
+		frappe.set_user("Administrator")
+		frappe.get_doc(
+			{"doctype": "Institution Update", "title": "Priv", "published": 1, "cover_image": "/private/files/a.png"}
+		).insert()
+		frappe.get_doc(
+			{"doctype": "Institution Update", "title": "Pub", "published": 1, "cover_image": "/files/b.png"}
+		).insert()
+		frappe.get_doc(
+			{"doctype": "Connect Course", "title": "P", "published": 1, "brochure": "/private/files/c.pdf"}
+		).insert()
+		frappe.get_doc(
+			{"doctype": "Connect Course", "title": "Q", "published": 1, "brochure": "/files/d.pdf"}
+		).insert()
+		frappe.set_user(seed.EMPLOYEE_USER)
+		covers = {r["title"]: r["cover_image"] for r in community.updates()}
+		self.assertIsNone(covers["Priv"])
+		self.assertTrue(covers["Pub"].endswith("/files/b.png"))
+		brochures = {c["title"]: c["brochure"] for c in more.info()["courses"]}
+		self.assertIsNone(brochures["P"])
+		self.assertTrue(brochures["Q"].endswith("/files/d.pdf"))
+
+	def test_photo_requires_file_attached_to_that_employee(self):
+		from io import BytesIO
+
+		from PIL import Image
+
+		out = BytesIO()
+		Image.new("RGB", (4, 4)).save(out, format="PNG")
+		frappe.set_user("Administrator")
+		f = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "ph.png",
+				"content": out.getvalue(),
+				"is_private": 1,
+				"attached_to_doctype": "Employee",
+				"attached_to_name": self.salim,
+			}
+		).insert()
+		# fatma's image points at salim's file: refused; salim's own works
+		self._set(self.fatma, image=f.file_url)
+		self._set(self.salim, image=f.file_url)
+		frappe.set_user(seed.EMPLOYEE_USER)
+		with self.assertRaises(frappe.PermissionError):
+			community.photo(self.fatma)
+		community.photo(self.salim)
+		self.assertEqual(frappe.local.response.type, "download")
