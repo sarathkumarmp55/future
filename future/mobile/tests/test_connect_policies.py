@@ -168,6 +168,11 @@ class TestConnectPolicies(seed.RestoreConnectSettings, IntegrationTestCase):
 		clear_settings_cache()
 		frappe.set_user(seed.EMPLOYEE_USER)
 		_call(LEAVE_CALL)
+		# the app reads these lists to show its gate, so they must be empty too
+		gate.clear_pending_cache()
+		self.assertEqual(policies.pending(), [])
+		gate.clear_pending_cache()
+		self.assertEqual(gate.pending_policies(), [])
 
 	def test_pending_computed_once_per_request(self):
 		frappe.set_user(seed.EMPLOYEE_USER)

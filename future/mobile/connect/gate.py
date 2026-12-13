@@ -45,7 +45,8 @@ def is_gated_method(method: str) -> bool:
 
 
 def pending_policies(user: str | None = None) -> list[str]:
-	"""Names of published mandatory policies whose current version the user has not acknowledged.
+	"""Names of published mandatory policies whose current version the user has not acknowledged;
+	always empty while policy_gate is off in Future Connect Settings.
 
 	Computed once per request and user; cleared by clear_pending_cache()."""
 	user = user or frappe.session.user
@@ -62,6 +63,9 @@ def clear_pending_cache():
 
 
 def _compute_pending(user: str) -> list[str]:
+	# with the gate switched off in settings nothing is pending, so the app never gates either
+	if not get_settings().policy_gate:
+		return []
 	if user in ("Guest", "Administrator") or not frappe.db.exists(
 		"Employee", {"user_id": user, "status": "Active"}
 	):
