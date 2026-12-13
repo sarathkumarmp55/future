@@ -1,0 +1,260 @@
+{
+ "actions": [],
+ "creation": "2026-12-13 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "issingle": 1,
+ "module": "future",
+ "name": "Future Connect Settings",
+ "field_order": [
+  "section_0",
+  "cl_leave_type",
+  "sl_leave_type",
+  "el_leave_type",
+  "dot_leave_type",
+  "comp_off_leave_type",
+  "section_1",
+  "cl_days_per_month",
+  "sl_days_per_month",
+  "el_min_days",
+  "el_max_days",
+  "dot_max_per_month",
+  "dot_allowed_gender",
+  "regularisation_max_per_month",
+  "comp_off_valid_days",
+  "section_2",
+  "policy_gate",
+  "post_moderation",
+  "post_image_hint",
+  "post_image_max_mb",
+  "section_3",
+  "instagram_url",
+  "facebook_url",
+  "linkedin_url",
+  "youtube_url",
+  "website_url",
+  "section_4",
+  "hr_contact_name",
+  "hr_contact_phone",
+  "hr_contact_email",
+  "it_contact_name",
+  "it_contact_phone",
+  "it_contact_email",
+  "support_email"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_0",
+   "fieldtype": "Section Break",
+   "label": "Leave types"
+  },
+  {
+   "fieldname": "cl_leave_type",
+   "fieldtype": "Link",
+   "label": "Cl leave type",
+   "options": "Leave Type",
+   "default": "Casual Leave"
+  },
+  {
+   "fieldname": "sl_leave_type",
+   "fieldtype": "Link",
+   "label": "Sl leave type",
+   "options": "Leave Type",
+   "default": "Sick Leave"
+  },
+  {
+   "fieldname": "el_leave_type",
+   "fieldtype": "Link",
+   "label": "El leave type",
+   "options": "Leave Type",
+   "default": "Privilege Leave"
+  },
+  {
+   "fieldname": "dot_leave_type",
+   "fieldtype": "Link",
+   "label": "Dot leave type",
+   "options": "Leave Type",
+   "default": "Dot Leave"
+  },
+  {
+   "fieldname": "comp_off_leave_type",
+   "fieldtype": "Link",
+   "label": "Comp off leave type",
+   "options": "Leave Type",
+   "default": "Compensatory Off"
+  },
+  {
+   "fieldname": "section_1",
+   "fieldtype": "Section Break",
+   "label": "Leave rules"
+  },
+  {
+   "fieldname": "cl_days_per_month",
+   "fieldtype": "Float",
+   "label": "Cl days per month",
+   "default": "1"
+  },
+  {
+   "fieldname": "sl_days_per_month",
+   "fieldtype": "Float",
+   "label": "Sl days per month",
+   "default": "1"
+  },
+  {
+   "fieldname": "el_min_days",
+   "fieldtype": "Float",
+   "label": "El min days",
+   "default": "3"
+  },
+  {
+   "fieldname": "el_max_days",
+   "fieldtype": "Float",
+   "label": "El max days",
+   "default": "7"
+  },
+  {
+   "fieldname": "dot_max_per_month",
+   "fieldtype": "Float",
+   "label": "Dot max per month",
+   "default": "1"
+  },
+  {
+   "fieldname": "dot_allowed_gender",
+   "fieldtype": "Link",
+   "label": "Dot allowed gender",
+   "options": "Gender",
+   "default": "Female"
+  },
+  {
+   "fieldname": "regularisation_max_per_month",
+   "fieldtype": "Int",
+   "label": "Regularisation max per month",
+   "default": "5"
+  },
+  {
+   "fieldname": "comp_off_valid_days",
+   "fieldtype": "Int",
+   "label": "Comp off valid days",
+   "default": "60"
+  },
+  {
+   "fieldname": "section_2",
+   "fieldtype": "Section Break",
+   "label": "Posts and policies"
+  },
+  {
+   "fieldname": "policy_gate",
+   "fieldtype": "Check",
+   "label": "Policy gate",
+   "default": "1"
+  },
+  {
+   "fieldname": "post_moderation",
+   "fieldtype": "Check",
+   "label": "Post moderation",
+   "default": "1"
+  },
+  {
+   "fieldname": "post_image_hint",
+   "fieldtype": "Data",
+   "label": "Post image hint",
+   "default": "1200 × 675 px (16:9)"
+  },
+  {
+   "fieldname": "post_image_max_mb",
+   "fieldtype": "Int",
+   "label": "Post image max mb",
+   "default": "5"
+  },
+  {
+   "fieldname": "section_3",
+   "fieldtype": "Section Break",
+   "label": "Links"
+  },
+  {
+   "fieldname": "instagram_url",
+   "fieldtype": "Data",
+   "label": "Instagram url"
+  },
+  {
+   "fieldname": "facebook_url",
+   "fieldtype": "Data",
+   "label": "Facebook url"
+  },
+  {
+   "fieldname": "linkedin_url",
+   "fieldtype": "Data",
+   "label": "Linkedin url"
+  },
+  {
+   "fieldname": "youtube_url",
+   "fieldtype": "Data",
+   "label": "Youtube url"
+  },
+  {
+   "fieldname": "website_url",
+   "fieldtype": "Data",
+   "label": "Website url"
+  },
+  {
+   "fieldname": "section_4",
+   "fieldtype": "Section Break",
+   "label": "Contacts"
+  },
+  {
+   "fieldname": "hr_contact_name",
+   "fieldtype": "Data",
+   "label": "Hr contact name"
+  },
+  {
+   "fieldname": "hr_contact_phone",
+   "fieldtype": "Data",
+   "label": "Hr contact phone"
+  },
+  {
+   "fieldname": "hr_contact_email",
+   "fieldtype": "Data",
+   "label": "Hr contact email"
+  },
+  {
+   "fieldname": "it_contact_name",
+   "fieldtype": "Data",
+   "label": "It contact name"
+  },
+  {
+   "fieldname": "it_contact_phone",
+   "fieldtype": "Data",
+   "label": "It contact phone"
+  },
+  {
+   "fieldname": "it_contact_email",
+   "fieldtype": "Data",
+   "label": "It contact email"
+  },
+  {
+   "fieldname": "support_email",
+   "fieldtype": "Data",
+   "label": "Support email"
+  }
+ ],
+ "modified": "2026-12-13 10:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

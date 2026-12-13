@@ -7,6 +7,39 @@ Future on top of existing leads and workspaces gets them done straight away."""
 import frappe
 
 
+CONNECT_SETTINGS_FIELDS = (
+	"cl_leave_type",
+	"sl_leave_type",
+	"el_leave_type",
+	"dot_leave_type",
+	"comp_off_leave_type",
+	"cl_days_per_month",
+	"sl_days_per_month",
+	"el_min_days",
+	"el_max_days",
+	"dot_max_per_month",
+	"dot_allowed_gender",
+	"regularisation_max_per_month",
+	"comp_off_valid_days",
+	"policy_gate",
+	"post_moderation",
+	"post_image_hint",
+	"post_image_max_mb",
+	"instagram_url",
+	"facebook_url",
+	"linkedin_url",
+	"youtube_url",
+	"website_url",
+	"hr_contact_name",
+	"hr_contact_phone",
+	"hr_contact_email",
+	"it_contact_name",
+	"it_contact_phone",
+	"it_contact_email",
+	"support_email",
+)
+
+
 def after_install():
 	from future.patches import (
 		backfill_lead_assignment,
@@ -42,6 +75,7 @@ def after_migrate():
 	education_home.ensure()
 	ensure_status_options()
 	ensure_single_defaults("Lead Settings", ("bulk_assign_background_after",))
+	ensure_single_defaults("Future Connect Settings", CONNECT_SETTINGS_FIELDS)
 	copy_lead_categories()
 	ensure_roles()
 
