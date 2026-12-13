@@ -166,8 +166,15 @@ def apply(
 				results.append(
 					{"name": doc.name, "status": doc.status, "total_leave_days": flt(doc.total_leave_days)}
 				)
+		except frappe.QueryDeadlockError:
+			raise  # the savepoint is gone with the transaction; run_locked retries
 		except Exception:
-			frappe.db.rollback(save_point="leave_split")
+			try:
+				frappe.db.rollback(save_point="leave_split")
+				# only the error should reach the app, not messages the earlier parts queued
+				frappe.local.message_log = []
+			except Exception:
+				pass
 			raise
 		return {**results[0], "names": [r["name"] for r in results], "split": split}
 
@@ -218,8 +225,10 @@ def _parts(leave_type, from_date, to_date, half_day, half_day_date) -> list[tupl
 	) == (to_date.year, to_date.month):
 		return [(from_date, to_date, half_day, half_day_date)]
 	parts = split_by_month(from_date, to_date, half_day_date)
-	if not half_day_date:  # half day without a date: HRMS's own handling, kept on every part
-		return [(a, b, half_day, None) for a, b, _hd in parts]
+	if not half_day_date:
+		# HRMS counts half_day=1 over several days without a date as full days, but a one-day part
+		# with half_day=1 would count as a half day: pass 0 so the split totals match the unsplit.
+		return [(a, b, 0, None) for a, b, _hd in parts]
 	return [(a, b, 1 if hd else 0, hd) for a, b, hd in parts]
 
 

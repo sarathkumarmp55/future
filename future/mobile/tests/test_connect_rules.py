@@ -325,3 +325,31 @@ class TestSplitLeave(IntegrationTestCase):
 		res = leave.preview(self.CL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01")
 		self.assertEqual([p["days"] for p in res["parts"]], [1, 1])
 		self.assertEqual(res["days"], 2)
+
+	def test_half_day_without_date_totals_unsplit_days(self):
+		from future.mobile.api.v1 import leave
+
+		res = self._apply(self.CL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01", half_day=1)
+		total = sum(frappe.db.get_value("Leave Application", n, "total_leave_days") for n in res["names"])
+		self.assertEqual(total, 2.0)
+		pre = leave.preview(self.CL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01", half_day=1)
+		self.assertEqual(pre["days"], 2.0)
+
+	def test_deadlock_on_part_two_propagates(self):
+		from unittest import mock
+
+		real = frappe.get_doc
+		calls = {"n": 0}
+
+		def fake_insert(doc, *a, **k):
+			calls["n"] += 1
+			if calls["n"] == 2:
+				raise frappe.QueryDeadlockError()
+			return real_insert(doc, *a, **k)
+
+		from frappe.model.document import Document
+
+		real_insert = Document.insert
+		with mock.patch.object(Document, "insert", fake_insert):
+			with self.assertRaises(frappe.QueryDeadlockError):
+				self._apply(self.CL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01")
