@@ -177,15 +177,17 @@ def _comment(row) -> dict:
 
 
 @connect_api(methods=["POST"])
-def create(content: str, image: str | None = None) -> dict:
-	"""A post by the session employee. The picture, if any, is the multipart file part `image`
-	(the `image` argument is only the part's field name echoed by clients and is not read).
-	Pending when `post_moderation` is on (HR Managers are told), Approved otherwise."""
+def create(content: str) -> dict:
+	"""A post by the session employee. The picture, if any, is the multipart FILE PART named
+	`image` (not a form field). Pending when `post_moderation` is on (HR Managers are told),
+	Approved otherwise."""
 	parts = frappe.request.files.getlist("image") if frappe.request and frappe.request.files else []
-	limit = _max_bytes()
-	raw = parts[0].stream.read(limit + 1) if parts else None
+	if not parts and frappe.form_dict.get("image"):
+		frappe.throw(_("Send the picture as a multipart file part named image."))
+	raw = parts[0].stream.read(_max_bytes() + 1) if parts else None
 	# frappe's File.validate copies a `file_size` form field over the size it measured.
 	frappe.form_dict.pop("file_size", None)
+	frappe.form_dict.pop("image", None)
 	return create_post(content, raw)
 
 
@@ -196,7 +198,7 @@ def create_post(content: str, raw_image: bytes | None = None) -> dict:
 		frappe.throw(_("Write something to post."))
 	if len(content) > MAX_POST_CHARS:
 		frappe.throw(_("A post can be at most {0} characters.").format(MAX_POST_CHARS))
-	prepared = _prepare_image(raw_image) if raw_image else None
+	prepared = _prepare_image(raw_image) if raw_image is not None else None
 	status = "Pending" if cint(get_settings().post_moderation) else "Approved"
 	doc = frappe.get_doc(
 		{
@@ -331,7 +333,10 @@ def like(post: str) -> dict:
 	user = frappe.session.user
 	like_name = f"{post}-{user}"
 	if frappe.db.exists("Social Post Like", like_name):
-		frappe.delete_doc("Social Post Like", like_name, ignore_permissions=True, force=True)
+		try:
+			frappe.delete_doc("Social Post Like", like_name, ignore_permissions=True, force=True)
+		except frappe.DoesNotExistError:
+			pass  # a double unlike: already gone
 		liked = False
 	else:
 		try:

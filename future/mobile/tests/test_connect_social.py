@@ -1,8 +1,10 @@
 from io import BytesIO
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 from PIL import Image
+from werkzeug.datastructures import FileStorage, MultiDict
 
 from future.mobile.connect import social
 from future.mobile.connect.context import clear_settings_cache
@@ -203,3 +205,44 @@ class TestConnectSocial(IntegrationTestCase):
 		for dt in ("Social Post", "Social Post Like", "Social Post Comment", "Social Post Report"):
 			self.assertFalse(frappe.has_permission(dt, "create"))
 			self.assertFalse(frappe.has_permission(dt, "write"))
+
+	def _upload(self, raw, field="image"):
+		storage = FileStorage(stream=BytesIO(raw), filename="x.png", name=field)
+		request = frappe._dict(files=MultiDict([(field, storage)]), headers={})
+		frappe.set_user(seed.EMPLOYEE_USER)
+		with patch.object(frappe.local, "request", request, create=True):
+			return social.create("Via upload")
+
+	def _counts(self):
+		return frappe.db.count("Social Post"), frappe.db.count("File")
+
+	def test_multipart_good_upload(self):
+		post = self._upload(_png())
+		self.assertEqual(post["status"], "Pending")
+		self.assertIn(post["name"], post["image_url"])
+		self.assertEqual(frappe.db.count("File", {"attached_to_name": post["name"], "is_private": 1}), 1)
+
+	def test_multipart_oversize_and_non_image_write_nothing(self):
+		frappe.db.set_single_value(SETTINGS, "post_image_max_mb", 1)
+		clear_settings_cache()
+		before = self._counts()
+		with self.assertRaisesRegex(frappe.ValidationError, r"Image must be smaller than 1 MB\."):
+			self._upload(b"\x89PNG\r\n\x1a\n" + b"0" * 1_048_576)
+		with self.assertRaisesRegex(frappe.ValidationError, "JPG or PNG"):
+			self._upload(b"%PDF-1.4 nope")
+		with self.assertRaisesRegex(frappe.ValidationError, "JPG or PNG"):
+			self._upload(b"")  # present but empty
+		self.assertEqual(self._counts(), before)
+
+	def test_image_as_form_field_refused(self):
+		request = frappe._dict(files=MultiDict(), headers={})
+		frappe.set_user(seed.EMPLOYEE_USER)
+		frappe.form_dict.image = "data:image/png;base64,AAAA"
+		before = self._counts()
+		try:
+			with patch.object(frappe.local, "request", request, create=True):
+				with self.assertRaisesRegex(frappe.ValidationError, "multipart file part named image"):
+					social.create("Oops")
+		finally:
+			frappe.form_dict.pop("image", None)
+		self.assertEqual(self._counts(), before)
