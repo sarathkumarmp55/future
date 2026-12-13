@@ -1,4 +1,5 @@
 from datetime import date
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -125,3 +126,106 @@ class TestConnectAllocations(IntegrationTestCase):
 			frappe.model.document.Document.submit = real_submit
 		self.assertEqual(self._allocs(self.a), [])
 		self.assertEqual(len(self._allocs(self.b)), 2)
+
+
+COMP = "Test Connect Comp Off"
+
+
+class TestCompOffValidity(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		seed.run()
+
+	def setUp(self):
+		_leave_type(COMP)
+		frappe.db.set_single_value(
+			"Future Connect Settings", {"comp_off_leave_type": COMP, "comp_off_valid_days": 60}
+		)
+		clear_settings_cache()
+		self.emp = _employee("Comp")
+		holiday_list = frappe.db.get_value("Company", seed.COMPANY, "default_holiday_list")
+		hl = frappe.get_doc("Holiday List", holiday_list)
+		have = {str(h.holiday_date) for h in hl.holidays}
+		for day in ("2026-12-06", "2026-12-20"):
+			if day not in have:
+				hl.append("holidays", {"holiday_date": day, "description": "Test comp-off"})
+		hl.save(ignore_permissions=True)
+		frappe.db.set_value("Employee", self.emp, "holiday_list", holiday_list)
+
+	def tearDown(self):
+		clear_settings_cache()
+
+	def _approve(self, worked):
+		# HRMS refuses future work dates, so its notion of today is moved past the worked dates.
+		with patch("hrms.hr.utils.nowdate", return_value="2026-12-31"):
+			return self._approve_now(worked)
+
+	def _approve_now(self, worked):
+		frappe.get_doc(
+			{
+				"doctype": "Attendance",
+				"employee": self.emp,
+				"attendance_date": worked,
+				"status": "Present",
+				"company": seed.COMPANY,
+			}
+		).submit()
+		request = frappe.get_doc(
+			{
+				"doctype": "Compensatory Leave Request",
+				"employee": self.emp,
+				"leave_type": COMP,
+				"work_from_date": worked,
+				"work_end_date": worked,
+				"reason": "Worked on a holiday",
+			}
+		)
+		request.insert(ignore_permissions=True)
+		request.submit()
+		return request
+
+	def _expiries(self):
+		return [
+			(str(r.from_date), str(r.to_date))
+			for r in frappe.get_all(
+				"Leave Ledger Entry",
+				filters={"employee": self.emp, "leave_type": COMP, "docstatus": 1, "leaves": [">", 0]},
+				fields=["from_date", "to_date"],
+				order_by="from_date",
+			)
+		]
+
+	def test_comp_off_expires_after_60_days(self):
+		request = self._approve("2026-12-06")
+		allocation = frappe.get_doc("Leave Allocation", request.leave_allocation)
+		self.assertEqual(str(allocation.to_date), "2027-02-04")
+		self.assertEqual(self._expiries(), [("2026-12-07", "2027-02-04")])
+
+	def test_two_comp_offs_expire_separately(self):
+		from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
+
+		self._approve("2026-12-06")
+		self._approve("2026-12-20")
+		self.assertEqual(
+			self._expiries(), [("2026-12-07", "2027-02-04"), ("2026-12-21", "2027-02-18")]
+		)
+		self.assertEqual(get_leave_balance_on(self.emp, COMP, "2027-02-04"), 2)
+		self.assertEqual(get_leave_balance_on(self.emp, COMP, "2027-02-10"), 1)
+		self.assertEqual(get_leave_balance_on(self.emp, COMP, "2027-02-19"), 0)
+
+	def test_other_leave_type_untouched(self):
+		_leave_type("Test Connect Other")
+		frappe.get_doc(
+			{
+				"doctype": "Leave Allocation",
+				"employee": self.emp,
+				"leave_type": "Test Connect Other",
+				"from_date": "2026-12-01",
+				"to_date": "2026-12-31",
+				"new_leaves_allocated": 1,
+			}
+		).insert(ignore_permissions=True).submit()
+		self.assertEqual(
+			str(frappe.db.get_value("Leave Allocation", {"employee": self.emp}, "to_date")), "2026-12-31"
+		)

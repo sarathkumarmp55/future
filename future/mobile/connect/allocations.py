@@ -5,7 +5,7 @@ unused days lapse at month end."""
 from datetime import date
 
 import frappe
-from frappe.utils import get_first_day, get_last_day, getdate, nowdate
+from frappe.utils import add_days, cint, get_first_day, get_last_day, getdate, nowdate
 
 from future.mobile.connect.context import get_settings
 
@@ -74,3 +74,72 @@ def _allocate(employee, leave_type, days, month_start, month_end) -> int:
 		)
 		return 0
 	return 1
+
+
+# Comp-off validity. Each approved Compensatory Leave Request must lapse comp_off_valid_days after its
+# own worked date. HRMS either creates a fresh Leave Allocation for the request (valid to the end of
+# the leave period) or, when an allocation of that type already covers the day after the work, adds the
+# days to it. HRMS forbids overlapping allocations of one type, so a second comp-off cannot get an
+# allocation of its own; each request's days live in their own Leave Ledger Entry instead, and those
+# entries carry the expiry the balance is computed from.
+_COMP_OFF_FLAG = "future_connect_comp_off"
+
+
+def _comp_off_expiry(request):
+	settings = get_settings()
+	if not settings.comp_off_leave_type or request.leave_type != settings.comp_off_leave_type:
+		return None
+	return add_days(getdate(request.work_from_date), cint(settings.comp_off_valid_days))
+
+
+def remember_comp_off(doc, method=None):
+	"""Compensatory Leave Request before_submit: note its expiry, and whether HRMS will merge it into
+	an allocation that already exists, for the Leave Allocation hook and `apply_comp_off_expiry`."""
+	expiry = _comp_off_expiry(doc)
+	if not expiry:
+		return
+	existing = frappe.db.get_value(
+		"Leave Allocation",
+		{
+			"employee": doc.employee,
+			"leave_type": doc.leave_type,
+			"from_date": ("<=", add_days(doc.work_end_date, 1)),
+			"to_date": (">=", add_days(doc.work_end_date, 1)),
+			"docstatus": 1,
+		},
+	)
+	frappe.flags[_COMP_OFF_FLAG] = {"expiry": expiry, "merged_into": existing}
+
+
+def set_comp_off_expiry(doc, method=None):
+	"""Leave Allocation validate: an allocation HRMS creates for a comp-off request ends on the
+	request's expiry. Any other allocation is left alone."""
+	pending = frappe.flags.get(_COMP_OFF_FLAG)
+	if not pending or pending["merged_into"] or doc.leave_type != get_settings().comp_off_leave_type:
+		return
+	if doc.is_new():
+		doc.to_date = pending["expiry"]
+
+
+def apply_comp_off_expiry(doc, method=None):
+	"""Compensatory Leave Request on_submit (after HRMS): when the days were added to an existing
+	allocation, give that request's ledger entry its own expiry and let the allocation run to the
+	latest one."""
+	pending = frappe.flags.pop(_COMP_OFF_FLAG, None)
+	if not pending or not pending["merged_into"]:
+		return
+	expiry = pending["expiry"]
+	frappe.db.set_value(
+		"Leave Ledger Entry",
+		{
+			"transaction_type": "Leave Allocation",
+			"transaction_name": pending["merged_into"],
+			"from_date": add_days(doc.work_end_date, 1),
+			"is_expired": 0,
+			"docstatus": 1,
+		},
+		"to_date",
+		expiry,
+	)
+	if getdate(frappe.db.get_value("Leave Allocation", pending["merged_into"], "to_date")) < getdate(expiry):
+		frappe.db.set_value("Leave Allocation", pending["merged_into"], "to_date", expiry)

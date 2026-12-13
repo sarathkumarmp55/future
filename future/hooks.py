@@ -77,6 +77,11 @@ doc_events = {
         "on_trash": "future.hr.salary_privacy.on_trash",
         "onload": "future.hr.salary_privacy.on_load",
     },
+    "Compensatory Leave Request": {
+        "before_submit": "future.mobile.connect.allocations.remember_comp_off",
+        "on_submit": "future.mobile.connect.allocations.apply_comp_off_expiry",
+    },
+    "Leave Allocation": {"validate": "future.mobile.connect.allocations.set_comp_off_expiry"},
     "Program Enrollment": {
         "validate": "future.admissions.enrollment_validate",
         "on_submit": "future.hostel_management.on_enrollment_change",
