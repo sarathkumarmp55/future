@@ -61,7 +61,11 @@ def _num(value):
 def _validate_dot_leave(doc, settings):
 	gender = frappe.db.get_value("Employee", doc.employee, "gender")
 	if settings.dot_allowed_gender and gender != settings.dot_allowed_gender:
-		frappe.throw(_("DOT Leave is only available to female employees."))
+		frappe.throw(
+			_("DOT Leave is only available to {0} employees.").format(
+				_(settings.dot_allowed_gender).lower()
+			)
+		)
 
 	_validate_dot_monthly_cap(doc, settings)
 	_validate_dot_not_adjacent(doc)
@@ -134,6 +138,8 @@ def validate_attendance_request(doc, method=None):
 	filters = {
 		"employee": doc.employee,
 		"docstatus": ("<", 2),
+		"hr_api_rejected": 0,
+		"reason": ("!=", "On Duty"),
 		"from_date": ("between", [start, getdate(get_last_day(doc.from_date))]),
 	}
 	if doc.name:

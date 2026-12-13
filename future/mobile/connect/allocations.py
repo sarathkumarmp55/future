@@ -10,6 +10,11 @@ from frappe.utils import add_days, cint, get_first_day, get_last_day, getdate, n
 from future.mobile.connect.context import get_settings
 
 
+def enqueue_monthly():
+	"""Cron entry: run `allocate_month` on the long queue instead of inline."""
+	frappe.enqueue("future.mobile.connect.allocations.allocate_month", queue="long", timeout=3600)
+
+
 def allocate_month(month_start: date | None = None) -> int:
 	"""Allocate the configured CL and SL days for the month of `month_start` (default: this month).
 
@@ -32,17 +37,26 @@ def allocate_month(month_start: date | None = None) -> int:
 				message=f"Leave Type {leave_type!r} does not exist; nothing allocated for {month_start}.",
 			)
 			continue
-		for employee in _active_employees(month_end):
+		for employee in _active_employees(month_start, month_end, cint(settings.joiner_cutoff_day)):
 			created += _allocate(employee, leave_type, days, month_start, month_end)
 	return created
 
 
-def _active_employees(month_end) -> list[str]:
-	return frappe.get_all(
+def _active_employees(month_start, month_end, cutoff_day=0) -> list[str]:
+	"""Active employees who joined by month end; with a cutoff day, those joining in the month after
+	that day are left out (0 = never)."""
+	rows = frappe.get_all(
 		"Employee",
 		filters={"status": "Active", "date_of_joining": ["<=", month_end]},
-		pluck="name",
+		fields=["name", "date_of_joining"],
 	)
+	out = []
+	for row in rows:
+		joined = getdate(row.date_of_joining)
+		if cutoff_day > 0 and joined >= month_start and joined.day > cutoff_day:
+			continue
+		out.append(row.name)
+	return out
 
 
 def _allocate(employee, leave_type, days, month_start, month_end) -> int:
@@ -80,7 +94,7 @@ def _allocate(employee, leave_type, days, month_start, month_end) -> int:
 # comp_off_valid_days after the LATEST worked date merged into it. HRMS either creates a fresh
 # allocation for a Compensatory Leave Request or adds the days to an allocation that already covers
 # the day after the work (a second allocation is impossible: HRMS rejects overlapping allocations of
-# one type). Either way the allocation's to_date becomes max(its to_date, work_from_date + valid days)
+# one type). Either way the allocation's to_date becomes max(its to_date, work_end_date + valid days)
 # and never shortens, with its ledger entries following it as HRMS ties them to the allocation.
 _COMP_OFF_FLAG = "future_connect_comp_off"
 
@@ -89,7 +103,7 @@ def _comp_off_expiry(request):
 	settings = get_settings()
 	if not settings.comp_off_leave_type or request.leave_type != settings.comp_off_leave_type:
 		return None
-	return add_days(getdate(request.work_from_date), cint(settings.comp_off_valid_days))
+	return add_days(getdate(request.work_end_date or request.work_from_date), cint(settings.comp_off_valid_days))
 
 
 def remember_comp_off(doc, method=None):

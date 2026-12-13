@@ -183,6 +183,12 @@ class TestConnectSocial(seed.RestoreConnectSettings, IntegrationTestCase):
 		frappe.set_user(seed.MANAGER_USER)
 		social.image(name)
 
+	def test_image_refused_to_non_employee(self):
+		name = self._post(raw=_png())
+		frappe.set_user(HRM_USER)  # a signed-in user without an Employee
+		with self.assertRaises(frappe.PermissionError):
+			social.image(name)
+
 	def test_image_too_large_rejected(self):
 		frappe.db.set_single_value(SETTINGS, "post_image_max_mb", 1)
 		clear_settings_cache()

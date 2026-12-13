@@ -21,6 +21,7 @@ CONNECT_SETTINGS_FIELDS = (
 	"dot_allowed_gender",
 	"regularisation_max_per_month",
 	"comp_off_valid_days",
+	"joiner_cutoff_day",
 	"policy_gate",
 	"post_moderation",
 	"post_image_hint",

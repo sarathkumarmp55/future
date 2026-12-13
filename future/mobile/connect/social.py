@@ -129,7 +129,7 @@ def _shape(rows: list[dict]) -> list[dict]:
 				"employee": r.employee,
 				"employee_name": r.employee_name,
 				"designation": emp.get("designation"),
-				"employee_image": emp.get("image"),
+				"employee_image": _community().image_url(r.employee, emp.get("image")) if r.employee else None,
 				"content": r.content,
 				"image_url": f"{IMAGE_METHOD}?post={r.name}" if r.image else None,
 				"like_count": r.like_count or 0,
@@ -284,9 +284,11 @@ def _not_an_image():
 
 @frappe.whitelist(methods=["GET"])
 def image(post: str):
-	"""The post's picture. Anyone signed in may see an approved post's; before approval (or after
+	"""The post's picture. Any signed-in employee may see an approved post's; before approval (or after
 	rejection) only its author and HR. Everything else is a 403."""
 	denied = _("You cannot view this image.")
+	if not current_employee(throw=False):
+		frappe.throw(denied, frappe.PermissionError)
 	row = frappe.db.get_value(POST, post, ["status", "user", "image"], as_dict=True) if post else None
 	if not row or not row.image or not (
 		row.status == "Approved" or row.user == frappe.session.user or is_hr()

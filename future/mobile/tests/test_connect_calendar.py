@@ -90,7 +90,7 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 			}
 		).db_insert()
 
-	def _request(self, frm, to, reason="On Duty", docstatus=1):
+	def _request(self, frm, to, reason="On Duty", docstatus=1, rejected=0):
 		frappe.get_doc(
 			{
 				"doctype": "Attendance Request",
@@ -99,6 +99,7 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 				"to_date": to,
 				"reason": reason,
 				"docstatus": docstatus,
+				"hr_api_rejected": rejected,
 				"company": seed.COMPANY,
 			}
 		).db_insert()
@@ -233,8 +234,10 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 		self._punch(f"{TODAY} 08:30:00")
 		self.assertEqual(home.bootstrap()["today_punch"]["status"], "In")
 		self._punch(f"{TODAY} 17:00:00")
-		self._request(d(2), d(2))
+		self._request(d(2), d(2), "Work From Home")
 		self._request(d(3), d(3), docstatus=2)
+		self._request(d(4), d(4), rejected=1)
+		self._request(d(6), d(6), "On Duty")
 		out = home.bootstrap()
 		self.assertEqual(
 			out["today_punch"],

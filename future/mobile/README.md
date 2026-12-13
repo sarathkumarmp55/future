@@ -165,7 +165,8 @@ Payslips are only ever served to the employee they belong to; a custodian or app
 | `cl_days_per_month`, `sl_days_per_month` | 1, 1 | Monthly allotment of Casual and Sick leave |
 | `el_min_days`, `el_max_days` | 3, 7 | Shortest and longest Privilege Leave request |
 | `dot_max_per_month`, `dot_allowed_gender` | 1, Female | Dot Leave limit and who may take it |
-| `regularisation_max_per_month` | 5 | Attendance regularisations per month |
+| `regularisation_max_per_month` | 5 | Attendance regularisations per month (On Duty and rejected requests do not count) |
+| `joiner_cutoff_day` | 15 | Joiners after this day of the month get no CL/SL that month (0 = always allocate) |
 | `comp_off_valid_days` | 60 | Days a compensatory allocation stays valid |
 | `policy_gate` | on | Turns the PoliciesPending gate on or off |
 | `post_moderation` | on | New posts wait for HR approval |
@@ -176,7 +177,20 @@ Payslips are only ever served to the employee they belong to; a custodian or app
 ## 5. Handover notes
 
 - **Public uploads.** Institution Update cover images and Connect Course brochures are served by plain URL, so the files must be public (File "Is Private" off). A private cover or brochure is returned as `null`, not as a broken link. Upload them as public files in Desk.
-- **Changing approvers.** If HR changes an employee's HR Admin, Team Lead or Reporting Manager, requests that are already open stay with the approver they were waiting for; they are not sent back through earlier levels. Re-route an open request by editing its approver in Desk.
+- **Changing approvers.** When HR changes an employee's HR Admin or Team Lead and saves the Employee, that employee's open chain requests follow the new approver automatically. A request is never sent back to an earlier level. An HR Manager can approve or reject on behalf of the current level with the form buttons. The approver field on a chain request cannot be edited by hand.
+- **Desk entries follow the same rules.** The leave rules (Privilege Leave 3-7 days, DOT Leave gender, monthly cap and adjacency) also apply to leave entered in Desk.
+- **Mid-month joiners.** Employees who join after the New Joiner Cutoff Day (default 15; `joiner_cutoff_day`, 0 = always allocate) get no Casual/Sick Leave for their joining month; they are allocated from the next month.
+- **On Duty.** Attendance Requests with reason On Duty (and rejected ones) do not count toward the monthly regularisation limit.
+- **Lowering a limit.** Lowering a limit in Future Connect Settings can stop an older open request from being approved at the next level.
 - **When the chain is active.** The three-level chain applies only to employees who have **Employee HR Admin** (`custom_hr_admin`) or **Team Lead** (`custom_team_lead`) set. Without either, the single-approver routing (leave approver / expense approver / shift approver) runs as before.
 - **Employee needs a user.** Every `connect.*` endpoint needs the login to be linked to an Employee (`user_id`).
 - **Social posts.** HR Managers are notified of pending posts and reports; approve them in Desk (Social Post).
+
+## 6. Live deploy runbook
+
+1. Run `bench migrate`.
+2. Check that the Leave Type names in Future Connect Settings match the site.
+3. Run `bench --site <site> execute future.mobile.connect.allocations.allocate_month` once for the current month. It is idempotent, so it is safe to re-run. The mid-month joiner rule is the `joiner_cutoff_day` setting (default 15); check it first.
+4. Fill in the Settings contacts and links.
+5. Leave Employee HR Admin / Team Lead empty until the approver data arrives; until then the existing single-approver routing runs.
+6. Publish HR Policies only once the app handles PoliciesPending.

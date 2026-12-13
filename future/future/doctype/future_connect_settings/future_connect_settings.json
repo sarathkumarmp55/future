@@ -22,6 +22,7 @@
   "dot_allowed_gender",
   "regularisation_max_per_month",
   "comp_off_valid_days",
+  "joiner_cutoff_day",
   "section_2",
   "policy_gate",
   "post_moderation",
@@ -51,35 +52,35 @@
   {
    "fieldname": "cl_leave_type",
    "fieldtype": "Link",
-   "label": "Cl leave type",
+   "label": "Casual Leave Type",
    "options": "Leave Type",
    "default": "Casual Leave"
   },
   {
    "fieldname": "sl_leave_type",
    "fieldtype": "Link",
-   "label": "Sl leave type",
+   "label": "Sick Leave Type",
    "options": "Leave Type",
    "default": "Sick Leave"
   },
   {
    "fieldname": "el_leave_type",
    "fieldtype": "Link",
-   "label": "El leave type",
+   "label": "Earned Leave Type",
    "options": "Leave Type",
    "default": "Privilege Leave"
   },
   {
    "fieldname": "dot_leave_type",
    "fieldtype": "Link",
-   "label": "Dot leave type",
+   "label": "DOT Leave Type",
    "options": "Leave Type",
    "default": "Dot Leave"
   },
   {
    "fieldname": "comp_off_leave_type",
    "fieldtype": "Link",
-   "label": "Comp off leave type",
+   "label": "Comp-off Leave Type",
    "options": "Leave Type",
    "default": "Compensatory Off"
   },
@@ -91,51 +92,58 @@
   {
    "fieldname": "cl_days_per_month",
    "fieldtype": "Float",
-   "label": "Cl days per month",
+   "label": "Casual Leave Days per Month",
    "default": "1"
   },
   {
    "fieldname": "sl_days_per_month",
    "fieldtype": "Float",
-   "label": "Sl days per month",
+   "label": "Sick Leave Days per Month",
    "default": "1"
   },
   {
    "fieldname": "el_min_days",
    "fieldtype": "Float",
-   "label": "El min days",
+   "label": "Earned Leave Minimum Days",
    "default": "3"
   },
   {
    "fieldname": "el_max_days",
    "fieldtype": "Float",
-   "label": "El max days",
+   "label": "Earned Leave Maximum Days",
    "default": "7"
   },
   {
    "fieldname": "dot_max_per_month",
    "fieldtype": "Float",
-   "label": "Dot max per month",
+   "label": "DOT Leave Max per Month",
    "default": "1"
   },
   {
    "fieldname": "dot_allowed_gender",
    "fieldtype": "Link",
-   "label": "Dot allowed gender",
+   "label": "DOT Leave Allowed Gender",
    "options": "Gender",
    "default": "Female"
   },
   {
    "fieldname": "regularisation_max_per_month",
    "fieldtype": "Int",
-   "label": "Regularisation max per month",
+   "label": "Regularisation Limit per Month",
    "default": "5"
   },
   {
    "fieldname": "comp_off_valid_days",
    "fieldtype": "Int",
-   "label": "Comp off valid days",
+   "label": "Comp-off Validity (Days)",
    "default": "60"
+  },
+  {
+   "fieldname": "joiner_cutoff_day",
+   "fieldtype": "Int",
+   "label": "New Joiner Cutoff Day",
+   "default": "15",
+   "description": "Employees joining after this day of the month get no Casual/Sick Leave for that month. 0 = always allocate."
   },
   {
    "fieldname": "section_2",
@@ -145,25 +153,25 @@
   {
    "fieldname": "policy_gate",
    "fieldtype": "Check",
-   "label": "Policy gate",
+   "label": "Enforce Policy Acknowledgement",
    "default": "1"
   },
   {
    "fieldname": "post_moderation",
    "fieldtype": "Check",
-   "label": "Post moderation",
+   "label": "Moderate Posts Before Publishing",
    "default": "1"
   },
   {
    "fieldname": "post_image_hint",
    "fieldtype": "Data",
-   "label": "Post image hint",
-   "default": "1200 × 675 px (16:9)"
+   "label": "Post Image Guidance",
+   "default": "1200 \u00d7 675 px (16:9)"
   },
   {
    "fieldname": "post_image_max_mb",
    "fieldtype": "Int",
-   "label": "Post image max mb",
+   "label": "Post Image Max Size (MB)",
    "default": "5"
   },
   {
@@ -174,27 +182,27 @@
   {
    "fieldname": "instagram_url",
    "fieldtype": "Data",
-   "label": "Instagram url"
+   "label": "Instagram URL"
   },
   {
    "fieldname": "facebook_url",
    "fieldtype": "Data",
-   "label": "Facebook url"
+   "label": "Facebook URL"
   },
   {
    "fieldname": "linkedin_url",
    "fieldtype": "Data",
-   "label": "Linkedin url"
+   "label": "LinkedIn URL"
   },
   {
    "fieldname": "youtube_url",
    "fieldtype": "Data",
-   "label": "Youtube url"
+   "label": "YouTube URL"
   },
   {
    "fieldname": "website_url",
    "fieldtype": "Data",
-   "label": "Website url"
+   "label": "Website URL"
   },
   {
    "fieldname": "section_4",
@@ -204,40 +212,40 @@
   {
    "fieldname": "hr_contact_name",
    "fieldtype": "Data",
-   "label": "Hr contact name"
+   "label": "HR Contact Name"
   },
   {
    "fieldname": "hr_contact_phone",
    "fieldtype": "Data",
-   "label": "Hr contact phone"
+   "label": "HR Contact Phone"
   },
   {
    "fieldname": "hr_contact_email",
    "fieldtype": "Data",
-   "label": "Hr contact email"
+   "label": "HR Contact Email"
   },
   {
    "fieldname": "it_contact_name",
    "fieldtype": "Data",
-   "label": "It contact name"
+   "label": "IT Contact Name"
   },
   {
    "fieldname": "it_contact_phone",
    "fieldtype": "Data",
-   "label": "It contact phone"
+   "label": "IT Contact Phone"
   },
   {
    "fieldname": "it_contact_email",
    "fieldtype": "Data",
-   "label": "It contact email"
+   "label": "IT Contact Email"
   },
   {
    "fieldname": "support_email",
    "fieldtype": "Data",
-   "label": "Support email"
+   "label": "Support Email"
   }
  ],
- "modified": "2026-12-13 10:00:00.000000",
+ "modified": "2026-12-13 13:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "permissions": [

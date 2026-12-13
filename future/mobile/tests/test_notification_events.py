@@ -240,7 +240,7 @@ class TestAnnouncementsAndPermissions(IntegrationTestCase):
 		frappe.db.delete("Email Queue", {"message": ("like", f"%{MARKER}%")})
 		frappe.db.delete("Error Log", {"reference_doctype": LOG, "reference_name": ("in", logs or [""])})
 
-	def _log(self, for_user=EMPLOYEE_USER, type="Alert", subject=None):
+	def _log(self, for_user=EMPLOYEE_USER, type="Alert", subject=None, document_type="Leave Application", document_name=COMPANY):
 		log = frappe.get_doc(
 			{
 				"doctype": LOG,
@@ -248,8 +248,8 @@ class TestAnnouncementsAndPermissions(IntegrationTestCase):
 				"for_user": for_user,
 				"from_user": "Administrator",
 				"subject": subject or f"<b>Office closed</b> Thursday ({MARKER})",
-				"document_type": "Company",
-				"document_name": COMPANY,
+				"document_type": document_type,
+				"document_name": document_name,
 			}
 		)
 		log.insert(ignore_permissions=True)
@@ -297,12 +297,21 @@ class TestAnnouncementsAndPermissions(IntegrationTestCase):
 					"to_user": EMPLOYEE_USER,
 					"message": "Office closed Thursday",
 					"hr_api_event": "announcement",
-					"reference_document_type": "Company",
+					"reference_document_type": "Leave Application",
 					"reference_document_name": COMPANY,
 					"read": 0,
 				}
 			],
 		)
+
+	def test_crm_alert_not_mirrored(self):
+		for dt in ("Lead", "ToDo", None):
+			log = self._log(document_type=dt)
+			self.assertEqual(self._mirrored(log.name), [], dt)
+
+	def test_connect_doctype_alert_mirrored(self):
+		log = self._log(document_type="HR Policy")
+		self.assertEqual(len(self._mirrored(log.name)), 1)
 
 	def test_mirror_collapses_whitespace_and_caps_length(self):
 		log = self._log(subject=f"<p>Eid\n  holidays</p><p>Q&amp;A</p><br>{'x' * 600} {MARKER}")

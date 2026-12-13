@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_months, get_last_day
+from frappe.utils import add_days, add_months, get_last_day, getdate
 
 from future.mobile.connect import allocations
 from future.mobile.connect.context import clear_settings_cache
@@ -56,6 +56,7 @@ class TestConnectAllocations(seed.RestoreConnectSettings, IntegrationTestCase):
 				"sl_leave_type": SL,
 				"cl_days_per_month": 1,
 				"sl_days_per_month": 1,
+				"joiner_cutoff_day": 15,
 			},
 		)
 		clear_settings_cache()
@@ -99,6 +100,22 @@ class TestConnectAllocations(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual(self._allocs(left), [])
 		self.assertEqual(self._allocs(late), [])
 		self.assertEqual(len(self._allocs(self.a)), 2)
+
+	def test_joiner_cutoff(self):
+		early = _employee("Early", joining=add_days(MONTH, 9))  # the 10th
+		late = _employee("Lateish", joining=add_days(MONTH, 19))  # the 20th
+		allocations.allocate_month(MONTH)
+		self.assertEqual(len(self._allocs(early)), 2)
+		self.assertEqual(self._allocs(late), [])
+		allocations.allocate_month(add_months(MONTH, 1))
+		self.assertEqual(len(self._allocs(late)), 2)
+
+	def test_joiner_cutoff_zero_always_allocates(self):
+		frappe.db.set_single_value("Future Connect Settings", "joiner_cutoff_day", 0)
+		clear_settings_cache()
+		late = _employee("Lateish", joining=add_days(MONTH, 19))
+		allocations.allocate_month(MONTH)
+		self.assertEqual(len(self._allocs(late)), 2)
 
 	def test_unused_cl_lapses(self):
 		from hrms.hr.doctype.leave_application.leave_application import (
@@ -153,7 +170,7 @@ class TestCompOffValidity(seed.RestoreConnectSettings, IntegrationTestCase):
 		holiday_list = frappe.db.get_value("Company", seed.COMPANY, "default_holiday_list")
 		hl = frappe.get_doc("Holiday List", holiday_list)
 		have = {str(h.holiday_date) for h in hl.holidays}
-		for day in ("2026-12-06", "2026-12-20"):
+		for day in ("2026-12-06", "2026-12-07", "2026-12-20"):
 			if day not in have:
 				hl.append("holidays", {"holiday_date": day, "description": "Test comp-off"})
 		hl.save(ignore_permissions=True)
@@ -169,28 +186,32 @@ class TestCompOffValidity(seed.RestoreConnectSettings, IntegrationTestCase):
 		frappe.db.commit()
 		super().tearDownClass()
 
-	def _approve(self, worked):
+	def _approve(self, worked, worked_end=None):
 		# HRMS refuses future work dates, so its notion of today is moved past the worked dates.
 		with patch("hrms.hr.utils.nowdate", return_value="2026-12-31"):
-			return self._approve_now(worked)
+			return self._approve_now(worked, worked_end)
 
-	def _approve_now(self, worked):
-		frappe.get_doc(
-			{
-				"doctype": "Attendance",
-				"employee": self.emp,
-				"attendance_date": worked,
-				"status": "Present",
-				"company": seed.COMPANY,
-			}
-		).submit()
+	def _approve_now(self, worked, worked_end=None):
+		worked_end = worked_end or worked
+		day = getdate(worked)
+		while day <= getdate(worked_end):
+			frappe.get_doc(
+				{
+					"doctype": "Attendance",
+					"employee": self.emp,
+					"attendance_date": day,
+					"status": "Present",
+					"company": seed.COMPANY,
+				}
+			).submit()
+			day = add_days(day, 1)
 		request = frappe.get_doc(
 			{
 				"doctype": "Compensatory Leave Request",
 				"employee": self.emp,
 				"leave_type": COMP,
 				"work_from_date": worked,
-				"work_end_date": worked,
+				"work_end_date": worked_end,
 				"reason": "Worked on a holiday",
 			}
 		)
@@ -245,6 +266,11 @@ class TestCompOffValidity(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual(self._entries(), [("2026-12-07", "2027-02-04", 1, 0)])
 		self.assertEqual(self._balance("2027-02-04"), 1)
 		self.assertEqual(self._balance("2027-02-05"), 0)
+
+	def test_multi_day_comp_off_expires_after_the_latest_worked_date(self):
+		request = self._approve("2026-12-06", "2026-12-07")
+		allocation = frappe.get_doc("Leave Allocation", request.leave_allocation)
+		self.assertEqual(str(allocation.to_date), "2027-02-05")  # 2026-12-07 + 60 days
 
 	def test_comp_offs_expire_together_after_the_latest_worked_date(self):
 		self._two()

@@ -168,23 +168,53 @@ class TestConnectRules(seed.RestoreConnectSettings, IntegrationTestCase):
 			day = self.monday + timedelta(days=i)
 			doc = frappe.get_doc(
 				{"doctype": "Attendance Request", "employee": self.female, "from_date": day, "to_date": day,
-				 "reason": "On Duty", "company": seed.COMPANY}
+				 "reason": "Work From Home", "company": seed.COMPANY}
 			)
 			doc.name = frappe.generate_hash(length=10)
 			doc.db_insert()
 		cancelled = frappe.get_doc(
 			{"doctype": "Attendance Request", "employee": self.female, "from_date": self.monday,
-			 "to_date": self.monday, "reason": "On Duty", "company": seed.COMPANY, "docstatus": 2}
+			 "to_date": self.monday, "reason": "Work From Home", "company": seed.COMPANY, "docstatus": 2}
 		)
 		cancelled.name = frappe.generate_hash(length=10)
 		cancelled.db_insert()
 		new = frappe.get_doc(
 			{"doctype": "Attendance Request", "employee": self.female, "from_date": self.monday + timedelta(days=9),
-			 "to_date": self.monday + timedelta(days=9), "reason": "On Duty", "company": seed.COMPANY}
+			 "to_date": self.monday + timedelta(days=9), "reason": "Work From Home", "company": seed.COMPANY}
 		)
 		with self.assertRaisesRegex(frappe.ValidationError, "Only 5 regularisation requests are allowed per month"):
 			rules.validate_attendance_request(new)
 		new.from_date = new.to_date = add_days(self.monday, 40)  # a different month
+		rules.validate_attendance_request(new)
+
+	def test_on_duty_does_not_count_toward_cap(self):
+		for i in range(5):
+			day = self.monday + timedelta(days=i)
+			doc = frappe.get_doc(
+				{"doctype": "Attendance Request", "employee": self.female, "from_date": day, "to_date": day,
+				 "reason": "On Duty", "company": seed.COMPANY}
+			)
+			doc.name = frappe.generate_hash(length=10)
+			doc.db_insert()
+		new = frappe.get_doc(
+			{"doctype": "Attendance Request", "employee": self.female, "from_date": self.monday + timedelta(days=9),
+			 "to_date": self.monday + timedelta(days=9), "reason": "Work From Home", "company": seed.COMPANY}
+		)
+		rules.validate_attendance_request(new)
+
+	def test_rejected_regularisations_do_not_count(self):
+		for i in range(5):
+			day = self.monday + timedelta(days=i)
+			doc = frappe.get_doc(
+				{"doctype": "Attendance Request", "employee": self.female, "from_date": day, "to_date": day,
+				 "reason": "Work From Home", "company": seed.COMPANY, "hr_api_rejected": 1}
+			)
+			doc.name = frappe.generate_hash(length=10)
+			doc.db_insert()
+		new = frappe.get_doc(
+			{"doctype": "Attendance Request", "employee": self.female, "from_date": self.monday + timedelta(days=9),
+			 "to_date": self.monday + timedelta(days=9), "reason": "Work From Home", "company": seed.COMPANY}
+		)
 		rules.validate_attendance_request(new)
 
 	def test_cl_span_across_months_checked_per_month(self):

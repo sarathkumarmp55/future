@@ -62,12 +62,31 @@ def _strip_tags(text: str) -> str:
 	return strip_html(BREAK_TAG_RE.sub(" ", text))
 
 
+HR_MODULES = ("HR", "Payroll")
+CONNECT_DOCTYPES = ("HR Policy", "Social Post", "Institution Update", "Connect Course")
+
+
+def _is_hr_document(document_type) -> bool:
+	"""True for HR documents (hrms modules HR / Payroll) and the Future Connect doctypes; CRM and
+	other alerts (Lead, Opportunity, ToDo, Lead Handover, ...) are not HR announcements."""
+	if not document_type:
+		return False
+	if document_type in CONNECT_DOCTYPES:
+		return True
+	try:
+		return frappe.get_meta(document_type).module in HR_MODULES
+	except Exception:
+		return False
+
+
 def mirror_alert(doc, method=None) -> None:
 	"""doc_events hook (Notification Log, after_insert): an Alert (a Notification doctype's system
 	notification: HR's announcements) for a user with an Active Employee also goes to their app
 	inbox, as plain text. Runs inside the job that inserts the Notification Log, which it never
 	fails: an error is logged and its writes are undone."""
 	if doc.get("type") != "Alert" or not doc.get("for_user"):
+		return
+	if not _is_hr_document(doc.get("document_type")):
 		return
 	frappe.db.savepoint(MIRROR_SAVEPOINT)
 	try:

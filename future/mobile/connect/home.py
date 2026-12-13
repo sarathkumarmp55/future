@@ -107,6 +107,8 @@ def _regularisations_left(employee: str, settings, today) -> int:
 		{
 			"employee": employee,
 			"docstatus": ["<", 2],
+			"hr_api_rejected": 0,
+			"reason": ["!=", "On Duty"],
 			"from_date": ["between", [get_first_day(today), get_last_day(today)]],
 		},
 	)
