@@ -17,7 +17,15 @@ from datetime import date
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, add_months, get_first_day, get_last_day, getdate, now_datetime, nowdate
+from frappe.utils import (
+	add_days,
+	add_months,
+	get_first_day,
+	get_last_day,
+	getdate,
+	now_datetime,
+	nowdate,
+)
 
 COMPANY = "Al Noor Trading LLC"
 ABBR = "ANT"
@@ -671,3 +679,82 @@ def _seed_payslips(employee, base, count, draft):
 			doc.submit()
 		names.insert(0, doc.name)
 	return names
+
+
+SETTINGS_DOCTYPE = "Future Connect Settings"
+
+
+def settings_defaults() -> dict:
+	"""The DocType's declared defaults for Future Connect Settings (field -> default)."""
+	meta = frappe.get_meta(SETTINGS_DOCTYPE)
+	return {f.fieldname: f.default for f in meta.fields if f.default is not None and f.fieldtype != "Section Break"}
+
+
+def reset_settings_to_defaults():
+	"""Put Future Connect Settings back on the DocType defaults (used to repair a polluted site)."""
+	from future.mobile.connect.context import clear_settings_cache
+
+	frappe.db.set_single_value(SETTINGS_DOCTYPE, settings_defaults())
+	frappe.db.commit()
+	clear_settings_cache()
+
+
+class RestoreConnectSettings:
+	"""Mixin for test cases: restores Future Connect Settings to what they were before the class ran."""
+
+	# set on a class whose tests create Employees: the ones it adds are deleted again afterwards
+	DELETE_NEW_EMPLOYEES = False
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls._employees_before = set(frappe.get_all("Employee", pluck="name"))
+		cls._settings_before = {
+			k: v
+			for k, v in frappe.db.get_singles_dict(SETTINGS_DOCTYPE).items()
+			if k not in ("modified", "modified_by", "creation", "owner")
+		}
+
+	@classmethod
+	def tearDownClass(cls):
+		from future.mobile.connect.context import clear_settings_cache
+
+		frappe.set_user("Administrator")
+		before = getattr(cls, "_settings_before", None)
+		if before:
+			frappe.db.set_single_value(SETTINGS_DOCTYPE, before)
+			frappe.db.commit()
+		clear_settings_cache()
+		if cls.DELETE_NEW_EMPLOYEES:
+			delete_employees_except(cls._employees_before)
+		super().tearDownClass()
+
+
+EMPLOYEE_DOCTYPES = (
+	"Attendance",
+	"Attendance Request",
+	"Compensatory Leave Request",
+	"Employee Checkin",
+	"Leave Application",
+	"Leave Allocation",
+	"Leave Ledger Entry",
+	"Shift Request",
+	"Shift Assignment",
+	"Expense Claim",
+	"Employee Advance",
+	"Salary Slip",
+)
+
+
+def delete_employees_except(keep: set):
+	"""Delete the Employees not in `keep` with the leave documents that point at them (test clean-up)."""
+	seeded = set(frappe.get_all("Employee", {"user_id": ("in", (EMPLOYEE_USER, MANAGER_USER, HR_USER))}, pluck="name"))
+	extra = [e for e in frappe.get_all("Employee", pluck="name") if e not in keep and e not in seeded]
+	for name in extra:
+		# Frappe reverts the naming series when the last employee goes, so a later employee can get
+		# this ID again: nothing of the old one may stay behind
+		for dt in EMPLOYEE_DOCTYPES:
+			frappe.db.delete(dt, {"employee": name})
+		frappe.delete_doc("Employee", name, force=True, ignore_permissions=True)
+	frappe.db.commit()
+

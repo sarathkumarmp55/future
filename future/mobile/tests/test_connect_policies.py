@@ -1,7 +1,9 @@
+from unittest.mock import patch
+
 import frappe
+from frappe.tests import IntegrationTestCase
 from werkzeug.test import Client, EnvironBuilder
 from werkzeug.wrappers import Request, Response
-from frappe.tests import IntegrationTestCase
 
 from future.mobile.connect import gate, policies
 from future.mobile.connect.context import clear_settings_cache
@@ -22,7 +24,7 @@ def _call(method, prefix="/api/method/"):
 	gate.before_request()
 
 
-class TestConnectPolicies(IntegrationTestCase):
+class TestConnectPolicies(seed.RestoreConnectSettings, IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -73,6 +75,19 @@ class TestConnectPolicies(IntegrationTestCase):
 		self.assertTrue(policies.list()[0]["acknowledged"])
 		# acknowledging twice is harmless
 		self.assertEqual(policies.acknowledge(self.policy.name), {"pending": 0})
+		self.assertEqual(frappe.db.count("Policy Acknowledgement"), 1)
+
+	def test_duplicate_acknowledgement_row_counts_as_done(self):
+		frappe.set_user(seed.EMPLOYEE_USER)
+		policies.acknowledge(self.policy.name)
+		real_exists = frappe.db.exists
+
+		def blind_exists(dt, *args, **kwargs):
+			# hide the existing row from the pre-check, as a concurrent request would see it
+			return None if dt == "Policy Acknowledgement" else real_exists(dt, *args, **kwargs)
+
+		with patch.object(frappe.db, "exists", side_effect=blind_exists):
+			self.assertEqual(policies.acknowledge(self.policy.name), {"pending": 0})
 		self.assertEqual(frappe.db.count("Policy Acknowledgement"), 1)
 
 	def test_v2_path_and_cmd_resolved(self):
@@ -174,7 +189,7 @@ class TestConnectPolicies(IntegrationTestCase):
 		self.assertFalse(frappe.has_permission("Policy Acknowledgement", "create"))
 
 
-class TestGateThroughRealRequests(IntegrationTestCase):
+class TestGateThroughRealRequests(seed.RestoreConnectSettings, IntegrationTestCase):
 	"""The full pipeline (frappe.app.application: init_request, validate_auth, auth hooks)."""
 
 	@classmethod

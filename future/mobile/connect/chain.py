@@ -634,7 +634,10 @@ def _approved_by(doc) -> set[str]:
 
 def _ported_default_approver(doc) -> str | None:
 	"""Who the ported hr_api routing sends a request to when the employee has no chain left."""
-	from future.mobile.utils.approvers import default_expense_approver, default_leave_approver
+	from future.mobile.utils.approvers import (
+		default_expense_approver,
+		default_leave_approver,
+	)
 
 	if doc.doctype == "Leave Application":
 		return default_leave_approver(doc.employee)

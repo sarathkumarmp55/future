@@ -5,7 +5,7 @@ from future.mobile.connect.context import connect_api, current_employee, get_set
 from future.mobile.tests import seed
 
 
-class TestConnectContext(IntegrationTestCase):
+class TestConnectContext(seed.RestoreConnectSettings, IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()

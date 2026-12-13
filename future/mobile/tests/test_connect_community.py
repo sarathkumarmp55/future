@@ -22,11 +22,11 @@ SETTING_KEYS = (
 	"it_contact_email",
 	"support_email",
 )
-EMP_FIELDS = ("date_of_birth", "date_of_joining", "status", "cell_number")
+EMP_FIELDS = ("date_of_birth", "date_of_joining", "status", "cell_number", "reports_to", "department", "image")
 TODAY = "2026-12-13"
 
 
-class TestConnectCommunity(IntegrationTestCase):
+class TestConnectCommunity(seed.RestoreConnectSettings, IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -66,6 +66,11 @@ class TestConnectCommunity(IntegrationTestCase):
 				{"date_of_birth": "1985-05-05", "date_of_joining": "2020-05-05", "status": "Active"},
 				update_modified=False,
 			)
+
+	@staticmethod
+	def _delete_file(name):
+		frappe.set_user("Administrator")
+		frappe.delete_doc("File", name, force=True, ignore_permissions=True)
 
 	def _set(self, emp, **vals):
 		frappe.db.set_value("Employee", emp, vals, update_modified=False)
@@ -286,6 +291,7 @@ class TestConnectCommunity(IntegrationTestCase):
 				"attached_to_name": self.salim,
 			}
 		).insert()
+		self.addCleanup(self._delete_file, f.name)
 		# fatma's image points at salim's file: refused; salim's own works
 		self._set(self.fatma, image=f.file_url)
 		self._set(self.salim, image=f.file_url)

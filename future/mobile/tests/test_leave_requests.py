@@ -110,7 +110,7 @@ class TestLeaveRequests(IntegrationTestCase):
 
 	def test_apply_creates_open_application_with_approver(self):
 		r = self._apply(reason="Family visit")
-		self.assertEqual(set(r), {"name", "status", "total_leave_days"})
+		self.assertEqual(set(r), {"name", "status", "total_leave_days", "names", "split"})
 		self.assertEqual(r["status"], "Open")
 		self.assertEqual(r["total_leave_days"], 2)
 		doc = frappe.get_doc("Leave Application", r["name"])

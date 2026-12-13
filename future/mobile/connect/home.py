@@ -1,7 +1,15 @@
 """Home bootstrap of Future Connect: everything the Home screen shows, in one call."""
 
 import frappe
-from frappe.utils import add_days, cint, flt, get_first_day, get_last_day, getdate, nowdate
+from frappe.utils import (
+	add_days,
+	cint,
+	flt,
+	get_first_day,
+	get_last_day,
+	getdate,
+	nowdate,
+)
 from hrms.api import get_unread_notifications_count
 
 from future.mobile.api.v1 import approvals, leave
@@ -88,7 +96,7 @@ def _comp_off_expiry(employee: str, settings, today) -> str | None:
 		},
 		pluck="to_date",
 		order_by="to_date desc",
-		limit_page_length=1,
+		limit=1,
 	)
 	return str(getdate(rows[0])) if rows else None
 

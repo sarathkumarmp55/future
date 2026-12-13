@@ -11,15 +11,23 @@ when the image is refused. Employees see it only through `image`, which checks t
 """
 
 import builtins
+from io import BytesIO
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_datetime
+from frappe.utils import cint
 
 from future.mobile.connect.context import connect_api, current_employee, get_settings
 from future.mobile.connect.social_notify import notify_moderators
-from future.mobile.utils.receipts import FORMATS, MAX_PIXELS, Image, ImageOps, _complete_images_only, _encode, sniff
-from io import BytesIO
+from future.mobile.utils.receipts import (
+	FORMATS,
+	MAX_PIXELS,
+	Image,
+	ImageOps,
+	_complete_images_only,
+	_encode,
+	sniff,
+)
 
 POST = "Social Post"
 MAX_POST_CHARS = 2000

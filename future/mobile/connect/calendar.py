@@ -6,7 +6,7 @@ from a handful of queries and are assembled in Python (no per-day queries).
 """
 
 import frappe
-from frappe.utils import add_days, cint, flt, get_last_day, getdate, nowdate
+from frappe.utils import add_days, cint, get_last_day, getdate, nowdate
 
 from future.mobile.api.v1.attendance import _holidays, _parse_month
 from future.mobile.connect.context import connect_api, current_employee, get_settings

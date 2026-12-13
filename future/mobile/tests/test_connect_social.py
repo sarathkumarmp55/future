@@ -20,7 +20,7 @@ def _png(size=(8, 8)) -> bytes:
 	return out.getvalue()
 
 
-class TestConnectSocial(IntegrationTestCase):
+class TestConnectSocial(seed.RestoreConnectSettings, IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -240,9 +240,11 @@ class TestConnectSocial(IntegrationTestCase):
 		frappe.form_dict.image = "data:image/png;base64,AAAA"
 		before = self._counts()
 		try:
-			with patch.object(frappe.local, "request", request, create=True):
-				with self.assertRaisesRegex(frappe.ValidationError, "multipart file part named image"):
-					social.create("Oops")
+			with (
+				patch.object(frappe.local, "request", request, create=True),
+				self.assertRaisesRegex(frappe.ValidationError, "multipart file part named image"),
+			):
+				social.create("Oops")
 		finally:
 			frappe.form_dict.pop("image", None)
 		self.assertEqual(self._counts(), before)

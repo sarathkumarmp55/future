@@ -38,7 +38,9 @@ def _employee(first, status="Active", joining="2020-01-01"):
 	return doc.name
 
 
-class TestConnectAllocations(IntegrationTestCase):
+class TestConnectAllocations(seed.RestoreConnectSettings, IntegrationTestCase):
+	DELETE_NEW_EMPLOYEES = True
+
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -99,7 +101,9 @@ class TestConnectAllocations(IntegrationTestCase):
 		self.assertEqual(len(self._allocs(self.a)), 2)
 
 	def test_unused_cl_lapses(self):
-		from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
+		from hrms.hr.doctype.leave_application.leave_application import (
+			get_leave_balance_on,
+		)
 
 		allocations.allocate_month(MONTH)
 		self.assertEqual(get_leave_balance_on(self.a, CL, MONTH), 1)
@@ -131,7 +135,9 @@ class TestConnectAllocations(IntegrationTestCase):
 COMP = "Test Connect Comp Off"
 
 
-class TestCompOffValidity(IntegrationTestCase):
+class TestCompOffValidity(seed.RestoreConnectSettings, IntegrationTestCase):
+	DELETE_NEW_EMPLOYEES = True
+
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -155,6 +161,13 @@ class TestCompOffValidity(IntegrationTestCase):
 
 	def tearDown(self):
 		clear_settings_cache()
+
+	@classmethod
+	def tearDownClass(cls):
+		# the holidays added to the shared holiday list would stop other modules' leave tests
+		frappe.db.delete("Holiday", {"description": "Test comp-off"})
+		frappe.db.commit()
+		super().tearDownClass()
 
 	def _approve(self, worked):
 		# HRMS refuses future work dates, so its notion of today is moved past the worked dates.
@@ -197,7 +210,9 @@ class TestCompOffValidity(IntegrationTestCase):
 		]
 
 	def _balance(self, day):
-		from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
+		from hrms.hr.doctype.leave_application.leave_application import (
+			get_leave_balance_on,
+		)
 
 		return get_leave_balance_on(self.emp, COMP, day)
 

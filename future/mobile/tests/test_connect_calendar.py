@@ -19,7 +19,7 @@ def d(day: int) -> str:
 	return f"2026-12-{day:02d}"
 
 
-class TestConnectCalendar(IntegrationTestCase):
+class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()

@@ -2,7 +2,7 @@ from datetime import date, timedelta
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, getdate, now_datetime
+from frappe.utils import add_days, now_datetime
 
 from future.mobile.connect import rules
 from future.mobile.connect.context import clear_settings_cache
@@ -67,7 +67,9 @@ def _store_leave(employee, leave_type, from_date, to_date, **kw):
 	return doc.name
 
 
-class TestConnectRules(IntegrationTestCase):
+class TestConnectRules(seed.RestoreConnectSettings, IntegrationTestCase):
+	DELETE_NEW_EMPLOYEES = True
+
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -198,8 +200,10 @@ class TestConnectRules(IntegrationTestCase):
 		rules.validate_leave_application(doc)  # the rules add no per-month CL cap
 
 
-class TestSplitLeave(IntegrationTestCase):
+class TestSplitLeave(seed.RestoreConnectSettings, IntegrationTestCase):
 	"""CL/SL are allocated per calendar month, so the apply endpoint splits a month-crossing request."""
+
+	DELETE_NEW_EMPLOYEES = True
 
 	CL_TYPE, SL_TYPE, EL_TYPE = "Test Split CL", "Test Split SL", "Test Split EL"
 	USER = "fatma@alnoor.test"
@@ -340,7 +344,6 @@ class TestSplitLeave(IntegrationTestCase):
 	def test_deadlock_on_part_two_propagates(self):
 		from unittest import mock
 
-		real = frappe.get_doc
 		calls = {"n": 0}
 
 		def fake_insert(doc, *a, **k):
@@ -352,6 +355,5 @@ class TestSplitLeave(IntegrationTestCase):
 		from frappe.model.document import Document
 
 		real_insert = Document.insert
-		with mock.patch.object(Document, "insert", fake_insert):
-			with self.assertRaises(frappe.QueryDeadlockError):
-				self._apply(self.CL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01")
+		with mock.patch.object(Document, "insert", fake_insert), self.assertRaises(frappe.QueryDeadlockError):
+			self._apply(self.CL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01")

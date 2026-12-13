@@ -60,11 +60,12 @@ def acknowledge(policy: str, app_version: str = "") -> dict:
 		)
 		try:
 			ack.insert(ignore_permissions=True)
-		except frappe.DuplicateEntryError:
-			pass  # a concurrent acknowledgement of the same version: already done
+		except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
+			# a concurrent acknowledgement of the same version: already done
+			frappe.clear_messages()
 	clear_pending_cache()
 	return {"pending": len(pending_policies())}
 
 
 # the endpoint is policies.list; the module-level name is bound last so the builtin stays usable above
-list = list_policies  # noqa: A001
+list = list_policies

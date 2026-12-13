@@ -12,11 +12,16 @@ from frappe.tests import IntegrationTestCase
 
 from future.mobile.api.v1 import approvals, attendance, expense, leave
 from future.mobile.connect import chain
+from future.mobile.connect.context import clear_settings_cache
 from future.mobile.connect.fields import ensure_connect_fields
 from future.mobile.custom_fields import ensure_property_setters
-from future.mobile.tests.seed import EMPLOYEE_USER, MANAGER_USER, run
-from future.mobile.connect.context import clear_settings_cache
-from future.mobile.tests.seed import COMPANY
+from future.mobile.tests.seed import (
+	COMPANY,
+	EMPLOYEE_USER,
+	MANAGER_USER,
+	RestoreConnectSettings,
+	run,
+)
 from future.mobile.tests.test_approvals import _ensure_user
 from future.mobile.tests.test_attendance_requests import clean_requests
 from future.mobile.tests.test_expense import fixture, item
@@ -31,7 +36,9 @@ REASON_REQUIRED = "Please give a reason for rejecting."
 NOT_APPROVER = "You are not the approver for this request."
 
 
-class TestConnectChain(IntegrationTestCase):
+class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
+	DELETE_NEW_EMPLOYEES = True
+
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -50,6 +57,9 @@ class TestConnectChain(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		for user in (ADMIN, LEAD, HR_MANAGER):
 			frappe.delete_doc("User", user, force=1, ignore_permissions=True)
+		# the comp-off test's holiday would stop other modules' leave tests on that day
+		frappe.db.delete("Holiday", {"description": "Test chain comp-off"})
+		frappe.db.commit()
 		super().tearDownClass()
 
 	def setUp(self):
@@ -65,6 +75,8 @@ class TestConnectChain(IntegrationTestCase):
 	def _clean(self):
 		names = frappe.get_all("Leave Application", {"employee": self.employee}, pluck="name")
 		for name in names:
+			# an approved leave marks On Leave attendance, which would block the next test's leave
+			frappe.db.delete("Attendance", {"leave_application": name})
 			for doctype, field in (
 				("Comment", "reference_name"),
 				("Version", "docname"),

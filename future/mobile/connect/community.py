@@ -80,7 +80,7 @@ def _compute(today: date) -> dict:
 				anniversaries.append(_item(row, years=years))
 			if window_start <= joined <= today:
 				joiners.append(_item(row, date_of_joining=str(joined)))
-	by_name = lambda r: (r["employee_name"] or "", r["employee"])  # noqa: E731
+	by_name = lambda r: (r["employee_name"] or "", r["employee"])
 	return {
 		"birthdays": sorted(birthdays, key=by_name),
 		"anniversaries": sorted(anniversaries, key=lambda r: (-r["years"], *by_name(r))),
