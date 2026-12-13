@@ -5,16 +5,20 @@ it needs. Requests go through the app's own create and approvals.act, the desk t
 chain.decide_from_desk and plain saves."""
 
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from future.mobile.api.v1 import approvals, expense, leave
+from future.mobile.api.v1 import approvals, attendance, expense, leave
 from future.mobile.connect import chain
 from future.mobile.connect.fields import ensure_connect_fields
 from future.mobile.custom_fields import ensure_property_setters
 from future.mobile.tests.seed import EMPLOYEE_USER, MANAGER_USER, run
+from future.mobile.connect.context import clear_settings_cache
+from future.mobile.tests.seed import COMPANY
 from future.mobile.tests.test_approvals import _ensure_user
+from future.mobile.tests.test_attendance_requests import clean_requests
 from future.mobile.tests.test_expense import fixture, item
 from future.mobile.tests.test_expense_routing import clean_claims
 from future.mobile.tests.test_leave import _free_week
@@ -70,6 +74,7 @@ class TestConnectChain(IntegrationTestCase):
 			):
 				frappe.db.delete(doctype, {field: name})
 			frappe.db.delete("Leave Application", name)
+		clean_requests([self.employee])
 		claims = frappe.get_all("Expense Claim", {"employee": self.employee}, pluck="name")
 		for name in claims:
 			for doctype in ("GL Entry", "Payment Ledger Entry"):
@@ -99,7 +104,8 @@ class TestConnectChain(IntegrationTestCase):
 		values = frappe.db.get_value(
 			doctype,
 			name,
-			[field, "status", "docstatus", chain.LEVEL_FIELD, chain.TRAIL_FIELD],
+			[field, "docstatus", chain.LEVEL_FIELD, chain.TRAIL_FIELD]
+			+ (["status"] if frappe.get_meta(doctype).has_field("status") else []),
 			as_dict=True,
 		)
 		values.trail = json.loads(values.get(chain.TRAIL_FIELD) or "[]")
@@ -166,6 +172,12 @@ class TestConnectChain(IntegrationTestCase):
 		name = self._apply()
 		self._act(ADMIN, name)
 		self.assertEqual(self._row(name).leave_approver, MANAGER_USER)
+
+	def test_same_person_kept_at_last_level(self):
+		"""The Reporting Manager named as HR Admin too decides once, last (fix round 1, ruling 5)."""
+		self._levels(MANAGER_USER, LEAD)
+		self.assertEqual(chain.approvers_for(self.employee), [LEAD, MANAGER_USER])
+		self.assertEqual(chain.levels(self.employee)[-1][1], "HR Admin / Reporting Manager")
 
 	def test_reject_needs_reason(self):
 		name = self._apply()
@@ -301,3 +313,239 @@ class TestConnectChain(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "Only HR can change approvers"):
 			doc.save()
 		frappe.set_user("Administrator")
+
+	# --- fix round 1: the chain's own fields, desk rejection, re-pointing, more doctypes
+
+	def _save_as(self, user, name, doctype="Leave Application", submit=False, **values):
+		frappe.set_user(user)
+		try:
+			doc = frappe.get_doc(doctype, name)
+			doc.update(values)
+			doc.flags.ignore_permissions = True
+			doc.submit() if submit else doc.save()
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_approver_zeroing_level_cannot_skip_levels(self):
+		name = self._apply()
+		for submit in (False, True):
+			with self.assertRaisesRegex(frappe.ValidationError, "set by the approval chain"):
+				self._save_as(ADMIN, name, submit=submit, custom_approval_level=0, status="Approved")
+		row = self._row(name)
+		self.assertEqual((row.status, row.docstatus, row.custom_approval_level), ("Open", 0, 1))
+
+	def test_applicant_cannot_leave_the_chain(self):
+		name = self._apply()
+		with self.assertRaisesRegex(frappe.ValidationError, "set by the approval chain"):
+			self._save_as(EMPLOYEE_USER, name, custom_approval_level=0)
+		self.assertEqual(self._row(name).custom_approval_level, 1)
+
+	def test_forged_trail_refused(self):
+		name = self._apply()
+		forged = json.dumps([{"level": 1, "user": ADMIN, "decision": "Approve", "at": "2026-01-01"}])
+		with self.assertRaisesRegex(frappe.ValidationError, "set by the approval chain"):
+			self._save_as(EMPLOYEE_USER, name, custom_approval_trail=forged)
+
+	def test_level_cannot_be_raised_on_a_request_outside_the_chain(self):
+		self._levels(None, None)
+		name = self._apply()
+		with self.assertRaisesRegex(frappe.ValidationError, "set by the approval chain"):
+			self._save_as(EMPLOYEE_USER, name, custom_approval_level=3)
+
+	def test_desk_rejection_status_refused(self):
+		name = self._apply()
+		with self.assertRaisesRegex(frappe.ValidationError, "Use the Reject button"):
+			self._save_as(ADMIN, name, status="Rejected")
+		self.assertEqual(self._row(name).status, "Open")
+
+	def test_desk_approve_allowed_at_last_level(self):
+		name = self._apply()
+		self._act(ADMIN, name)
+		self._act(LEAD, name)
+		self._save_as(MANAGER_USER, name, status="Approved")
+		self._save_as(MANAGER_USER, name, submit=True)
+		row = self._row(name)
+		self.assertEqual((row.status, row.docstatus), ("Approved", 1))
+		self.assertEqual(row.trail[-1]["user"], MANAGER_USER)
+
+	def test_desk_decide_refuses_stale_form(self):
+		name = self._apply()
+		stale = str(frappe.db.get_value("Leave Application", name, "modified"))
+		frappe.db.set_value("Leave Application", name, "description", "changed", update_modified=True)
+		frappe.set_user(ADMIN)
+		with self.assertRaisesRegex(frappe.ValidationError, "This request has changed"):
+			chain.decide_from_desk("Leave Application", name, "Approve", expected_modified=stale)
+		frappe.set_user("Administrator")
+
+	def test_open_requests_follow_a_level_change(self):
+		name = self._apply()
+		self._act(ADMIN, name)  # now at level 2, the Team Lead
+		new_lead = HR_MANAGER
+		employee = frappe.get_doc("Employee", self.employee)
+		employee.custom_team_lead = new_lead
+		employee.save(ignore_permissions=True)
+		row = self._row(name)
+		self.assertEqual((row.leave_approver, row.custom_approval_level), (new_lead, 2))
+		self.assertTrue(
+			frappe.db.exists("PWA Notification", {"reference_document_name": name, "to_user": new_lead})
+		)
+		# Team Lead removed: level 2 is now the Reporting Manager (the nearest remaining level).
+		employee.reload()
+		employee.custom_team_lead = None
+		employee.save(ignore_permissions=True)
+		row = self._row(name)
+		self.assertEqual((row.leave_approver, row.custom_approval_level), (MANAGER_USER, 2))
+		# No chain left: the ported routing (Employee.leave_approver, level 0).
+		employee.reload()
+		employee.custom_hr_admin = None
+		employee.save(ignore_permissions=True)
+		row = self._row(name)
+		self.assertEqual((row.leave_approver, row.custom_approval_level), (MANAGER_USER, 0))
+
+	def test_expense_level_move_notifies_next_approver(self):
+		frappe.set_user(EMPLOYEE_USER)
+		name = expense._create(self.employee, [item()], "Client visit", "", [fixture("receipt.png")])["name"]
+		frappe.set_user("Administrator")
+		self._act(ADMIN, name, kind="expense")
+		self.assertEqual(self._row(name, "Expense Claim").expense_approver, LEAD)
+		self.assertTrue(
+			frappe.db.exists(
+				"PWA Notification",
+				{"reference_document_type": "Expense Claim", "reference_document_name": name, "to_user": LEAD},
+			)
+		)
+
+	# --- Attendance Request
+
+	def _attendance(self):
+		frappe.set_user(EMPLOYEE_USER)
+		name = attendance.request_create(str(self.monday), str(self.monday), "Work From Home")["name"]
+		frappe.set_user("Administrator")
+		return name
+
+	def test_attendance_request_full_chain(self):
+		name = self._attendance()
+		row = self._row(name, "Attendance Request")
+		self.assertEqual((row.custom_current_approver, row.custom_approval_level), (ADMIN, 1))
+		self.assertTrue(
+			frappe.db.exists("PWA Notification", {"reference_document_name": name, "to_user": ADMIN})
+		)
+		frappe.set_user(LEAD)
+		self.assertEqual(approvals.queue("attendance"), [])
+		frappe.set_user("Administrator")
+		for user, level in ((ADMIN, 2), (LEAD, 3)):
+			self._act(user, name, kind="attendance")
+			self.assertEqual(self._row(name, "Attendance Request").custom_approval_level, level)
+		self.assertTrue(
+			frappe.db.exists("PWA Notification", {"reference_document_name": name, "to_user": MANAGER_USER})
+		)
+		self._act(MANAGER_USER, name, kind="attendance")
+		row = self._row(name, "Attendance Request")
+		self.assertEqual(row.docstatus, 1)
+		self.assertEqual([t["level"] for t in row.trail], [1, 2, 3])
+
+	def test_attendance_request_reject_with_reason(self):
+		name = self._attendance()
+		with self.assertRaisesRegex(frappe.ValidationError, REASON_REQUIRED):
+			self._act(ADMIN, name, "reject", "", kind="attendance")
+		self._act(ADMIN, name, "reject", "Was in office", kind="attendance")
+		values = frappe.db.get_value(
+			"Attendance Request", name, ["docstatus", "hr_api_rejected"], as_dict=True
+		)
+		self.assertEqual((values.docstatus, values.hr_api_rejected), (0, 1))
+		# The ported guard (only HR) answers the applicant; the chain refuses HR too.
+		with self.assertRaises(frappe.ValidationError):
+			self._save_as(EMPLOYEE_USER, name, "Attendance Request", hr_api_rejected=0)
+		with self.assertRaisesRegex(frappe.ValidationError, "set by the approval chain"):
+			self._save_as(HR_MANAGER, name, "Attendance Request", hr_api_rejected=0)
+
+	# --- Compensatory Leave Request
+
+	def _comp_off_setup(self):
+		comp = "Test Chain Comp Off"
+		if not frappe.db.exists("Leave Type", comp):
+			frappe.get_doc(
+				{"doctype": "Leave Type", "leave_type_name": comp, "is_carry_forward": 1, "is_compensatory": 1}
+			).insert(ignore_permissions=True)
+		frappe.db.set_single_value(
+			"Future Connect Settings", {"comp_off_leave_type": comp, "comp_off_valid_days": 60}
+		)
+		clear_settings_cache()
+		holiday_list = frappe.db.get_value("Company", COMPANY, "default_holiday_list")
+		hl = frappe.get_doc("Holiday List", holiday_list)
+		worked = "2026-12-06"
+		if worked not in {str(h.holiday_date) for h in hl.holidays}:
+			hl.append("holidays", {"holiday_date": worked, "description": "Test chain comp-off"})
+			hl.save(ignore_permissions=True)
+		employee = frappe.get_doc(
+			{
+				"doctype": "Employee",
+				"first_name": "Chain",
+				"last_name": "CompOff",
+				"gender": "Female",
+				"date_of_birth": "1990-01-01",
+				"date_of_joining": "2020-01-01",
+				"company": COMPANY,
+				"status": "Active",
+				"holiday_list": holiday_list,
+				"custom_hr_admin": ADMIN,
+				"custom_team_lead": LEAD,
+				"reports_to": self.seed["manager"],
+			}
+		).insert(ignore_permissions=True)
+		frappe.get_doc(
+			{
+				"doctype": "Attendance",
+				"employee": employee.name,
+				"attendance_date": worked,
+				"status": "Present",
+				"company": COMPANY,
+			}
+		).submit()
+		request = frappe.get_doc(
+			{
+				"doctype": "Compensatory Leave Request",
+				"employee": employee.name,
+				"leave_type": comp,
+				"work_from_date": worked,
+				"work_end_date": worked,
+				"reason": "Worked on a holiday",
+			}
+		).insert(ignore_permissions=True)
+		return request.name
+
+	def _desk(self, user, name, decision="Approve", reason=""):
+		frappe.set_user(user)
+		try:
+			return chain.decide_from_desk("Compensatory Leave Request", name, decision, reason)
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_comp_off_full_chain_grants_allocation(self):
+		name = self._comp_off_setup()
+		row = self._row(name, "Compensatory Leave Request")
+		self.assertEqual((row.custom_current_approver, row.custom_approval_level), (ADMIN, 1))
+		with self.assertRaisesRegex(frappe.ValidationError, r"level 1 of 3 \(HR Admin\)"):
+			self._save_as(ADMIN, name, "Compensatory Leave Request", submit=True)
+		self._desk(ADMIN, name)
+		self._desk(LEAD, name)
+		with patch("hrms.hr.utils.nowdate", return_value="2026-12-31"):
+			self._desk(MANAGER_USER, name)
+		values = frappe.db.get_value(
+			"Compensatory Leave Request", name, ["docstatus", "leave_allocation"], as_dict=True
+		)
+		self.assertEqual(values.docstatus, 1)
+		self.assertTrue(values.leave_allocation)
+
+	def test_comp_off_reject_is_final(self):
+		name = self._comp_off_setup()
+		self._desk(ADMIN, name)
+		self._desk(LEAD, name, "Reject", "Not a holiday duty")
+		values = frappe.db.get_value(
+			"Compensatory Leave Request", name, ["docstatus", "custom_rejected"], as_dict=True
+		)
+		self.assertEqual((values.docstatus, values.custom_rejected), (0, 1))
+		with self.assertRaisesRegex(frappe.ValidationError, "set by the approval chain"):
+			self._save_as(ADMIN, name, "Compensatory Leave Request", custom_rejected=0)
+		with self.assertRaises(frappe.ValidationError):
+			self._save_as(MANAGER_USER, name, "Compensatory Leave Request", submit=True)

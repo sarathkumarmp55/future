@@ -8,7 +8,14 @@ future.connect_chain.registered = future.connect_chain.registered || {};
 future.connect_chain.decide = function (frm, decision, reason) {
 	return frappe.call({
 		method: "future.mobile.connect.chain.decide_from_desk",
-		args: { doctype: frm.doctype, name: frm.doc.name, decision: decision, reason: reason || "" },
+		args: {
+			doctype: frm.doctype,
+			name: frm.doc.name,
+			decision: decision,
+			reason: reason || "",
+			// Refused when the request was saved since this form loaded it.
+			expected_modified: frm.doc.modified,
+		},
 		freeze: true,
 		callback: () => frm.reload_doc(),
 	});

@@ -196,7 +196,11 @@ doc_events = {
     },
     "Employee": {
         "validate": "future.mobile.utils.approvers.validate_employee_routing",
-        "on_update": "future.mobile.utils.approvers.reroute_after_employee_change",
+        "on_update": [
+            "future.mobile.utils.approvers.reroute_after_employee_change",
+            # Future Connect approval chain: open chain requests follow a change of their levels.
+            "future.mobile.connect.chain.repoint_after_employee_change",
+        ],
     },
     "Department": {
         "validate": "future.mobile.utils.approvers.validate_department_routing",

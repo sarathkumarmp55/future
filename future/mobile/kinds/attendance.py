@@ -197,6 +197,8 @@ class AttendanceKind(Kind):
 		filters = self._queue_filters(user)
 		if filters is None:
 			return []
+		if not is_hr(user):
+			return self._chain_rows(user, filters, list(QUEUE_FIELDS), QUEUE_LIMIT)
 		return frappe.get_list(
 			self.doctype,
 			filters=filters,
@@ -212,6 +214,8 @@ class AttendanceKind(Kind):
 		filters = self._queue_filters(user)
 		if filters is None:
 			return 0
+		if not is_hr(user):
+			return len(self._chain_rows(user, filters, ["name", "employee", chain.CURRENT_APPROVER_FIELD], 0))
 		# Names, not "count(name)": Frappe 16 refuses SQL functions written as strings.
 		return len(
 			frappe.get_list(
@@ -242,6 +246,19 @@ class AttendanceKind(Kind):
 			return None
 		filters.update(workflow_filters)
 		return filters
+
+	def _chain_rows(self, user: str, filters: dict, fields: list, limit: int) -> list:
+		"""A chain approver outside HR: the chain requests routed to them, as the leave queue reads
+		its rows (get_all: the routing is the gate, re-checked per row by can_act; frappe's role
+		permissions may give them no read at all, only the chain's share)."""
+		rows = frappe.get_all(
+			self.doctype,
+			filters=filters,
+			fields=list({*fields, "employee", chain.CURRENT_APPROVER_FIELD, chain.LEVEL_FIELD}),
+			order_by="creation desc",
+			limit_page_length=limit,
+		)
+		return [r for r in rows if chain.is_current_approver(user, r, self.doctype)]
 
 	def _chain_or_filters(self, user: str) -> list:
 		"""HR's queue: requests outside the approval chain, and chain requests at the level `user`
