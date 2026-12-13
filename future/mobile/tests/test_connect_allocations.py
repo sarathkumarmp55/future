@@ -136,6 +136,9 @@ class TestCompOffValidity(IntegrationTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		seed.run()
+		from future.mobile.custom_fields import ensure_custom_fields
+
+		ensure_custom_fields()
 
 	def setUp(self):
 		_leave_type(COMP)
@@ -185,47 +188,132 @@ class TestCompOffValidity(IntegrationTestCase):
 		request.submit()
 		return request
 
-	def _expiries(self):
+	def _entries(self):
 		return [
-			(str(r.from_date), str(r.to_date))
+			(str(r.from_date), str(r.to_date), r.leaves, r.is_expired)
 			for r in frappe.get_all(
 				"Leave Ledger Entry",
-				filters={"employee": self.emp, "leave_type": COMP, "docstatus": 1, "leaves": [">", 0]},
-				fields=["from_date", "to_date"],
-				order_by="from_date",
+				filters={"employee": self.emp, "leave_type": COMP, "docstatus": 1},
+				fields=["from_date", "to_date", "leaves", "is_expired"],
+				order_by="from_date, creation",
 			)
 		]
+
+	def _balance(self, day):
+		from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
+
+		return get_leave_balance_on(self.emp, COMP, day)
+
+	def _take(self, day):
+		frappe.get_doc(
+			{
+				"doctype": "Leave Application",
+				"employee": self.emp,
+				"leave_type": COMP,
+				"from_date": day,
+				"to_date": day,
+				"status": "Approved",
+				"company": seed.COMPANY,
+			}
+		).insert(ignore_permissions=True).submit()
+
+	def _job(self, day):
+		return allocations.expire_comp_offs(day)
+
+	def _two(self):
+		first = self._approve("2026-12-06")
+		second = self._approve("2026-12-20")
+		return first, second
 
 	def test_comp_off_expires_after_60_days(self):
 		request = self._approve("2026-12-06")
 		allocation = frappe.get_doc("Leave Allocation", request.leave_allocation)
 		self.assertEqual(str(allocation.to_date), "2027-02-04")
-		self.assertEqual(self._expiries(), [("2026-12-07", "2027-02-04")])
+		self.assertEqual(self._entries(), [("2026-12-07", "2027-02-04", 1, 0)])
+		self.assertEqual(self._job("2027-02-04"), 0)
+		self.assertEqual(self._balance("2027-02-04"), 1)
+		self._job("2027-02-05")
+		self.assertEqual(self._balance("2027-02-05"), 0)
 
 	def test_two_comp_offs_expire_separately(self):
-		from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
-
-		self._approve("2026-12-06")
-		self._approve("2026-12-20")
+		self._two()
 		self.assertEqual(
-			self._expiries(), [("2026-12-07", "2027-02-04"), ("2026-12-21", "2027-02-18")]
+			{str(r.to_date) for r in frappe.get_all("Leave Allocation", {"employee": self.emp}, ["to_date"])},
+			{"2027-02-18"},
 		)
-		self.assertEqual(get_leave_balance_on(self.emp, COMP, "2027-02-04"), 2)
-		self.assertEqual(get_leave_balance_on(self.emp, COMP, "2027-02-10"), 1)
-		self.assertEqual(get_leave_balance_on(self.emp, COMP, "2027-02-19"), 0)
+		self.assertEqual(self._balance("2027-02-04"), 2)
+		self.assertEqual(self._job("2027-02-05"), 1)
+		self.assertEqual(self._balance("2027-02-04"), 2)
+		self.assertEqual(self._balance("2027-02-10"), 1)
+		self.assertEqual(self._job("2027-02-19"), 1)
+		self.assertEqual(self._balance("2027-02-18"), 1)
+		self.assertEqual(self._balance("2027-02-19"), 0)
+
+	def test_job_twice_is_idempotent(self):
+		self._two()
+		self._job("2027-02-05")
+		count = len(self._entries())
+		self.assertEqual(self._job("2027-02-05"), 0)
+		self.assertEqual(self._job("2027-02-06"), 0)
+		self.assertEqual(len(self._entries()), count)
+		self.assertEqual(self._balance("2027-02-10"), 1)
+
+	def test_cancel_earlier_keeps_later(self):
+		first, _second = self._two()
+		first.reload().cancel()
+		self._job("2027-02-05")
+		self.assertEqual(self._balance("2027-02-10"), 1)
+		self._job("2027-02-19")
+		self.assertEqual(self._balance("2027-02-19"), 0)
+
+	def test_leave_is_taken_from_earliest_expiring_first(self):
+		self._two()
+		self._take("2027-01-10")
+		self._job("2027-02-05")
+		self.assertEqual(self._balance("2027-02-10"), 1)
+
+	def test_all_comp_offs_used_leaves_nothing(self):
+		self._two()
+		self._take("2027-01-10")
+		self._take("2027-01-12")
+		self._job("2027-02-05")
+		self.assertEqual(self._balance("2027-02-10"), 0)
+
+	def test_no_leave_taken(self):
+		self._two()
+		self._job("2027-02-05")
+		self.assertEqual(self._balance("2027-02-10"), 1)
+		self._job("2027-02-19")
+		self.assertEqual(self._balance("2027-02-19"), 0)
 
 	def test_other_leave_type_untouched(self):
 		_leave_type("Test Connect Other")
-		frappe.get_doc(
-			{
-				"doctype": "Leave Allocation",
-				"employee": self.emp,
-				"leave_type": "Test Connect Other",
-				"from_date": "2026-12-01",
-				"to_date": "2026-12-31",
-				"new_leaves_allocated": 1,
-			}
-		).insert(ignore_permissions=True).submit()
+		with patch("hrms.hr.utils.nowdate", return_value="2026-12-31"):
+			frappe.get_doc(
+				{
+					"doctype": "Attendance",
+					"employee": self.emp,
+					"attendance_date": "2026-12-06",
+					"status": "Present",
+					"company": seed.COMPANY,
+				}
+			).submit()
+			request = frappe.get_doc(
+				{
+					"doctype": "Compensatory Leave Request",
+					"employee": self.emp,
+					"leave_type": "Test Connect Other",
+					"work_from_date": "2026-12-06",
+					"work_end_date": "2026-12-06",
+					"reason": "Other type",
+				}
+			)
+			request.insert(ignore_permissions=True)
+			request.submit()
+		allocation = frappe.get_doc("Leave Allocation", request.leave_allocation)
+		self.assertEqual(str(allocation.to_date), "2026-12-31")
+		self.assertEqual(self._job("2027-03-01"), 0)
+		self.assertFalse(frappe.db.get_value("Compensatory Leave Request", request.name, "future_comp_off_expired"))
 		self.assertEqual(
-			str(frappe.db.get_value("Leave Allocation", {"employee": self.emp}, "to_date")), "2026-12-31"
+			frappe.db.count("Leave Ledger Entry", {"employee": self.emp, "leave_type": "Test Connect Other"}), 1
 		)

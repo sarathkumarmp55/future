@@ -255,6 +255,8 @@ scheduler_events = {
         "future.mobile.auth.expire_idle_mobile_tokens",
         "future.mobile.auth.purge_revoked_mobile_tokens",
         "future.mobile.push.devices.prune_devices",
+        # Future Connect: expire each comp-off 60 days after its worked date.
+        "future.mobile.connect.allocations.expire_comp_offs",
     ],
 }
 

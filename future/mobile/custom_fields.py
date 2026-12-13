@@ -36,6 +36,17 @@ CUSTOM_FIELDS = {
 			"insert_after": "explanation",
 		},
 	],
+	# Future Connect: set by the daily comp-off expiry job once a request's validity has been handled.
+	"Compensatory Leave Request": [
+		{
+			"fieldname": "future_comp_off_expired",
+			"label": "Expiry Processed",
+			"fieldtype": "Check",
+			"read_only": 1,
+			"no_copy": 1,
+			"insert_after": "leave_allocation",
+		},
+	],
 	# Plan 5 N1/N2: what each inbox row is about, set once at insert
 	# (future.mobile.notifications.events.classify), and the Notification Log an announcement came from.
 	"PWA Notification": [
