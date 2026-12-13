@@ -1,0 +1,30 @@
+{
+ "actions": [],
+ "creation": "2026-12-13 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["policy", "version", "employee", "user", "acknowledged_on", "app_version"],
+ "fields": [
+  {"fieldname": "policy", "fieldtype": "Link", "in_list_view": 1, "in_standard_filter": 1, "label": "Policy", "options": "HR Policy", "reqd": 1, "read_only": 1},
+  {"fieldname": "version", "fieldtype": "Int", "in_list_view": 1, "label": "Version", "reqd": 1, "read_only": 1},
+  {"fieldname": "employee", "fieldtype": "Link", "in_list_view": 1, "in_standard_filter": 1, "label": "Employee", "options": "Employee", "read_only": 1},
+  {"fieldname": "user", "fieldtype": "Link", "label": "User", "options": "User", "reqd": 1, "read_only": 1},
+  {"fieldname": "acknowledged_on", "fieldtype": "Datetime", "in_list_view": 1, "label": "Acknowledged On", "read_only": 1},
+  {"fieldname": "app_version", "fieldtype": "Data", "label": "App Version", "read_only": 1}
+ ],
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-12-13 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "name": "Policy Acknowledgement",
+ "owner": "Administrator",
+ "permissions": [
+  {"role": "System Manager", "read": 1, "export": 1, "report": 1},
+  {"role": "HR Manager", "read": 1, "export": 1, "report": 1},
+  {"role": "HR User", "read": 1, "export": 1, "report": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

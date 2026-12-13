@@ -1,0 +1,32 @@
+{
+ "actions": [],
+ "autoname": "format:POL-{#####}",
+ "creation": "2026-12-13 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["title", "category", "published", "mandatory", "version", "policy_file", "summary"],
+ "fields": [
+  {"fieldname": "title", "fieldtype": "Data", "in_list_view": 1, "label": "Title", "reqd": 1},
+  {"fieldname": "category", "fieldtype": "Select", "in_list_view": 1, "in_standard_filter": 1, "label": "Category", "options": "Code of Conduct\nLeave\nReimbursement\nPOSH\nOther", "default": "Other"},
+  {"fieldname": "published", "fieldtype": "Check", "in_list_view": 1, "label": "Published"},
+  {"fieldname": "mandatory", "fieldtype": "Check", "in_list_view": 1, "label": "Mandatory", "description": "Employees must acknowledge this policy before using the app."},
+  {"fieldname": "version", "fieldtype": "Int", "default": "1", "label": "Version", "description": "Raise the version to make every employee acknowledge the policy again."},
+  {"fieldname": "policy_file", "fieldtype": "Attach", "label": "Policy File"},
+  {"fieldname": "summary", "fieldtype": "Small Text", "label": "Summary"}
+ ],
+ "links": [],
+ "modified": "2026-12-13 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "name": "HR Policy",
+ "owner": "Administrator",
+ "permissions": [
+  {"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "export": 1, "report": 1},
+  {"role": "HR Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "export": 1, "report": 1},
+  {"role": "Employee", "read": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title"
+}

@@ -228,6 +228,7 @@ doc_events = {
 _SLIP_CHILD_CONDITIONS = "future.mobile.utils.payslip_access.child_query_conditions"
 permission_query_conditions = {
     "*": "future.hr.salary_privacy.query_conditions",
+    "HR Policy": "future.future.doctype.hr_policy.hr_policy.query_conditions",
     "Lead": "future.permissions.visibility.lead_query_conditions",
     "Opportunity": "future.permissions.visibility.opportunity_query_conditions",
     "Contact": "future.permissions.visibility.contact_query_conditions",
@@ -259,6 +260,7 @@ has_permission = {
     # Future Connect (future/mobile)
     "Salary Slip": "future.mobile.utils.payslip_access.has_permission",
     "PWA Notification": "future.mobile.notifications.permissions.pwa_notification_has_permission",
+    "HR Policy": "future.future.doctype.hr_policy.hr_policy.has_permission",
 }
 
 scheduler_events = {
@@ -492,7 +494,10 @@ override_whitelisted_methods = {
     "frappe.integrations.oauth2.authorize": "future.mobile.oauth.authorize",
     "frappe.integrations.oauth2.approve": "future.mobile.oauth.approve",
 }
-before_request = ["future.hr.salary_privacy.before_request"]
+before_request = [
+    "future.hr.salary_privacy.before_request",
+    "future.mobile.connect.gate.before_request",
+]
 on_login = "future.hr.salary_privacy.on_login"
 boot_session = "future.hr.salary_privacy.boot_session"
 
