@@ -304,6 +304,8 @@ class TestSplitLeave(IntegrationTestCase):
 		# no February SL allocation: the second part fails, the first must not be kept
 		with self.assertRaises(frappe.ValidationError):
 			self._apply(self.SL_TYPE, f"{self.year}-01-31", f"{self.year}-02-01")
+		# the failing part's own error message is still queued for the response
+		self.assertTrue(frappe.local.message_log)
 		self.assertFalse(
 			frappe.db.exists("Leave Application", {"employee": self.employee, "leave_type": self.SL_TYPE})
 		)

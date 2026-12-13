@@ -143,8 +143,10 @@ def apply(
 		# Every part or none: a failing part rolls back the earlier ones and its error is raised.
 		frappe.db.savepoint("leave_split")
 		results = []
+		start = mark = len(frappe.local.message_log)
 		try:
 			for p_from, p_to, p_half_day, p_half_date in parts:
+				mark = len(frappe.local.message_log)
 				values = {
 					"doctype": "Leave Application",
 					"employee": employee,
@@ -171,10 +173,10 @@ def apply(
 		except Exception:
 			try:
 				frappe.db.rollback(save_point="leave_split")
-				# only the error should reach the app, not messages the earlier parts queued
-				frappe.local.message_log = []
 			except Exception:
 				pass
+			# drop what the earlier parts queued; keep the failing part's own message and older ones
+			del frappe.local.message_log[start:mark]
 			raise
 		return {**results[0], "names": [r["name"] for r in results], "split": split}
 
