@@ -162,6 +162,20 @@ class TestApiV1(IntegrationTestCase):
 		self.assertIn("reports_to", employee)
 		self.assertIsNone(employee["reports_to"])
 
+	def test_bootstrap_employee_image_is_site_relative(self):
+		frappe.set_user("Administrator")
+		before = frappe.db.get_value("Employee", self.seed["employee"], "image")
+		self.addCleanup(frappe.db.set_value, "Employee", self.seed["employee"], "image", before)
+		frappe.db.set_value("Employee", self.seed["employee"], "image", "/files/fatma.png")
+		frappe.set_user("fatma@alnoor.test")
+		self.assertEqual(bootstrap.get()["employee"]["image"], "/files/fatma.png")
+		frappe.set_user("Administrator")
+		frappe.db.set_value("Employee", self.seed["employee"], "image", "/private/files/fatma.png")
+		frappe.set_user("fatma@alnoor.test")
+		image = bootstrap.get()["employee"]["image"]
+		self.assertFalse(image.startswith(("http", "/private/")))
+		self.assertIn(f"employee={self.seed['employee']}", image)
+
 	def test_bootstrap_salim_is_approver(self):
 		frappe.set_user("salim@alnoor.test")
 		self.assertIs(bootstrap.get()["is_approver"], True)

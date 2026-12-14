@@ -1,8 +1,8 @@
 import frappe
-from frappe.utils import get_url
 from hrms.api import get_hr_settings, get_unread_notifications_count
 
 from future.mobile.api.v1 import approvals
+from future.mobile.connect.community import image_url
 from future.mobile.push.relay import push_configured, push_site_id, user_tag
 from future.mobile.utils.approvers import is_named_approver, shared_approver_lookups
 from future.mobile.utils.session import get_session_employee
@@ -62,7 +62,9 @@ def _employee() -> dict | None:
 	employee = frappe.db.get_value(
 		"Employee", name, [*EMPLOYEE_FIELDS, *CONTACT_FIELDS, "reports_to"], as_dict=True
 	)
-	employee["image"] = get_url(employee.image) if employee.image else None
+	# Site-relative (or the photo endpoint for a private file), like every other in-app image, so a
+	# base-URL/host_name mismatch cannot blank the header avatar, ID card or profile photo.
+	employee["image"] = image_url(name, employee.image)
 	manager_id = employee.pop("reports_to")
 	return {**employee, "reports_to": _manager(manager_id)}
 
