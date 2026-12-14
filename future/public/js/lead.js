@@ -42,12 +42,6 @@ function patch_interaction_composer_role_field() {
             return _create_interaction.call(this, btn, form_values, selected_attachments);
         }
         const assignee = this.dialog.get_value("assigned_to");
-        const lead_field = {
-            "Lead Manager": "custom_lead_manager_name",
-            "Team Lead": "custom_team_leader",
-            "Lead User": "custom_lead_user",
-        }[role];
-        const composer = this;
         const _call = frappe.call;
         frappe.call = function (opts) {
             if (
@@ -60,20 +54,16 @@ function patch_interaction_composer_role_field() {
                 opts.args.doc.custom_lead_role = role;
                 const _callback = opts.callback;
                 opts.callback = async function (r) {
-                    if (
-                        r &&
-                        !r.exc &&
-                        assignee &&
-                        lead_field &&
-                        composer.frm &&
-                        composer.frm.docname
-                    ) {
-                        await frappe.db.set_value(
-                            composer.frm.doctype,
-                            composer.frm.docname,
-                            lead_field,
-                            assignee
-                        );
+                    if (r && !r.exc && assignee && r.message && r.message.name) {
+                        // The assignee becomes the lead's holder in this role: a hand-over, so the
+                        // previous holder's assignment does not stay open (server decides and checks).
+                        try {
+                            await frappe.xcall("future.lead_management.apply_task_role", {
+                                todo: r.message.name,
+                            });
+                        } catch (e) {
+                            // the server already showed why; the task itself was created
+                        }
                     }
                     return _callback && _callback.apply(this, arguments);
                 };

@@ -421,8 +421,8 @@ override_doctype_class = {
 
 doctype_js = {
     
-    "Lead" : ["public/js/lead.js", "public/js/lead_handover_form.js", "public/js/assign_role_patch.js"],
-    "Opportunity" : "public/js/opportunity.js",
+    "Lead" : ["public/js/lead.js", "public/js/lead_handover_form.js", "public/js/assign_role_patch.js", "public/js/crm_activities_patch.js"],
+    "Opportunity" : ["public/js/opportunity.js", "public/js/crm_activities_patch.js"],
     "Payment Entry" : "public/js/payment_entry.js",
     "Program" : "public/js/program.js",
     "Program Enrollment" : "public/js/program_enrollment.js",

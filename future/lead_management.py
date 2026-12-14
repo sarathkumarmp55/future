@@ -501,6 +501,90 @@ def remove_multiple_assignments(doctype: str, names: str):
 			remove_assignment(doctype, name, assignment.get("owner"))
 
 
+@frappe.whitelist()
+def apply_task_role(todo: str):
+	"""Lead form > Activities > New Task (with a Role, lead.js): the assignee becomes the lead's holder
+	in that role. That is a hand-over, so it goes through hand_over_lead: the previous holder's
+	assignment is cancelled and their open tasks move, instead of staying Open on someone who no
+	longer holds the lead (and whom nobody else can close)."""
+	doc = frappe.get_doc("ToDo", todo)
+	user = frappe.session.user
+	if user not in (doc.assigned_by, doc.owner):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	role = doc.custom_lead_role
+	if doc.reference_type != "Lead" or doc.status != "Open" or role not in ROLE_FIELDS or not doc.allocated_to:
+		return {"handed_over": False}
+	lead = doc.reference_name
+	frappe.has_permission("Lead", "write", lead, throw=True)
+	previous = [u for u in current_holders(lead, role) if u != doc.allocated_to]
+	if not previous and frappe.db.get_value("Lead", lead, ROLE_FIELDS[role]) == doc.allocated_to:
+		return {"handed_over": False}  # already theirs: a follow-up task, not a hand-over
+	hand_over_lead(lead, doc.allocated_to, role, reason=_("New Task"), actor=user)
+	return {"handed_over": True, "previous": previous}
+
+
+@frappe.whitelist()
+def closable_todos(names: str | list):
+	"""Of these ToDos (the open tasks the Activities tab shows), the ones the user may close.
+
+	Frappe lets only the task's allocated person, assigner or creator write it; the tab shows a
+	"Mark as closed" box on everyone's tasks, so crm_activities_patch.js hides the others."""
+	names = frappe.parse_json(names) if isinstance(names, str) else names
+	return [
+		name
+		for name in (names or [])[:200]
+		if isinstance(name, str)
+		and frappe.db.exists("ToDo", name)
+		and frappe.has_permission("ToDo", "write", doc=name)
+	]
+
+
+def stale_lead_assignments(fix=0, limit=0):
+	"""Open hand-over/assignment ToDos of someone who no longer holds the lead in that role, while
+	the person the lead names in that role holds it too (left by New Task with a Role before
+	apply_task_role). Returns them; fix=1 cancels them. Run with bench execute; dry run first."""
+	rows = []
+	for role, field in ROLE_FIELDS.items():
+		role_filter = "t.custom_lead_role = %(role)s"
+		if role == "Lead User":
+			role_filter = "(t.custom_lead_role = %(role)s or ifnull(t.custom_lead_role, '') = '')"
+		held = ", ".join(f"ifnull(l.`{f}`, '')" for f in ROLE_FIELDS.values())  # still holds it some way
+		rows += frappe.db.sql(
+			f"""select t.name, t.reference_name as lead, t.allocated_to, t.description,
+				%(role)s as role, l.`{field}` as holder
+			from `tabToDo` t inner join `tabLead` l on l.name = t.reference_name
+			where t.reference_type = 'Lead' and t.status = 'Open' and {role_filter}
+			and ifnull(l.`{field}`, '') != ''
+			and t.allocated_to not in ({held})
+			and exists (select 1 from `tabToDo` h where h.reference_type = 'Lead'
+				and h.reference_name = t.reference_name and h.status = 'Open'
+				and h.allocated_to = l.`{field}`)""",
+			{"role": role},
+			as_dict=True,
+		)
+	stale = [r for r in rows if _is_assignment_todo(r.description, r.lead)]
+	if cint(limit):
+		stale = stale[: cint(limit)]
+	if cint(fix):
+		previous_flag = frappe.flags.future_handover
+		frappe.flags.future_handover = True  # the lead's fields are already right
+		try:
+			for row in stale:
+				todo = frappe.get_doc("ToDo", row.name)
+				todo.status = "Cancelled"
+				todo.flags.ignore_permissions = True
+				todo.save()
+				frappe.get_doc("Lead", row.lead).add_comment(
+					"Info",
+					_("Closed a leftover assignment of {0}: {1} holds this lead as {2}.").format(
+						frappe.utils.get_fullname(row.allocated_to), frappe.utils.get_fullname(row.holder), _(row.role)
+					),
+				)
+		finally:
+			frappe.flags.future_handover = previous_flag
+	return [{k: r[k] for k in ("name", "lead", "role", "allocated_to", "holder")} for r in stale]
+
+
 # ----------------------------------------------------------------------------- SLA and digest
 
 
