@@ -261,6 +261,7 @@ def _employee(first, last, gender, user, designation, year, reports_to=None):
 	doc = frappe.get_doc(
 		{
 			"doctype": "Employee",
+			"custom_payroll_group": "Staff",
 			"first_name": first,
 			"last_name": last,
 			"gender": gender,

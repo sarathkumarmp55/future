@@ -492,6 +492,7 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 		employee = frappe.get_doc(
 			{
 				"doctype": "Employee",
+				"custom_payroll_group": "Staff",
 				"first_name": "Chain",
 				"last_name": "CompOff",
 				"gender": "Female",

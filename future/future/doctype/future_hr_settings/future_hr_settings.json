@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-18 11:00:00.000000",
+ "modified": "2026-12-14 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",
@@ -60,6 +60,18 @@
    "fieldtype": "Link",
    "options": "Supplier Group",
    "label": "Supplier Group"
+  },
+  {
+   "fieldname": "section_employee_id",
+   "fieldtype": "Section Break",
+   "label": "Employee ID"
+  },
+  {
+   "description": "New employees get an ID from their Group: the prefix and a running number with this many digits (Staff \u2192 FTR00376). The number continues after the highest existing ID with that prefix.",
+   "fieldname": "employee_id_series",
+   "fieldtype": "Table",
+   "label": "Employee ID by Group",
+   "options": "Employee ID Series"
   }
  ],
  "permissions": [
@@ -84,6 +96,8 @@
   "consultant_fee_item",
   "column_break_c",
   "consultant_tds_category",
-  "consultant_supplier_group"
+  "consultant_supplier_group",
+  "section_employee_id",
+  "employee_id_series"
  ]
 }

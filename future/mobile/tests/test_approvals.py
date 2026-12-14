@@ -76,6 +76,7 @@ def _make_employee(user, first, company):
 		frappe.get_doc(
 			{
 				"doctype": "Employee",
+				"custom_payroll_group": "Staff",
 				"first_name": first,
 				"gender": "Male",
 				"date_of_birth": "1990-01-01",

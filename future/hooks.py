@@ -195,6 +195,8 @@ doc_events = {
         "after_delete": "future.mobile.kinds.base.remove_request_references",
     },
     "Employee": {
+        # Employee ID from the Group (Future HR Settings > Employee ID by Group), e.g. FTR00376.
+        "autoname": "future.hr.employee_id.autoname",
         "validate": "future.mobile.utils.approvers.validate_employee_routing",
         "on_update": [
             "future.mobile.utils.approvers.reroute_after_employee_change",
@@ -423,6 +425,7 @@ doctype_js = {
     
     "Lead" : ["public/js/lead.js", "public/js/lead_handover_form.js", "public/js/assign_role_patch.js", "public/js/crm_activities_patch.js"],
     "Opportunity" : ["public/js/opportunity.js", "public/js/crm_activities_patch.js"],
+    "Employee" : "public/js/employee.js",
     "Payment Entry" : "public/js/payment_entry.js",
     "Program" : "public/js/program.js",
     "Program Enrollment" : "public/js/program_enrollment.js",
