@@ -137,10 +137,10 @@ Payslips are only ever served to the employee they belong to; a custodian or app
 | `connect.social.comment` (POST) | `post, comment` (max 1000) | the comment |
 | `connect.social.delete_comment` (POST) | `name` | `{comment_count}` (own comment, or HR) |
 | `connect.social.report` (POST) | `post, reason` | `{reported: true}` |
-| `connect.community.celebrations` (GET) | [`date`] | `{birthdays[], anniversaries[], new_joiners[], upcoming_birthdays[]}`; entries `{employee, employee_name, designation, department, image, ...}` |
+| `connect.community.celebrations` (GET) | [`date`] | `{birthdays[], anniversaries[], new_joiners[], upcoming_birthdays[]}`; entries `{employee, employee_name, designation, department, image, ...}`; `image` is site-relative (`/files/...`, or the `connect.community.photo` path for a private photo) |
 | `connect.community.wish` (POST) | `employee`, [`message`] | sends an in-app wish and push; one per colleague per day |
 | `connect.community.photo` (GET) | `employee` | a private employee photo, served with the user's login |
-| `connect.community.updates` (GET) | [`start, page_length, update_type`] | institution updates `[{name, title, update_type, cover_image, body, video_url, published_on}]` |
+| `connect.community.updates` (GET) | [`start, page_length, update_type`] | institution updates `[{name, title, update_type, cover_image, body, video_url, published_on}]`; `cover_image` is a site-relative path (`/files/...`) the app resolves against its own base URL |
 
 **Photo upload (multipart).** `connect.social.create` is a `multipart/form-data` POST: text field `content` and one file part named **`image`** (not a form field with base64; that is refused with "Send the picture as a multipart file part named image."). Only JPEG and PNG, recognised by content, up to `post_image_max_mb` (default 5) MB; the server re-encodes the image (EXIF removed). `post_image_hint` in the settings is the size the app should suggest (default "1200 x 675 px (16:9)"). A refused image creates no post.
 
@@ -154,7 +154,7 @@ Payslips are only ever served to the employee they belong to; a custodian or app
 
 ### More (help, links, courses)
 
-`connect.more.info` (GET) -> `{social_links {instagram, facebook, linkedin, youtube, website}, help {hr, it, support_email, hod, reporting_manager}, courses[{name, title, program, description, fees, brochure, video_url}]}`. Contacts are `{name, phone, email}` or null. A brochure in a private file is returned as null.
+`connect.more.info` (GET) -> `{social_links {instagram, facebook, linkedin, youtube, website}, help {hr, it, support_email, hod, reporting_manager}, courses[{name, title, program, description, fees, brochure, video_url}]}`. Contacts are `{name, phone, email}` or null. A brochure in a private file is returned as null. `brochure` stays an absolute URL because it opens in an external browser.
 
 ### Notifications and push
 

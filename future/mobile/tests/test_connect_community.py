@@ -89,6 +89,13 @@ class TestConnectCommunity(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual(self._names(out["upcoming_birthdays"]), {self.salim})
 		self.assertEqual(out["upcoming_birthdays"][0]["date"], "2026-12-16")
 
+	def test_employee_image_is_site_relative(self):
+		self._set(self.fatma, date_of_birth="1992-12-13", image="/files/fatma.png")
+		self._set(self.salim, date_of_birth="1992-12-13", image="/private/files/salim.png")
+		items = {r["employee"]: r["image"] for r in community.celebrations(TODAY)["birthdays"]}
+		self.assertEqual(items[self.fatma], "/files/fatma.png")
+		self.assertEqual(items[self.salim], f"{community.PHOTO_METHOD}?employee={self.salim}")
+
 	def test_upcoming_window_excludes_today_and_day_eight(self):
 		self._set(self.fatma, date_of_birth="1992-12-13")
 		self._set(self.salim, date_of_birth="1980-12-21")
@@ -268,7 +275,7 @@ class TestConnectCommunity(seed.RestoreConnectSettings, IntegrationTestCase):
 		frappe.set_user(seed.EMPLOYEE_USER)
 		covers = {r["title"]: r["cover_image"] for r in community.updates()}
 		self.assertIsNone(covers["Priv"])
-		self.assertTrue(covers["Pub"].endswith("/files/b.png"))
+		self.assertEqual(covers["Pub"], "/files/b.png")  # site-relative, not an absolute get_url
 		brochures = {c["title"]: c["brochure"] for c in more.info()["courses"]}
 		self.assertIsNone(brochures["P"])
 		self.assertTrue(brochures["Q"].endswith("/files/d.pdf"))

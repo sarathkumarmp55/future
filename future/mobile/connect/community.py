@@ -11,7 +11,7 @@ from datetime import date
 
 import frappe
 from frappe import _, bold
-from frappe.utils import add_days, cint, get_url, getdate, nowdate
+from frappe.utils import add_days, cint, getdate, nowdate
 
 from future.mobile.connect.context import connect_api, current_employee
 from future.mobile.connect.social import MAX_PAGE, sniff
@@ -33,13 +33,13 @@ def _on_year(day: date, year: int) -> date:
 
 
 def image_url(employee: str, image: str | None) -> str | None:
-	"""A URL the app can load: a public file's own URL, or the photo endpoint for a private one
+	"""A site-relative path the app resolves against its own base URL (so origin drift cannot blank images): a public file's own path, or the photo endpoint for a private one
 	(never a raw /private/files path, which needs a desk cookie)."""
 	if not image:
 		return None
 	if image.startswith("/private/"):
-		return f"{get_url(PHOTO_METHOD)}?employee={employee}"
-	return get_url(image)
+		return f"{PHOTO_METHOD}?employee={employee}"
+	return image
 
 
 def _item(row, **extra) -> dict:
@@ -200,5 +200,5 @@ def updates(start: int = 0, page_length: int = 20, update_type: str | None = Non
 	for r in rows:
 		cover = r.cover_image
 		# a private cover has no URL the app can load: leave it out rather than leak a desk path
-		r["cover_image"] = None if not cover or cover.startswith("/private/") else get_url(cover)
+		r["cover_image"] = None if not cover or cover.startswith("/private/") else cover
 	return rows
