@@ -128,10 +128,10 @@ Payslips are only ever served to the employee they belong to; a custodian or app
 
 | Path | Params | Response |
 | --- | --- | --- |
-| `connect.social.feed` (GET) | [`start`=0, `page_length`=20 (max 50), `kind`=all] | `kind`: `all`, `events`, `birthday`, `anniversary`. Posts: `{name, kind: "post", post_type, status, employee, employee_name, designation, employee_image, content, image_url, like_count, comment_count, liked, mine, creation}`; birthday/anniversary entries carry the celebration fields with `kind` |
+| `connect.social.feed` (GET) | [`start`=0, `page_length`=20 (max 50), `kind`=all] | `kind`: `all`, `events`, `birthday`, `anniversary`. `all` and `events` also include your own Pending posts (`status` "Pending", `mine` true; nobody else's). Posts: `{name, kind: "post", post_type, status, employee, employee_name, designation, employee_image, content, image_url, like_count, comment_count, liked, mine, creation}`; birthday/anniversary entries carry the celebration fields with `kind` |
 | `connect.social.slider` (GET) | - | newest 10 approved posts (same shape) |
-| `connect.social.create` (POST multipart) | `content` (max 2000 chars), optional file part `image` | the new post, `status` Pending when moderation is on |
-| `connect.social.image` (GET) | `post` | the post's picture (approved posts only); use the post's `image_url` |
+| `connect.social.create` (POST multipart) | `content` (max 2000 chars), [`request_id`] (32 hex chars, one per form session), optional file part `image` | the new post, `status` Pending when moderation is on; with a known `request_id` the existing post and `duplicate: true` (nothing is created) |
+| `connect.social.image` (GET) | `post` | the post's picture (approved posts; a Pending one only to its author and HR); use the post's `image_url` |
 | `connect.social.like` (POST) | `post` | `{liked, like_count}` (toggles) |
 | `connect.social.comments` (GET) | `post` | `[{name, user, user_name, comment, creation, mine}]` |
 | `connect.social.comment` (POST) | `post, comment` (max 1000) | the comment |

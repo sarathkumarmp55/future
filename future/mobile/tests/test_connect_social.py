@@ -114,6 +114,67 @@ class TestConnectSocial(seed.RestoreConnectSettings, IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			social.image(pending)
 
+	def test_create_idempotent_per_request_id(self):
+		rid = "a" * 32
+		frappe.set_user(seed.EMPLOYEE_USER)
+		first = social.create_post("Once", None, rid)
+		second = social.create_post("Once", None, rid)
+		self.assertFalse(first["duplicate"])
+		self.assertTrue(second["duplicate"])
+		self.assertEqual(second["name"], first["name"])
+		self.assertEqual(frappe.db.count("Social Post", {"content": "Once"}), 1)
+		# without a request id every call posts
+		social.create_post("Twice")
+		social.create_post("Twice")
+		self.assertEqual(frappe.db.count("Social Post", {"content": "Twice"}), 2)
+
+	def test_same_request_id_other_user_gets_own_post(self):
+		rid = "b" * 32
+		frappe.set_user(seed.EMPLOYEE_USER)
+		mine = social.create_post("Mine", None, rid)
+		frappe.set_user(seed.MANAGER_USER)
+		theirs = social.create_post("Theirs", None, rid)
+		self.assertNotEqual(theirs["name"], mine["name"])
+		self.assertFalse(theirs["duplicate"])
+		self.assertEqual(frappe.db.count("Social Post", {"request_id": rid}), 2)
+
+	def test_bad_request_id_refused(self):
+		frappe.set_user(seed.EMPLOYEE_USER)
+		with self.assertRaises(frappe.ValidationError):
+			social.create_post("x", None, "not-a-valid-id")
+
+	def test_own_pending_post_in_feed_only_for_author(self):
+		pending = self._post("Waiting", approve=False)
+		approved = self._post("Live")
+		frappe.set_user(seed.EMPLOYEE_USER)
+		feed = social.feed()
+		by_name = {p["name"]: p for p in feed}
+		self.assertEqual((by_name[pending]["status"], by_name[pending]["mine"]), ("Pending", True))
+		self.assertEqual([p["name"] for p in feed], [approved, pending])  # newest first
+		self.assertEqual([p["name"] for p in social.feed(start=1, page_length=1)], [pending])
+		self.assertEqual([p["name"] for p in social.slider()], [approved])  # slider stays approved-only
+		frappe.set_user(seed.MANAGER_USER)
+		self.assertEqual([p["name"] for p in social.feed()], [approved])
+		with self.assertRaises(frappe.DoesNotExistError):
+			social.like(pending)
+
+	def test_own_pending_event_in_events_feed(self):
+		name = self._post("Offsite", approve=False)
+		frappe.db.set_value("Social Post", name, "post_type", "Event")
+		frappe.set_user(seed.EMPLOYEE_USER)
+		self.assertEqual([p["name"] for p in social.feed(kind="events")], [name])
+		frappe.set_user(seed.MANAGER_USER)
+		self.assertEqual(social.feed(kind="events"), [])
+
+	def test_pending_image_owner_only(self):
+		name = self._post(raw=_png(), approve=False)
+		frappe.set_user(seed.EMPLOYEE_USER)
+		social.image(name)
+		self.assertEqual(frappe.local.response.content_type, "image/png")
+		frappe.set_user(seed.MANAGER_USER)
+		with self.assertRaises(frappe.PermissionError):
+			social.image(name)
+
 	def test_events_kind(self):
 		name = self._post("Offsite")
 		frappe.db.set_value("Social Post", name, "post_type", "Event")

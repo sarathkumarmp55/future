@@ -15,10 +15,12 @@ from io import BytesIO
 
 import frappe
 from frappe import _
+from frappe.query_builder import Order
 from frappe.utils import cint
 
 from future.mobile.connect.context import connect_api, current_employee, get_settings
 from future.mobile.connect.social_notify import notify_moderators
+from future.mobile.utils.request_input import REQUEST_ID_RE, create_once, invalid
 from future.mobile.utils.receipts import (
 	FORMATS,
 	MAX_PIXELS,
@@ -36,26 +38,34 @@ MAX_REPORT_CHARS = 1000
 SLIDER_SIZE = 10
 MAX_PAGE = 50
 HR_ROLES = frozenset({"HR Manager", "System Manager"})
+DUPLICATE_SAVEPOINT = "connect_social_create"
 IMAGE_METHOD = "/api/method/future.mobile.connect.social.image"
 
 # --- feed kinds. Task 9 (celebrations) fills the empty providers: each is called as
 # provider(start, page_length) -> list of post-shaped dicts and `feed` returns them as they are.
 
 
-def _post_kind(post_type: str | None):
+def _post_kind(post_type: str | None, own_pending: bool = True):
 	def provider(start: int, page_length: int) -> list[dict]:
-		filters = {"status": "Approved"}
-		if post_type:
-			filters["post_type"] = post_type
-		rows = frappe.get_all(
-			POST,
-			filters=filters,
-			fields=_POST_FIELDS,
-			order_by="creation desc, name desc",
-			limit_start=start,
-			limit_page_length=page_length,
-			ignore_permissions=True,
+		# Approved posts, plus the caller's own Pending ones (nobody else's).
+		table = frappe.qb.DocType(POST)
+		query = (
+			frappe.qb.from_(table)
+			.select(*[table[f] for f in _POST_FIELDS])
+			.where(
+				(table.status == "Approved")
+				| ((table.status == "Pending") & (table.user == frappe.session.user))
+				if own_pending
+				else table.status == "Approved"
+			)
+			.orderby(table.creation, order=Order.desc)
+			.orderby(table.name, order=Order.desc)
+			.limit(page_length)
+			.offset(start)
 		)
+		if post_type:
+			query = query.where(table.post_type == post_type)
+		rows = query.run(as_dict=True)
 		return _shape(rows)
 
 	return provider
@@ -144,8 +154,8 @@ def _shape(rows: list[dict]) -> list[dict]:
 
 @connect_api(methods=["GET"])
 def feed(start: int = 0, page_length: int = 20, kind: str = "all") -> builtins.list[dict]:
-	"""Approved posts, newest first, for kind all / events (birthday and anniversary entries come
-	from FEED_KINDS)."""
+	"""Approved posts plus the caller's own Pending ones, newest first, for kind all / events
+	(birthday and anniversary entries come from FEED_KINDS)."""
 	provider = FEED_KINDS.get(kind)
 	if not provider:
 		frappe.throw(_("Unknown feed kind: {0}").format(kind))
@@ -155,7 +165,7 @@ def feed(start: int = 0, page_length: int = 20, kind: str = "all") -> builtins.l
 @connect_api(methods=["GET"])
 def slider() -> builtins.list[dict]:
 	"""The newest approved posts (SLIDER_SIZE) for the home slider."""
-	return FEED_KINDS["all"](0, SLIDER_SIZE)
+	return _post_kind(None, own_pending=False)(0, SLIDER_SIZE)
 
 
 @connect_api(methods=["GET"])
@@ -188,10 +198,11 @@ def _comment(row) -> dict:
 
 
 @connect_api(methods=["POST"])
-def create(content: str) -> dict:
+def create(content: str, request_id: str = "") -> dict:
 	"""A post by the session employee. The picture, if any, is the multipart FILE PART named
 	`image` (not a form field). Pending when `post_moderation` is on (HR Managers are told),
-	Approved otherwise."""
+	Approved otherwise. `request_id` (PD15, optional): a retry with a known id answers with the post
+	it made (`duplicate: true`) and creates nothing."""
 	parts = frappe.request.files.getlist("image") if frappe.request and frappe.request.files else []
 	if not parts and frappe.form_dict.get("image"):
 		frappe.throw(_("Send the picture as a multipart file part named image."))
@@ -199,29 +210,66 @@ def create(content: str) -> dict:
 	# frappe's File.validate copies a `file_size` form field over the size it measured.
 	frappe.form_dict.pop("file_size", None)
 	frappe.form_dict.pop("image", None)
-	return create_post(content, raw)
+	return create_post(content, raw, request_id)
 
 
-def create_post(content: str, raw_image: bytes | None = None) -> dict:
+def create_post(content: str, raw_image: bytes | None = None, request_id: str = "") -> dict:
 	employee = current_employee()
+	request_id = (request_id or "").strip() if isinstance(request_id, str) else invalid()
+	if request_id and not REQUEST_ID_RE.fullmatch(request_id):
+		invalid()
 	content = (content or "").strip()
 	if not content:
 		frappe.throw(_("Write something to post."))
 	if len(content) > MAX_POST_CHARS:
 		frappe.throw(_("A post can be at most {0} characters.").format(MAX_POST_CHARS))
+	if request_id:
+		existing = _existing(employee.name, request_id)
+		if existing:
+			return existing
 	prepared = _prepare_image(raw_image) if raw_image is not None else None
 	status = "Pending" if cint(get_settings().post_moderation) else "Approved"
-	doc = frappe.get_doc(
-		{
-			"doctype": POST,
-			"employee": employee.name,
-			"user": frappe.session.user,
-			"post_type": "Post",
-			"status": status,
-			"content": content,
-		}
+
+	def build():
+		doc = frappe.get_doc(
+			{
+				"doctype": POST,
+				"employee": employee.name,
+				"user": frappe.session.user,
+				"post_type": "Post",
+				"status": status,
+				"content": content,
+				"request_id": request_id or None,
+			}
+		)
+		doc.flags.ignore_permissions = True
+		return doc
+
+	return create_once(
+		employee.name,
+		request_id,
+		_existing,
+		build,
+		lambda doc: _after_insert(doc, prepared, status),
+		DUPLICATE_SAVEPOINT,
 	)
-	doc.insert(ignore_permissions=True)
+
+
+def _existing(employee: str, request_id: str, for_update: bool = False) -> dict | None:
+	"""The caller's post this request id already made, as `create` answers it; None if none."""
+	name = frappe.db.get_value(
+		POST,
+		{"request_id": request_id, "user": frappe.session.user},
+		"name",
+		for_update=for_update,
+	)
+	if not name:
+		return None
+	row = frappe.get_all(POST, filters={"name": name}, fields=_POST_FIELDS, ignore_permissions=True)
+	return {**_shape(row)[0], "duplicate": True}
+
+
+def _after_insert(doc, prepared, status) -> dict:
 	if prepared:
 		file_name, data = prepared
 		file = frappe.get_doc(
@@ -241,7 +289,7 @@ def create_post(content: str, raw_image: bytes | None = None) -> dict:
 	if status == "Pending":
 		notify_moderators(doc)
 	row = frappe.get_all(POST, filters={"name": doc.name}, fields=_POST_FIELDS, ignore_permissions=True)
-	return _shape(row)[0]
+	return {**_shape(row)[0], "duplicate": False}
 
 
 def _max_bytes() -> int:

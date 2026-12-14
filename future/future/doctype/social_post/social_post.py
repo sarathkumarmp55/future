@@ -53,3 +53,9 @@ class SocialPost(Document):
 
 def _check_moderator():
 	frappe.only_for(("HR Manager", "System Manager"))
+
+
+def on_doctype_update():
+	"""One request id per author (PD15): the same id from two users is two posts. NULL ids (no
+	request id) never collide."""
+	frappe.db.add_unique("Social Post", ["user", "request_id"], constraint_name="unique_user_request_id")
