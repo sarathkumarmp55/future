@@ -75,13 +75,14 @@ class TestConnectPlan3(seed.RestoreConnectSettings, IntegrationTestCase):
 	def _both(self):
 		return [self.emp, self.seed["manager"]]
 
-	def _file(self, employee, name):
+	def _file(self, employee, name, show=True):
 		doc = frappe.get_doc(
 			{
 				"doctype": "File",
 				"file_name": name,
 				"content": FILE_CONTENT,
 				"is_private": 1,
+				"show_in_app": 1 if show else 0,
 				"attached_to_doctype": "Employee",
 				"attached_to_name": employee,
 			}
@@ -136,6 +137,23 @@ class TestConnectPlan3(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertNotIn(other, names)
 		row = next(r for r in profile.documents() if r["name"] == own)
 		self.assertEqual(set(row), {"name", "file_name", "file_type", "file_size", "creation"})
+
+	def test_documents_hides_unflagged_file(self):
+		hidden = self._file(self.emp, "p3-hidden.txt", show=False)
+		shown = self._file(self.emp, "p3-shown.txt")
+		frappe.set_user(seed.EMPLOYEE_USER)
+		names = [r["name"] for r in profile.documents()]
+		self.assertIn(shown, names)
+		self.assertNotIn(hidden, names)
+
+	def test_document_refuses_unflagged_own_file(self):
+		hidden = self._file(self.emp, "p3-hidden.txt", show=False)
+		frappe.set_user(seed.EMPLOYEE_USER)
+		with self.assertRaises(frappe.PermissionError) as hid:
+			profile.document(hidden)
+		with self.assertRaises(frappe.PermissionError) as missing:
+			profile.document("no-such-file")
+		self.assertEqual(str(hid.exception), str(missing.exception))
 
 	def test_document_streams_own_file(self):
 		own = self._file(self.emp, "p3-own.txt")

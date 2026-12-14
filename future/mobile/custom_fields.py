@@ -36,6 +36,18 @@ CUSTOM_FIELDS = {
 			"insert_after": "explanation",
 		},
 	],
+	# Me > Documents in Future Connect lists only Employee files HR ticks (default hidden).
+	"File": [
+		{
+			"fieldname": "show_in_app",
+			"label": "Show in app",
+			"fieldtype": "Check",
+			"default": "0",
+			"description": "Employee can see this file in the Future Connect app",
+			"depends_on": "eval:doc.attached_to_doctype=='Employee'",
+			"insert_after": "is_private",
+		},
+	],
 	# Plan 5 N1/N2: what each inbox row is about, set once at insert
 	# (future.mobile.notifications.events.classify), and the Notification Log an announcement came from.
 	"PWA Notification": [

@@ -121,8 +121,8 @@ Payslips are only ever served to the employee they belong to; a custodian or app
 
 | Path | Params | Response |
 | --- | --- | --- |
-| `connect.profile.documents` (GET) | - | `[{name, file_name, file_type, file_size, creation}]`: Files attached to the caller's own Employee record, newest first |
-| `connect.profile.document` (GET) | `file` (File name) | the file as a download; `PermissionError` unless it is attached to the caller's own Employee |
+| `connect.profile.documents` (GET) | - | `[{name, file_name, file_type, file_size, creation}]`: Files on the caller's own Employee record with **Show in app** ticked, newest first |
+| `connect.profile.document` (GET) | `file` (File name) | the file as a download; `PermissionError` unless it is on the caller's own Employee and ticked **Show in app** (same error as for another employee's file) |
 
 ### Social wall (community)
 
@@ -186,6 +186,7 @@ Payslips are only ever served to the employee they belong to; a custodian or app
 
 ## 5. Handover notes
 
+- **Employee documents.** Me > Documents shows only files on the Employee record with **Show in app** ticked (File form). New attachments are hidden by default.
 - **Public uploads.** Institution Update cover images and Connect Course brochures are served by plain URL, so the files must be public (File "Is Private" off). A private cover or brochure is returned as `null`, not as a broken link. Upload them as public files in Desk.
 - **Changing approvers.** When HR changes an employee's HR Admin or Team Lead and saves the Employee, that employee's open chain requests follow the new approver automatically. A request is never sent back to an earlier level. An HR Manager can approve or reject on behalf of the current level with the form buttons. The approver field on a chain request cannot be edited by hand.
 - **Desk entries follow the same rules.** The leave rules (Privilege Leave 3-7 days, DOT Leave gender, monthly cap and adjacency) also apply to leave entered in Desk.
