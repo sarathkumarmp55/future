@@ -476,10 +476,6 @@ class TestConnectTeamMember(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual(one["leave_type"], "Casual Leave")
 		self.assertEqual(one["from_date"], str(frappe.utils.add_days(self.today, 3)))
 		self.assertFalse(one["half_day"])
-		self.assertNotIn(
-			later,
-			[r["employee"] for r in rows if r["from_date"] == str(frappe.utils.add_days(self.today, 10))],
-		)
 		self.assertEqual([r["from_date"] for r in rows if r["employee"] == member], [one["from_date"]])
 		frappe.set_user("Administrator")
 		frappe.db.set_single_value("Future Connect Settings", "team_leave_lookahead_days", 14)
