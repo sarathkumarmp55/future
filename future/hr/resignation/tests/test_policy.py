@@ -8,13 +8,6 @@ from future.hr.resignation import policy
 from future.mobile.tests import seed
 
 SETTINGS = "Future HR Settings"
-SETTING_FIELDS = (
-	"resignation_enabled",
-	"resignation_notice_days_default",
-	"resignation_notice_days_hod",
-	"resignation_separation_template",
-	"resignation_clearance_days_before_lwd",
-)
 DESIGNATION = "Rsg Test Lecturer"
 OTHER_DESIGNATION = "Rsg Test Counsellor"
 DOMAIN = "@rsg.test"
@@ -26,7 +19,9 @@ class TestResignationPolicy(IntegrationTestCase):
 		super().setUpClass()
 		frappe.set_user("Administrator")
 		settings = frappe.get_single(SETTINGS)
-		cls._settings_before = {f: settings.get(f) for f in SETTING_FIELDS}
+		cls._singles_before = frappe.db.sql(
+			"select field, value from tabSingles where doctype=%s and field like 'resignation%%'", SETTINGS
+		)
 		cls._rules_before = [
 			{"designation": r.designation, "notice_days": r.notice_days}
 			for r in settings.resignation_notice_rules
@@ -48,12 +43,18 @@ class TestResignationPolicy(IntegrationTestCase):
 	@classmethod
 	def _restore_settings(cls):
 		settings = frappe.get_single(SETTINGS)
-		for field, value in cls._settings_before.items():
-			settings.set(field, value)
 		settings.set("resignation_notice_rules", [])
 		for row in cls._rules_before:
 			settings.append("resignation_notice_rules", row)
 		settings.save(ignore_permissions=True)
+		# put the stored values back exactly: a field with no row before ends with no row
+		frappe.db.delete("Singles", {"doctype": SETTINGS, "field": ("like", "resignation%")})
+		for field, value in cls._singles_before:
+			frappe.db.sql(
+				"insert into `tabSingles` (doctype, field, value) values (%s, %s, %s)",
+				(SETTINGS, field, value),
+			)
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
 
 	def setUp(self):
 		frappe.set_user("Administrator")
@@ -173,6 +174,19 @@ class TestResignationPolicy(IntegrationTestCase):
 		settings.save(ignore_permissions=True)
 		self.assertEqual(policy.notice_days_for(self._emp("Plain")), 60)
 
+	def test_defaults_hold_before_settings_saved(self):
+		fields = ("resignation_notice_days_default", "resignation_notice_days_hod")
+		frappe.db.delete(
+			"Singles",
+			{"doctype": SETTINGS, "field": ("in", fields + ("resignation_clearance_days_before_lwd",))},
+		)
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
+		self.assertEqual(policy.notice_days_for(self._emp("Plain")), 30)
+		head = self._emp("Head")
+		self._dept("Hod Default", hod=head)
+		self.assertEqual(policy.notice_days_for(head), 90)
+		self.assertEqual(policy.settings().resignation_clearance_days_before_lwd, 7)
+
 	def test_calc_lwd(self):
 		self.assertEqual(policy.calc_lwd("2026-12-15", 30), date(2027, 1, 14))
 
@@ -223,6 +237,34 @@ class TestResignationPolicy(IntegrationTestCase):
 		self.assertIsNone(got_rm)
 		self.assertIn("Reporting manager has no user account", reasons)
 
+	def test_disabled_rm_user_skipped(self):
+		rm_user = self._user("Disabledrm")
+		rm = self._emp("Disabledrm", rm_user)
+		# the Employee enables its user on insert, so disable it afterwards
+		frappe.db.set_value("User", rm_user, "enabled", 0)
+		emp = self._emp("Staff", reports_to=rm)
+		got_rm, _, reasons = policy.recommenders(emp)
+		self.assertIsNone(got_rm)
+		self.assertIn("Reporting manager has no user account", reasons)
+
+	def test_left_hod_skipped(self):
+		hod_user = self._user("Lefthod")
+		hod = self._emp("Lefthod", hod_user)
+		dept = self._dept("Left Hod", hod=hod)
+		frappe.db.set_value("Employee", hod, "status", "Left")
+		emp = self._emp("Staff", department=dept)
+		_, got_hod, reasons = policy.recommenders(emp)
+		self.assertIsNone(got_hod)
+		self.assertIn("HOD is not active", reasons)
+
+	def test_left_rm_skipped(self):
+		rm = self._emp("Leftrm", self._user("Leftrm"))
+		frappe.db.set_value("Employee", rm, "status", "Left")
+		emp = self._emp("Staff", reports_to=rm)
+		got_rm, _, reasons = policy.recommenders(emp)
+		self.assertIsNone(got_rm)
+		self.assertIn("Reporting manager is not active", reasons)
+
 	def test_no_hod_for_department_skipped(self):
 		dept = self._dept("Nohod")
 		emp = self._emp("Staff", department=dept)
@@ -265,3 +307,34 @@ class TestResignationPolicy(IntegrationTestCase):
 		self.assertEqual(doc.rm_recommendation, "Pending")
 		self.assertIsNone(doc.hod_user)
 		self.assertEqual(doc.hod_recommendation, "Skipped")
+
+	def test_skip_reason_written_on_timeline(self):
+		rm = self._emp("Nouser")
+		emp = self._emp("Staff", reports_to=rm)
+		doc = self._resignation(emp)
+		self.assertTrue(
+			frappe.db.exists(
+				"Comment",
+				{
+					"reference_doctype": "Resignation",
+					"reference_name": doc.name,
+					"comment_type": "Info",
+					"content": ("like", "%Reporting manager has no user account%"),
+				},
+			)
+		)
+
+	def test_employee_cannot_read_recommendation_fields(self):
+		user = self._user("Plainview")
+		emp = self._emp("Plainview", user)
+		doc = self._resignation(emp, rm_remark="private", hod_remark="private")
+		frappe.set_user(user)
+		try:
+			seen = frappe.get_doc("Resignation", doc.name)
+			seen.apply_fieldlevel_read_permissions()
+			data = seen.as_dict()
+			self.assertIn("reason", data)
+			for field in ("rm_remark", "hod_remark", "rm_recommendation", "hod_recommendation", "rm_user"):
+				self.assertIsNone(data.get(field))
+		finally:
+			frappe.set_user("Administrator")

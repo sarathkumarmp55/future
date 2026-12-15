@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-15 10:00:00.000000",
+ "modified": "2026-12-15 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",
@@ -136,7 +136,8 @@
    "fieldtype": "Link",
    "options": "User",
    "read_only": 1,
-   "label": "Reporting Manager User"
+   "label": "Reporting Manager User",
+   "permlevel": 1
   },
   {
    "fieldname": "rm_recommendation",
@@ -144,18 +145,21 @@
    "options": "Pending\nRecommended\nNot Recommended\nSkipped",
    "default": "Pending",
    "read_only": 1,
-   "label": "RM Recommendation"
+   "label": "RM Recommendation",
+   "permlevel": 1
   },
   {
    "fieldname": "rm_remark",
    "fieldtype": "Small Text",
-   "label": "RM Remark"
+   "label": "RM Remark",
+   "permlevel": 1
   },
   {
    "fieldname": "rm_at",
    "fieldtype": "Datetime",
    "read_only": 1,
-   "label": "RM Recommended At"
+   "label": "RM Recommended At",
+   "permlevel": 1
   },
   {
    "fieldname": "column_break_rec",
@@ -166,7 +170,8 @@
    "fieldtype": "Link",
    "options": "User",
    "read_only": 1,
-   "label": "HOD User"
+   "label": "HOD User",
+   "permlevel": 1
   },
   {
    "fieldname": "hod_recommendation",
@@ -174,18 +179,21 @@
    "options": "Pending\nRecommended\nNot Recommended\nSkipped",
    "default": "Pending",
    "read_only": 1,
-   "label": "HOD Recommendation"
+   "label": "HOD Recommendation",
+   "permlevel": 1
   },
   {
    "fieldname": "hod_remark",
    "fieldtype": "Small Text",
-   "label": "HOD Remark"
+   "label": "HOD Remark",
+   "permlevel": 1
   },
   {
    "fieldname": "hod_at",
    "fieldtype": "Datetime",
    "read_only": 1,
-   "label": "HOD Recommended At"
+   "label": "HOD Recommended At",
+   "permlevel": 1
   },
   {
    "fieldname": "section_clar",
@@ -362,6 +370,17 @@
   },
   {
    "role": "Employee",
+   "read": 1
+  },
+  {
+   "role": "HR Manager",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "HR User",
+   "permlevel": 1,
    "read": 1
   }
  ]

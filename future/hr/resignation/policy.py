@@ -3,15 +3,24 @@
 from datetime import date
 
 import frappe
-from frappe.utils import add_days, date_diff, getdate
+from frappe.utils import add_days, cint, date_diff, getdate
 
 SETTINGS = "Future HR Settings"
 CLOSED_STATUSES = ("Rejected", "Relieved")
 
 
 def settings() -> frappe._dict:
-	"""Future HR Settings as a dict (not cached, so a saved change applies at once)."""
-	return frappe._dict(frappe.get_single(SETTINGS).as_dict())
+	"""Future HR Settings as a dict (not cached, so a saved change applies at once).
+
+	A site whose settings were saved before the resignation fields existed has no stored value for
+	them (Frappe applies defaults only when a Single has no rows at all), so a missing value falls
+	back to the field's default from the doctype."""
+	conf = frappe._dict(frappe.get_single(SETTINGS).as_dict())
+	stored = frappe.db.get_singles_dict(SETTINGS)
+	for df in frappe.get_meta(SETTINGS).fields:
+		if df.fieldname.startswith("resignation_") and stored.get(df.fieldname) in (None, "") and df.default:
+			conf[df.fieldname] = cint(df.default) if df.fieldtype in ("Int", "Check") else df.default
+	return conf
 
 
 def is_hod(employee: str) -> bool:
@@ -46,14 +55,14 @@ def open_resignation(employee: str) -> str | None:
 	)
 
 
-def _active_user(employee: str | None) -> str | None:
-	"""The employee's linked user, only when it exists and is enabled."""
-	if not employee:
-		return None
-	user = frappe.db.get_value("Employee", employee, "user_id")
+def _active_user(employee: str | None) -> tuple[str | None, bool]:
+	"""(user, is_active_employee): the linked user only when it is enabled."""
+	status, user = frappe.db.get_value("Employee", employee, ["status", "user_id"])
+	if status != "Active":
+		return None, False
 	if user and frappe.db.get_value("User", user, "enabled"):
-		return user
-	return None
+		return user, True
+	return None, True
 
 
 def _department_hod(department: str | None) -> str | None:
@@ -83,8 +92,10 @@ def recommenders(employee: str) -> tuple[str | None, str | None, list[str]]:
 	if not reports_to:
 		reasons.append("No reporting manager set")
 	else:
-		rm_user = _active_user(reports_to)
-		if not rm_user:
+		rm_user, active = _active_user(reports_to)
+		if not active:
+			reasons.append("Reporting manager is not active")
+		elif not rm_user:
 			reasons.append("Reporting manager has no user account")
 
 	hod_user = None
@@ -96,7 +107,9 @@ def recommenders(employee: str) -> tuple[str | None, str | None, list[str]]:
 	elif hod == reports_to:
 		reasons.append("HOD is the same as the reporting manager")
 	else:
-		hod_user = _active_user(hod)
-		if not hod_user:
+		hod_user, active = _active_user(hod)
+		if not active:
+			reasons.append("HOD is not active")
+		elif not hod_user:
 			reasons.append("HOD has no user account")
 	return rm_user, hod_user, reasons
