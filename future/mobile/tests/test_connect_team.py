@@ -328,7 +328,7 @@ class TestConnectTeamToday(seed.RestoreConnectSettings, IntegrationTestCase):
 	def patch_today(self):
 		from unittest.mock import patch
 
-		return patch("future.mobile.connect.team.getdate", return_value=self.day)
+		return patch("future.mobile.connect.team._today", return_value=self.day)
 
 	def test_members_search_and_filter(self):
 		d1 = _dept("Team Srch One")
@@ -341,17 +341,25 @@ class TestConnectTeamToday(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual(by_name[0]["code"], a)
 		self.assertEqual([m["employee"] for m in team.members(search=b)], [b])
 		self.assertEqual(sorted(m["employee"] for m in team.members(search="Zeb", department=d2)), [b])
-		everyone = team.members(page_length=1000)
+		everyone = team.members(page_length=100)
 		self.assertGreaterEqual(len(everyone), 2)
 		page = team.members(start=1, page_length=1)
 		self.assertEqual([m["employee"] for m in page], [everyone[1]["employee"]])
 		for key in ("employee", "name", "code", "designation", "department", "image_url", "today_status"):
 			self.assertIn(key, everyone[0])
 
+	def test_members_page_is_capped(self):
+		for i in range(105):
+			self._team_emp(f"Cap{i}")
+		frappe.set_user(self.mgr_user)
+		self.assertEqual(len(team.members(page_length=1000)), 100)
+		self.assertEqual(len(team.members(page_length=0)), 1)
+		self.assertEqual(team.members(start=-5, page_length=3), team.members(start=0, page_length=3))
+
 	def test_members_outsider_gets_only_own_team(self):
 		x = self._team_emp("Insider")
 		frappe.set_user(self.seed["employee_user"])
-		listed = [m["employee"] for m in team.members(page_length=1000)]
+		listed = [m["employee"] for m in team.members(page_length=100)]
 		self.assertNotIn(x, listed)
 		self.assertEqual(listed, team.team_of(self.seed["employee_user"]))
 

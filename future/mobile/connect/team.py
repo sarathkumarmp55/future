@@ -11,10 +11,20 @@ from datetime import date
 import frappe
 from frappe import _
 from frappe.utils import add_days, cint, getdate, nowdate
+from hrms.utils.holiday_list import (
+	get_holiday_list_assignments,
+	resolve_holiday_list_assignment,
+)
 
 from future.mobile.connect import community
 from future.mobile.connect.context import connect_api, get_settings
 
+
+def _today() -> date:
+	return getdate(nowdate())
+
+
+MAX_PAGE_LENGTH = 100
 OFF_STATUSES = ("holiday", "week_off")
 
 
@@ -75,24 +85,7 @@ def team_size(user: str) -> int:
 
 def _holiday_lists(employees: list[str], day: date) -> dict[str, list[str]]:
 	"""holiday list -> employees on it for [day]. HRMS 16 resolves lists from Holiday List Assignments, so
-	all assignments are read in one query; HRMS 15 falls back to the Employee/Company default per employee."""
-	try:
-		from hrms.utils.holiday_list import (
-			get_holiday_list_assignments,
-			resolve_holiday_list_assignment,
-		)
-	except ImportError:
-		from erpnext.setup.doctype.employee.employee import (
-			get_holiday_list_for_employee,
-		)
-
-		by_list: dict[str, list[str]] = {}
-		for employee in employees:
-			holiday_list = get_holiday_list_for_employee(employee, raise_exception=False)
-			if holiday_list:
-				by_list.setdefault(holiday_list, []).append(employee)
-		return by_list
-
+	all assignments are read in one query."""
 	company_of = dict(
 		frappe.get_all(
 			"Employee", filters={"name": ("in", employees)}, fields=["name", "company"], as_list=True
@@ -187,7 +180,7 @@ def today_status(employees: list[str], day: date) -> dict[str, str]:
 def summary() -> dict:
 	"""Team size, headcount per department and today's status counts."""
 	members = team_of(frappe.session.user)
-	day = getdate(nowdate())
+	day = _today()
 	rows = (
 		frappe.get_all("Employee", filters={"name": ("in", members)}, fields=["name", "department"])
 		if members
@@ -215,6 +208,8 @@ def summary() -> dict:
 def members(search: str = "", department: str = "", start: int = 0, page_length: int = 30) -> list[dict]:
 	"""A page of the user's team, by employee name, optionally filtered by name/code and department."""
 	team = team_of(frappe.session.user)
+	start = max(cint(start), 0)
+	page_length = min(max(cint(page_length), 1), MAX_PAGE_LENGTH)
 	if not team:
 		return []
 	filters: dict = {"name": ("in", team)}
@@ -230,10 +225,10 @@ def members(search: str = "", department: str = "", start: int = 0, page_length:
 		or_filters=or_filters,
 		fields=["name", "employee_name", "designation", "department", "image"],
 		order_by="employee_name asc, name asc",
-		offset=cint(start),
-		limit=cint(page_length),
+		offset=start,
+		limit=page_length,
 	)
-	statuses = today_status([row.name for row in rows], getdate(nowdate()))
+	statuses = today_status([row.name for row in rows], _today())
 	return [
 		{
 			"employee": row.name,
