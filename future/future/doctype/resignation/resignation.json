@@ -1,0 +1,368 @@
+{
+ "actions": [],
+ "creation": "2026-12-15 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-15 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "RES-.YYYY.-.#####",
+ "naming_rule": "Expression (old style)",
+ "track_changes": 1,
+ "title_field": "employee_name",
+ "name": "Resignation",
+ "fields": [
+  {
+   "fieldname": "section_employee",
+   "fieldtype": "Section Break",
+   "label": "Employee"
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "options": "Employee",
+   "reqd": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "label": "Employee"
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "fetch_from": "employee.employee_name",
+   "read_only": 1,
+   "in_list_view": 1,
+   "label": "Employee Name"
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "options": "Department",
+   "fetch_from": "employee.department",
+   "read_only": 1,
+   "label": "Department"
+  },
+  {
+   "fieldname": "designation",
+   "fieldtype": "Link",
+   "options": "Designation",
+   "fetch_from": "employee.designation",
+   "read_only": 1,
+   "label": "Designation"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "options": "Company",
+   "fetch_from": "employee.company",
+   "read_only": 1,
+   "label": "Company"
+  },
+  {
+   "fieldname": "column_break_emp",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reports_to",
+   "fieldtype": "Link",
+   "options": "Employee",
+   "fetch_from": "employee.reports_to",
+   "read_only": 1,
+   "label": "Reports To"
+  },
+  {
+   "fieldname": "date_of_joining",
+   "fieldtype": "Date",
+   "fetch_from": "employee.date_of_joining",
+   "read_only": 1,
+   "label": "Date of Joining"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "options": "Submitted\nUnder Review\nPending Approval\nApproved\nRejected\nNotice Period\nExit Clearance\nRelieved",
+   "default": "Submitted",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "label": "Status"
+  },
+  {
+   "fieldname": "section_request",
+   "fieldtype": "Section Break",
+   "label": "Request"
+  },
+  {
+   "fieldname": "resignation_date",
+   "fieldtype": "Date",
+   "reqd": 1,
+   "label": "Resignation Date"
+  },
+  {
+   "fieldname": "proposed_lwd",
+   "fieldtype": "Date",
+   "reqd": 1,
+   "label": "Proposed Last Working Day"
+  },
+  {
+   "fieldname": "column_break_req",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "reqd": 1,
+   "label": "Reason"
+  },
+  {
+   "fieldname": "resignation_letter",
+   "fieldtype": "Attach",
+   "label": "Resignation Letter"
+  },
+  {
+   "fieldname": "section_recommend",
+   "fieldtype": "Section Break",
+   "label": "Recommendations"
+  },
+  {
+   "fieldname": "rm_user",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1,
+   "label": "Reporting Manager User"
+  },
+  {
+   "fieldname": "rm_recommendation",
+   "fieldtype": "Select",
+   "options": "Pending\nRecommended\nNot Recommended\nSkipped",
+   "default": "Pending",
+   "read_only": 1,
+   "label": "RM Recommendation"
+  },
+  {
+   "fieldname": "rm_remark",
+   "fieldtype": "Small Text",
+   "label": "RM Remark"
+  },
+  {
+   "fieldname": "rm_at",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "label": "RM Recommended At"
+  },
+  {
+   "fieldname": "column_break_rec",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "hod_user",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1,
+   "label": "HOD User"
+  },
+  {
+   "fieldname": "hod_recommendation",
+   "fieldtype": "Select",
+   "options": "Pending\nRecommended\nNot Recommended\nSkipped",
+   "default": "Pending",
+   "read_only": 1,
+   "label": "HOD Recommendation"
+  },
+  {
+   "fieldname": "hod_remark",
+   "fieldtype": "Small Text",
+   "label": "HOD Remark"
+  },
+  {
+   "fieldname": "hod_at",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "label": "HOD Recommended At"
+  },
+  {
+   "fieldname": "section_clar",
+   "fieldtype": "Section Break",
+   "label": "Clarifications"
+  },
+  {
+   "fieldname": "clarifications",
+   "fieldtype": "Table",
+   "options": "Resignation Clarification",
+   "label": "Clarifications"
+  },
+  {
+   "fieldname": "section_decision",
+   "fieldtype": "Section Break",
+   "label": "Decision"
+  },
+  {
+   "fieldname": "policy_notice_days",
+   "fieldtype": "Int",
+   "read_only": 1,
+   "label": "Policy Notice Days"
+  },
+  {
+   "fieldname": "notice_days",
+   "fieldtype": "Int",
+   "label": "Notice Days"
+  },
+  {
+   "fieldname": "notice_waived",
+   "fieldtype": "Check",
+   "label": "Notice Waived"
+  },
+  {
+   "fieldname": "column_break_dec",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "lwd",
+   "fieldtype": "Date",
+   "label": "Last Working Day"
+  },
+  {
+   "fieldname": "hr_remark",
+   "fieldtype": "Small Text",
+   "label": "HR Remark"
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1,
+   "label": "Decided By"
+  },
+  {
+   "fieldname": "decided_at",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "label": "Decided At"
+  },
+  {
+   "fieldname": "section_exit",
+   "fieldtype": "Section Break",
+   "label": "Exit"
+  },
+  {
+   "fieldname": "employee_separation",
+   "fieldtype": "Link",
+   "options": "Employee Separation",
+   "read_only": 1,
+   "label": "Employee Separation"
+  },
+  {
+   "fieldname": "exit_interview",
+   "fieldtype": "Link",
+   "options": "Exit Interview",
+   "read_only": 1,
+   "label": "Exit Interview"
+  },
+  {
+   "fieldname": "full_and_final_statement",
+   "fieldtype": "Link",
+   "options": "Full and Final Statement",
+   "read_only": 1,
+   "label": "Full and Final Statement"
+  },
+  {
+   "fieldname": "fnf_status",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "label": "F&F Status"
+  },
+  {
+   "fieldname": "column_break_exit",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "relieving_letter_issued",
+   "fieldtype": "Check",
+   "label": "Relieving Letter Issued"
+  },
+  {
+   "fieldname": "experience_certificate_issued",
+   "fieldtype": "Check",
+   "label": "Experience Certificate Issued"
+  }
+ ],
+ "field_order": [
+  "section_employee",
+  "employee",
+  "employee_name",
+  "department",
+  "designation",
+  "company",
+  "column_break_emp",
+  "reports_to",
+  "date_of_joining",
+  "status",
+  "section_request",
+  "resignation_date",
+  "proposed_lwd",
+  "column_break_req",
+  "reason",
+  "resignation_letter",
+  "section_recommend",
+  "rm_user",
+  "rm_recommendation",
+  "rm_remark",
+  "rm_at",
+  "column_break_rec",
+  "hod_user",
+  "hod_recommendation",
+  "hod_remark",
+  "hod_at",
+  "section_clar",
+  "clarifications",
+  "section_decision",
+  "policy_notice_days",
+  "notice_days",
+  "notice_waived",
+  "column_break_dec",
+  "lwd",
+  "hr_remark",
+  "decided_by",
+  "decided_at",
+  "section_exit",
+  "employee_separation",
+  "exit_interview",
+  "full_and_final_statement",
+  "fnf_status",
+  "column_break_exit",
+  "relieving_letter_issued",
+  "experience_certificate_issued"
+ ],
+ "permissions": [
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "HR User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1
+  },
+  {
+   "role": "Employee",
+   "read": 1
+  }
+ ]
+}
