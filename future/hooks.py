@@ -93,6 +93,12 @@ doc_events = {
         ],
         "on_submit": "future.mobile.connect.allocations.apply_comp_off_expiry",
     },
+    "Full and Final Statement": {
+        "on_update": "future.hr.resignation.exit.sync_fnf",
+        "on_submit": "future.hr.resignation.exit.sync_fnf",
+        "on_cancel": "future.hr.resignation.exit.sync_fnf",
+        "on_update_after_submit": "future.hr.resignation.exit.sync_fnf",
+    },
     "Leave Allocation": {"validate": "future.mobile.connect.allocations.set_comp_off_expiry"},
     "Program Enrollment": {
         "validate": "future.admissions.enrollment_validate",
@@ -288,6 +294,7 @@ scheduler_events = {
         "future.mobile.auth.expire_idle_mobile_tokens",
         "future.mobile.auth.purge_revoked_mobile_tokens",
         "future.mobile.push.devices.prune_devices",
+        "future.hr.resignation.exit.daily",
     ],
 }
 

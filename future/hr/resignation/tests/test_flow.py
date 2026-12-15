@@ -1,4 +1,5 @@
 import json
+from unittest import mock
 
 import frappe
 from frappe.utils import add_days, getdate, today
@@ -173,7 +174,10 @@ class TestResignationFlow(ResignationTestCase):
 		doc = self._chain()
 		self._to_pending_approval(doc)
 		self._as(self.hr_manager)
-		out = flow.approve(doc.name, waive=1)
+		# the clearance itself is test_exit's (it makes a separation and an interview to clean up)
+		with mock.patch("future.hr.resignation.exit._begin_clearance") as begin:
+			out = flow.approve(doc.name, waive=1)
+		begin.assert_called_once()
 		self.assertEqual(out["status"], "Approved")
 		self.assertEqual(out["notice_days"], 0)
 		self.assertEqual(getdate(out["lwd"]), getdate(doc.resignation_date))

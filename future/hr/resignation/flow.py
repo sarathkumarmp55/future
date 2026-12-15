@@ -272,7 +272,11 @@ def _sync_employee(doc) -> None:
 
 
 def _after_waive(doc) -> None:
-	"""Task 3 calls exit.start_clearance here when notice is waived."""
+	"""Notice waived: straight to exit clearance (a system call, no role check)."""
+	# local import: exit imports flow
+	from future.hr.resignation.exit import _begin_clearance
+
+	_begin_clearance(_load(doc.name))
 
 
 @frappe.whitelist()

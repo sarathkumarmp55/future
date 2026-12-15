@@ -1,0 +1,341 @@
+import frappe
+from frappe.utils import add_days, getdate, now_datetime, today
+
+from future.hr.resignation import exit as rexit
+from future.hr.resignation import flow
+from future.hr.resignation.tests.utils import ResignationTestCase
+from future.mobile.tests import seed
+
+TEMPLATE = "Rsg Exit Test Template"
+
+
+class TestResignationExit(ResignationTestCase):
+	def setUp(self):
+		super().setUp()
+		self.templates = []
+		settings = frappe.get_single("Future HR Settings")
+		settings.resignation_separation_template = None
+		settings.resignation_clearance_days_before_lwd = 7
+		settings.save(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		emps = self.employees
+		names = frappe.get_all("Resignation", {"employee": ("in", emps)}, pluck="name")
+		for name in names:
+			frappe.db.set_value(
+				"Resignation",
+				name,
+				{"employee_separation": None, "exit_interview": None, "full_and_final_statement": None},
+			)
+		for dt in ("Full and Final Statement", "Exit Interview", "Employee Separation"):
+			for doc in frappe.get_all(dt, {"employee": ("in", emps)}, ["name", "docstatus"]):
+				if doc.docstatus == 1:
+					frappe.get_doc(dt, doc.name).cancel()
+				if dt == "Employee Separation":
+					project = frappe.db.get_value(dt, doc.name, "project")
+					for task in frappe.get_all("Task", {"project": project}, pluck="name") if project else []:
+						frappe.db.delete("ToDo", {"reference_type": "Task", "reference_name": task})
+						frappe.delete_doc("Task", task, force=True, ignore_permissions=True)
+				frappe.delete_doc(dt, doc.name, force=True, ignore_permissions=True)
+		frappe.db.set_single_value("Future HR Settings", "resignation_separation_template", None)
+		for tpl in self.templates:
+			frappe.delete_doc("Employee Separation Template", tpl, force=True, ignore_permissions=True)
+		super().tearDown()
+
+	# fixtures
+
+	def _template(self):
+		assignee = self._user("Tpl", ("HR User",))
+		doc = frappe.get_doc(
+			{
+				"doctype": "Employee Separation Template",
+				"title": TEMPLATE,
+				"company": seed.COMPANY,
+				"activities": [
+					{"activity_name": "Return laptop", "user": assignee, "begin_on": 0, "duration": 1},
+					{"activity_name": "Clear accounts", "role": "HR Manager", "begin_on": 0, "duration": 1},
+				],
+			}
+		).insert(ignore_permissions=True)
+		self.templates.append(doc.name)
+		settings = frappe.get_single("Future HR Settings")
+		settings.resignation_separation_template = doc.name
+		settings.save(ignore_permissions=True)
+		return doc.name
+
+	def _approved(self, waive=0, lwd=None, decided_at=None):
+		doc = self._chain()
+		frappe.set_user(self.hr_user)
+		flow.start_review(doc.name)
+		flow.send_for_recommendation(doc.name)
+		flow.recommend(doc.name, self.rm_user, "approve", "")
+		flow.recommend(doc.name, self.hod_user, "approve", "")
+		frappe.set_user(self.hr_manager)
+		flow.approve(doc.name, waive=waive, lwd=lwd)
+		frappe.set_user("Administrator")
+		if decided_at:
+			frappe.db.set_value("Resignation", doc.name, "decided_at", decided_at, update_modified=False)
+		return doc.name
+
+	def _status(self, name):
+		return frappe.db.get_value("Resignation", name, "status")
+
+	def _clearance(self, **kw):
+		self._template()
+		name = self._approved(**kw)
+		frappe.set_user(self.hr_user)
+		rexit.start_clearance(name)
+		frappe.set_user("Administrator")
+		return name
+
+	def _set(self, name, **fields):
+		frappe.db.set_value("Resignation", name, fields, update_modified=False)
+
+	# daily
+
+	def test_daily_moves_approved_to_notice_next_day(self):
+		old = self._approved(decided_at=add_days(now_datetime(), -1))
+		rexit.daily()
+		self.assertEqual(self._status(old), "Notice Period")
+
+	def test_daily_leaves_same_day_approval(self):
+		name = self._approved()
+		rexit.daily()
+		self.assertEqual(self._status(name), "Approved")
+
+	def test_daily_starts_clearance_before_lwd(self):
+		self._template()
+		name = self._approved(lwd=add_days(today(), 7))
+		self._set(name, status="Notice Period")
+		rexit.daily()
+		self.assertEqual(self._status(name), "Exit Clearance")
+		self.assertTrue(frappe.db.get_value("Resignation", name, "employee_separation"))
+
+	def test_daily_keeps_notice_before_window(self):
+		name = self._approved(lwd=add_days(today(), 8))
+		self._set(name, status="Notice Period")
+		rexit.daily()
+		self.assertEqual(self._status(name), "Notice Period")
+
+	def _plain_approved(self, first):
+		"""A bare Approved resignation of its own employee, decided yesterday (no review chain)."""
+		doc = self._resignation(self._emp(first))
+		frappe.db.set_value(
+			"Resignation",
+			doc.name,
+			{"status": "Approved", "lwd": add_days(today(), 30), "decided_at": add_days(now_datetime(), -1)},
+		)
+		return doc.name
+
+	def test_daily_continues_after_an_error(self):
+		bad = self._plain_approved("Bad")
+		good = self._plain_approved("Good")
+		real = rexit._to_notice
+
+		def flaky(name):
+			if name == bad:
+				raise frappe.ValidationError("boom")
+			return real(name)
+
+		from unittest import mock
+
+		with mock.patch.object(rexit, "_to_notice", flaky):
+			rexit.daily()
+		self.assertEqual(self._status(good), "Notice Period")
+		self.assertEqual(self._status(bad), "Approved")
+
+	# start clearance
+
+	def test_start_clearance_creates_separation_and_exit_interview(self):
+		self._template()
+		name = self._approved()
+		frappe.set_user(self.hr_user)
+		out = rexit.start_clearance(name)
+		frappe.set_user("Administrator")
+		self.assertEqual(out["status"], "Exit Clearance")
+		sep = frappe.get_doc("Employee Separation", out["employee_separation"])
+		self.assertEqual(sep.docstatus, 1)
+		self.assertEqual(getdate(sep.boarding_begins_on), getdate(out["lwd"]))
+		self.assertEqual(len(sep.activities), 2)
+		self.assertTrue(all(a.task for a in sep.activities))
+		self.assertEqual(frappe.db.count("Task", {"project": sep.project}), 2)
+		self.assertNotIn("message", out)
+		interview = frappe.get_doc("Exit Interview", out["exit_interview"])
+		self.assertEqual(interview.docstatus, 0)
+		self.assertEqual(getdate(interview.date), getdate(out["lwd"]))
+		self.assertIn("exit clearance", " ".join(self._notes(self.emp_user, name)).lower())
+		rows = rexit.clearance_tasks(name)
+		self.assertEqual({r["activity"] for r in rows}, {"Return laptop", "Clear accounts"})
+		self.assertTrue(all(r["status"] == "Open" for r in rows))
+
+	def test_start_clearance_links_existing_separation(self):
+		self._template()
+		name = self._approved()
+		emp = frappe.db.get_value("Resignation", name, "employee")
+		sep = frappe.get_doc(
+			{
+				"doctype": "Employee Separation",
+				"employee": emp,
+				"company": seed.COMPANY,
+				"boarding_begins_on": today(),
+			}
+		).insert(ignore_permissions=True)
+		frappe.set_user(self.hr_user)
+		out = rexit.start_clearance(name)
+		frappe.set_user("Administrator")
+		self.assertEqual(out["employee_separation"], sep.name)
+		self.assertEqual(frappe.db.count("Employee Separation", {"employee": emp}), 1)
+
+	def test_start_clearance_without_template_returns_message(self):
+		name = self._approved()
+		frappe.set_user(self.hr_user)
+		out = rexit.start_clearance(name)
+		frappe.set_user("Administrator")
+		self.assertEqual(out["message"], f"Add clearance activities to {out['employee_separation']}")
+		self.assertEqual(
+			frappe.db.get_value("Employee Separation", out["employee_separation"], "docstatus"), 1
+		)
+		self.assertEqual(out["status"], "Exit Clearance")
+
+	def test_start_clearance_needs_hr_and_right_status(self):
+		name = self._approved()
+		frappe.set_user(self.emp_user)
+		with self.assertRaises(frappe.PermissionError):
+			rexit.start_clearance(name)
+		frappe.set_user(self.hr_user)
+		rexit.start_clearance(name)
+		with self.assertRaises(frappe.ValidationError):
+			rexit.start_clearance(name)
+
+	def test_waive_goes_straight_to_clearance(self):
+		self._template()
+		name = self._approved(waive=1)
+		self.assertEqual(self._status(name), "Exit Clearance")
+		self.assertTrue(frappe.db.get_value("Resignation", name, "employee_separation"))
+		self.assertTrue(frappe.db.get_value("Resignation", name, "exit_interview"))
+
+	# relieve
+
+	def test_relieve_before_lwd_refused(self):
+		name = self._clearance()
+		frappe.set_user(self.hr_manager)
+		with self.assertRaises(frappe.ValidationError):
+			rexit.mark_relieved(name)
+		self.assertEqual(self._status(name), "Exit Clearance")
+
+	def test_relieve_with_open_task_refused(self):
+		name = self._clearance(lwd=today())
+		frappe.set_user(self.hr_manager)
+		with self.assertRaises(frappe.ValidationError):
+			rexit.mark_relieved(name)
+
+	def _complete_tasks(self, name, status="Completed"):
+		for row in rexit.clearance_tasks(name):
+			frappe.db.set_value("Task", row["task"], "status", status)
+
+	def test_relieve_sets_employee_left_and_warns_without_fnf(self):
+		name = self._clearance(lwd=today())
+		self._complete_tasks(name)
+		frappe.set_user(self.hr_manager)
+		out = rexit.mark_relieved(name)
+		frappe.set_user("Administrator")
+		self.assertEqual(out["status"], "Relieved")
+		emp = frappe.db.get_value("Resignation", name, "employee")
+		self.assertEqual(frappe.db.get_value("Employee", emp, "status"), "Left")
+		self.assertEqual(getdate(frappe.db.get_value("Employee", emp, "relieving_date")), getdate(today()))
+		self.assertTrue(all(isinstance(w, str) for w in out["warnings"]))
+		self.assertEqual(len(out["warnings"]), 2)
+
+	def test_relieve_accepts_cancelled_tasks_and_needs_manager(self):
+		name = self._clearance(lwd=today())
+		self._complete_tasks(name, "Cancelled")
+		frappe.set_user(self.hr_user)
+		with self.assertRaises(frappe.PermissionError):
+			rexit.mark_relieved(name)
+		frappe.set_user(self.hr_manager)
+		self.assertEqual(rexit.mark_relieved(name)["status"], "Relieved")
+
+	# F&F
+
+	def _fnf(self, name):
+		frappe.set_user(self.hr_manager)
+		data = rexit.create_fnf(name)
+		frappe.set_user("Administrator")
+		self.assertEqual(data["doctype"], "Full and Final Statement")
+		self.assertFalse(data.get("__islocal") and data.get("name") and not data["name"].startswith("new-"))
+		return frappe.get_doc(data)
+
+	def _settle(self, fnf):
+		for table in ("payables", "receivables"):
+			for row in fnf.get(table):
+				row.status = "Settled"
+		fnf.save(ignore_permissions=True)
+
+	def test_sync_fnf_sets_status(self):
+		name = self._clearance(lwd=today())
+		emp = frappe.db.get_value("Resignation", name, "employee")
+		fnf = self._fnf(name)
+		self.assertEqual(fnf.employee, emp)
+		self.assertEqual(getdate(fnf.transaction_date), getdate(today()))
+		fnf.insert(ignore_permissions=True)
+		row = frappe.db.get_value("Resignation", name, ["full_and_final_statement", "fnf_status"], as_dict=1)
+		self.assertEqual(row.full_and_final_statement, fnf.name)
+		self.assertEqual(row.fnf_status, "Draft")
+		self._settle(fnf)
+		fnf.submit()
+		self.assertEqual(frappe.db.get_value("Resignation", name, "fnf_status"), "Unpaid")
+		fnf.db_set("status", "Paid")
+		fnf.reload()
+		rexit.sync_fnf(fnf)
+		self.assertEqual(frappe.db.get_value("Resignation", name, "fnf_status"), "Paid")
+		fnf.cancel()
+		self.assertEqual(frappe.db.get_value("Resignation", name, "fnf_status"), "Cancelled")
+
+	def test_sync_fnf_without_open_resignation_does_nothing(self):
+		emp = self._emp("Solo")
+		fnf = frappe.new_doc("Full and Final Statement")
+		fnf.employee = emp
+		rexit.sync_fnf(fnf)  # no resignation: must not raise
+
+	def test_relieve_warning_clears_when_fnf_paid(self):
+		name = self._clearance(lwd=today())
+		self._complete_tasks(name)
+		fnf = self._fnf(name)
+		fnf.insert(ignore_permissions=True)
+		self._settle(fnf)
+		fnf.submit()
+		fnf.db_set("status", "Paid")
+		fnf.reload()
+		rexit.sync_fnf(fnf)
+		frappe.set_user(self.hr_manager)
+		out = rexit.mark_relieved(name)
+		self.assertEqual(len(out["warnings"]), 1)  # only the exit interview is open
+
+	# documents
+
+	def test_issue_document_only_when_relieved(self):
+		name = self._clearance(lwd=today())
+		frappe.set_user(self.hr_manager)
+		with self.assertRaises(frappe.ValidationError):
+			rexit.issue_document(name, "relieving_letter")
+		self._complete_tasks(name)
+		rexit.mark_relieved(name)
+		with self.assertRaises(frappe.ValidationError):
+			rexit.issue_document(name, "nonsense")
+		out = rexit.issue_document(name, "relieving_letter")
+		self.assertEqual(out["relieving_letter_issued"], 1)
+		self.assertEqual(out["experience_certificate_issued"], 0)
+		out = rexit.issue_document(name, "experience_certificate")
+		self.assertEqual(out["experience_certificate_issued"], 1)
+		self.assertIn("relieving letter", " ".join(self._notes(self.emp_user, name)).lower())
+		frappe.set_user(self.hr_user)
+		with self.assertRaises(frappe.PermissionError):
+			rexit.issue_document(name, "relieving_letter")
+
+	def test_print_formats_render(self):
+		name = self._approved()
+		emp_name = frappe.db.get_value("Resignation", name, "employee_name")
+		for fmt in rexit.PRINT_FORMATS.values():
+			html = frappe.get_print("Resignation", name, fmt)
+			self.assertIn(emp_name, html)
