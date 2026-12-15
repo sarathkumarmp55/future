@@ -1,3 +1,5 @@
+import json
+
 import frappe
 from frappe.utils import add_days, getdate, today
 
@@ -342,6 +344,18 @@ class TestResignationFlow(ResignationTestCase):
 		finally:
 			frappe.db.set_value("Resignation", doc.name, "employee_separation", None)
 			frappe.delete_doc("Employee Separation", sep.name, force=True, ignore_permissions=True)
+
+	def test_desk_style_save_of_unrelated_field_allowed(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		self._as(self.hr_manager)
+		flow.approve(doc.name)
+		# a Desk form sends dates and datetimes as strings
+		desk = frappe.get_doc(json.loads(frappe.as_json(frappe.get_doc("Resignation", doc.name).as_dict())))
+		self.assertIsInstance(desk.lwd, str)
+		desk.relieving_letter_issued = 1
+		desk.save()
+		self.assertEqual(frappe.db.get_value("Resignation", doc.name, "relieving_letter_issued"), 1)
 
 	def test_employee_get_list_hides_remarks(self):
 		doc = self._chain()

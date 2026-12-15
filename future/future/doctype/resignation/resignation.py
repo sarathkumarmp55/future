@@ -40,7 +40,7 @@ class Resignation(Document):
 		if not before:
 			return
 		for field in FLOW_FIELDS:
-			if self.get(field) != before.get(field):
+			if self.has_value_changed(field):
 				frappe.throw(_("Use the form actions to change this resignation."))
 		rows = lambda doc: [(r.question, r.answer) for r in doc.clarifications]
 		if rows(self) != rows(before):
