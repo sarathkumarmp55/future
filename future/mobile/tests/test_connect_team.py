@@ -8,6 +8,7 @@ from future.mobile.connect.context import clear_settings_cache
 from future.mobile.tests import seed
 
 HR_MGR_USER = "team.hrmanager@future.test"
+LEAVE_APPROVER_USER = "team.leaveappr@future.test"
 
 
 def _emp(first, **fields):
@@ -74,6 +75,7 @@ class TestConnectTeam(seed.RestoreConnectSettings, IntegrationTestCase):
 		frappe.set_user("Administrator")
 		_drop_team_departments()
 		frappe.delete_doc("User", HR_MGR_USER, force=True, ignore_permissions=True)
+		frappe.delete_doc("User", LEAVE_APPROVER_USER, force=True, ignore_permissions=True)
 		super().tearDownClass()
 
 	def setUp(self):
@@ -95,8 +97,19 @@ class TestConnectTeam(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertNotIn(sub, members)
 
 	def test_leave_approver_sees_assigned(self):
-		x = _emp("Appr", leave_approver=self.seed["hr_user"])
-		self.assertIn(x, team.team_of(self.seed["hr_user"]))
+		# a throwaway user: HRMS grants (and never removes) the Leave Approver role of whoever is named
+		if not frappe.db.exists("User", LEAVE_APPROVER_USER):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": LEAVE_APPROVER_USER,
+					"first_name": "Appr",
+					"send_welcome_email": 0,
+					"roles": [{"role": "Employee"}],
+				}
+			).insert(ignore_permissions=True)
+		x = _emp("Appr", leave_approver=LEAVE_APPROVER_USER)
+		self.assertIn(x, team.team_of(LEAVE_APPROVER_USER))
 
 	def test_hod_includes_child_department(self):
 		p = _dept("Team P", hod=self.mgr)
