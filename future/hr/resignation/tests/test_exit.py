@@ -12,6 +12,7 @@ TEMPLATE = "Rsg Exit Test Template"
 class TestResignationExit(ResignationTestCase):
 	def setUp(self):
 		super().setUp()
+		self.started = now_datetime()
 		self.templates = []
 		settings = frappe.get_single("Future HR Settings")
 		settings.resignation_separation_template = None
@@ -38,10 +39,12 @@ class TestResignationExit(ResignationTestCase):
 						frappe.db.delete("ToDo", {"reference_type": "Task", "reference_name": task})
 						frappe.delete_doc("Task", task, force=True, ignore_permissions=True)
 				frappe.delete_doc(dt, doc.name, force=True, ignore_permissions=True)
+		frappe.db.delete("Error Log", {"reference_doctype": "Resignation", "creation": (">=", self.started)})
 		frappe.db.set_single_value("Future HR Settings", "resignation_separation_template", None)
 		for tpl in self.templates:
 			frappe.delete_doc("Employee Separation Template", tpl, force=True, ignore_permissions=True)
 		super().tearDown()
+		frappe.db.commit()  # daily() commits its steps, so the cleanup must be committed too
 
 	# fixtures
 
@@ -142,6 +145,7 @@ class TestResignationExit(ResignationTestCase):
 
 		with mock.patch.object(rexit, "_to_notice", flaky):
 			rexit.daily()
+		frappe.db.rollback()  # what daily did is committed: a rollback must not undo it
 		self.assertEqual(self._status(good), "Notice Period")
 		self.assertEqual(self._status(bad), "Approved")
 
@@ -192,11 +196,26 @@ class TestResignationExit(ResignationTestCase):
 		frappe.set_user(self.hr_user)
 		out = rexit.start_clearance(name)
 		frappe.set_user("Administrator")
+		self.assertIn("No clearance activities were recorded for this employee.", self._warnings(name))
 		self.assertEqual(out["message"], f"Add clearance activities to {out['employee_separation']}")
 		self.assertEqual(
 			frappe.db.get_value("Employee Separation", out["employee_separation"], "docstatus"), 1
 		)
 		self.assertEqual(out["status"], "Exit Clearance")
+
+	def _warnings(self, name):
+		frappe.set_user(self.hr_manager)
+		try:
+			return rexit._relieve_warnings(frappe.get_doc("Resignation", name))
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_start_clearance_refused_on_own_resignation(self):
+		name = self._approved()
+		frappe.get_doc("User", self.emp_user).add_roles("HR User")
+		frappe.set_user(self.emp_user)
+		with self.assertRaises(frappe.PermissionError):
+			rexit.start_clearance(name)
 
 	def test_start_clearance_needs_hr_and_right_status(self):
 		name = self._approved()
@@ -247,6 +266,24 @@ class TestResignationExit(ResignationTestCase):
 		self.assertTrue(all(isinstance(w, str) for w in out["warnings"]))
 		self.assertEqual(len(out["warnings"]), 2)
 
+	def test_relieve_blocked_while_subordinates_report(self):
+		name = self._clearance(lwd=today())
+		self._complete_tasks(name)
+		emp = frappe.db.get_value("Resignation", name, "employee")
+		self._emp("Sub", reports_to=emp)
+		frappe.set_user(self.hr_manager)
+		with self.assertRaises(frappe.ValidationError):
+			rexit.mark_relieved(name)
+		frappe.set_user("Administrator")
+		self.assertEqual(self._status(name), "Exit Clearance")
+		self.assertEqual(frappe.db.get_value("Employee", emp, "status"), "Active")
+
+	def test_create_fnf_only_after_approval(self):
+		doc = self._chain()
+		frappe.set_user(self.hr_manager)
+		with self.assertRaises(frappe.ValidationError):
+			rexit.create_fnf(doc.name)
+
 	def test_relieve_accepts_cancelled_tasks_and_needs_manager(self):
 		name = self._clearance(lwd=today())
 		self._complete_tasks(name, "Cancelled")
@@ -291,6 +328,34 @@ class TestResignationExit(ResignationTestCase):
 		self.assertEqual(frappe.db.get_value("Resignation", name, "fnf_status"), "Paid")
 		fnf.cancel()
 		self.assertEqual(frappe.db.get_value("Resignation", name, "fnf_status"), "Cancelled")
+
+	def test_fnf_paid_via_db_set_is_shown(self):
+		name = self._clearance(lwd=today())
+		fnf = self._fnf(name)
+		fnf.insert(ignore_permissions=True)
+		res = frappe.get_doc("Resignation", name)
+		self.assertEqual(rexit.fnf_status_of(res), "Draft")
+		self._settle(fnf)
+		fnf.submit()
+		fnf.db_set("status", "Paid")  # HRMS does this from a Journal Entry: no doc event
+		self.assertEqual(rexit.fnf_status_of(res), "Paid")
+		res.run_method("onload")
+		self.assertEqual(res.fnf_status, "Paid")
+		self.assertEqual(rexit.fnf_status_of(frappe.get_doc("Resignation", self._approved_other())), None)
+
+	def _approved_other(self):
+		return self._plain_approved("Other")
+
+	def test_fnf_saved_after_relieving_is_linked(self):
+		name = self._clearance(lwd=today())
+		self._complete_tasks(name)
+		frappe.set_user(self.hr_manager)
+		rexit.mark_relieved(name)
+		fnf = self._fnf(name)
+		fnf.insert(ignore_permissions=True)
+		row = frappe.db.get_value("Resignation", name, ["full_and_final_statement", "fnf_status"], as_dict=1)
+		self.assertEqual(row.full_and_final_statement, fnf.name)
+		self.assertEqual(row.fnf_status, "Draft")
 
 	def test_sync_fnf_without_open_resignation_does_nothing(self):
 		emp = self._emp("Solo")

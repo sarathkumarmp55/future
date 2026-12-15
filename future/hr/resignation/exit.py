@@ -27,15 +27,20 @@ SAVEPOINT = "resignation_daily"
 
 def daily(today=None) -> None:
 	"""Approved the day before or earlier -> Notice Period; inside the clearance window -> Exit Clearance."""
-	day = getdate(today or nowdate())
-	for name in _approved_names(day):
-		_guarded(_to_notice, name)
-	window = cint(policy.settings().get("resignation_clearance_days_before_lwd"))
-	for name in frappe.get_all(
-		"Resignation", {"status": "Notice Period", "lwd": ("is", "set")}, ["name", "lwd"], as_list=True
-	):
-		if date_diff(getdate(name[1]), day) <= window:
-			_guarded(_start, name[0])
+	previous = frappe.session.user
+	frappe.set_user("Administrator")
+	try:
+		day = getdate(today or nowdate())
+		for name in _approved_names(day):
+			_guarded(_to_notice, name)
+		window = cint(policy.settings().get("resignation_clearance_days_before_lwd"))
+		for name in frappe.get_all(
+			"Resignation", {"status": "Notice Period", "lwd": ("is", "set")}, ["name", "lwd"], as_list=True
+		):
+			if date_diff(getdate(name[1]), day) <= window:
+				_guarded(_start, name[0])
+	finally:
+		frappe.set_user(previous)
 
 
 def _approved_names(day) -> list[str]:
@@ -48,6 +53,7 @@ def _guarded(fn, name: str) -> None:
 	frappe.db.savepoint(SAVEPOINT)
 	try:
 		fn(name)
+		frappe.db.commit()  # a later deadlock then loses at most the current item
 	except Exception:  # noqa: BLE001 - logged below, the loop goes on
 		frappe.db.rollback(save_point=SAVEPOINT)
 		frappe.log_error(
@@ -77,7 +83,9 @@ def _start(name: str) -> None:
 @frappe.whitelist()
 def start_clearance(name: str) -> dict:
 	flow._require_hr()
-	return _begin_clearance(flow._load(name))
+	doc = flow._load(name)
+	flow._require_not_own(doc)
+	return _begin_clearance(doc)
 
 
 def _begin_clearance(doc) -> dict:
@@ -205,6 +213,8 @@ def create_fnf(name: str) -> dict:
 	"""An unsaved Full and Final Statement for the form to open; sync_fnf links it when HR saves it."""
 	flow._require_hr()
 	doc = frappe.get_doc("Resignation", name)
+	if doc.status not in ("Approved", "Notice Period", "Exit Clearance", "Relieved") or not doc.lwd:
+		frappe.throw(_("Full & Final can be created after approval."))
 	fnf = frappe.new_doc("Full and Final Statement")
 	fnf.employee = doc.employee
 	fnf.company = doc.company
@@ -212,33 +222,44 @@ def create_fnf(name: str) -> dict:
 	return fnf.as_dict()
 
 
+def fnf_status_of(doc) -> str | None:
+	"""The linked statement's state, read live: HRMS sets Paid or Cancelled with db_set, which fires no event."""
+	if not doc.full_and_final_statement:
+		return None
+	row = frappe.db.get_value(
+		"Full and Final Statement", doc.full_and_final_statement, ["docstatus", "status"], as_dict=True
+	)
+	if not row:
+		return None
+	if row.docstatus == 0:
+		return "Draft"
+	if row.docstatus == 2:
+		return "Cancelled"
+	return row.status
+
+
 def sync_fnf(doc, method=None) -> None:
-	"""Doc event of Full and Final Statement: mirror its state on the employee's open resignation."""
+	"""Doc event of Full and Final Statement: link it to the employee's latest resignation that has none."""
 	if not doc.employee:
 		return
-	name = frappe.db.get_value(
+	candidates = frappe.get_all(
 		"Resignation",
-		{"employee": doc.employee, "status": ("in", OPEN_FOR_FNF)},
-		"name",
+		{"employee": doc.employee, "status": ("in", (*OPEN_FOR_FNF, "Relieved"))},
+		["name", "full_and_final_statement"],
 		order_by="creation desc",
 	)
-	if not name:
-		return
-	if doc.docstatus == 0:
-		state = "Draft"
-	elif doc.docstatus == 2:
-		state = "Cancelled"
-	else:
-		state = doc.status
-	linked = frappe.db.get_value("Resignation", name, "full_and_final_statement")
-	if state == "Cancelled" and linked and linked != doc.name:
-		return  # an older statement being cancelled must not unlink a newer one
-	frappe.db.set_value(
-		"Resignation",
-		name,
-		{"full_and_final_statement": doc.name, "fnf_status": state},
-		update_modified=False,
-	)
+	for row in candidates:
+		if not row.full_and_final_statement or row.full_and_final_statement == doc.name:
+			if doc.docstatus == 2 and row.full_and_final_statement != doc.name:
+				return  # a cancelled statement that was never linked links nothing
+			state = {0: "Draft", 2: "Cancelled"}.get(doc.docstatus, doc.status)
+			frappe.db.set_value(
+				"Resignation",
+				row.name,
+				{"full_and_final_statement": doc.name, "fnf_status": state},
+				update_modified=False,
+			)
+			return
 
 
 # relieving
@@ -256,19 +277,25 @@ def mark_relieved(name: str) -> dict:
 	if open_tasks:
 		frappe.throw(_("Clearance is not complete: {0}.").format(", ".join(open_tasks)))
 	warnings = _relieve_warnings(doc)
+	# through the document, so ERPNext's own checks run (for example people still reporting to them)
+	employee = frappe.get_doc("Employee", doc.employee)
+	employee.status = "Left"
+	employee.relieving_date = doc.lwd
+	employee.save(ignore_permissions=True)
 	doc.status = "Relieved"
 	doc.flags.notify = (
 		[flow._employee_user(doc)],
 		_("You have been relieved from service. Thank you for your contribution."),
 	)
 	out = flow._run(doc, _("Relieved."))
-	frappe.db.set_value("Employee", doc.employee, {"status": "Left", "relieving_date": doc.lwd})
 	out["warnings"] = warnings
 	return out
 
 
 def _relieve_warnings(doc) -> list[str]:
 	warnings = []
+	if not _tasks(doc):
+		warnings.append(_("No clearance activities were recorded for this employee."))
 	fnf = (
 		frappe.db.get_value(
 			"Full and Final Statement", doc.full_and_final_statement, ["docstatus", "status"], as_dict=True

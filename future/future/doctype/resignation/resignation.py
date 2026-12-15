@@ -19,6 +19,12 @@ FLOW_FIELDS = (
 
 
 class Resignation(Document):
+	def onload(self):
+		# the statement is paid by HRMS without an event: show its live state (display only, not saved)
+		from future.hr.resignation.exit import fnf_status_of
+
+		self.fnf_status = fnf_status_of(self) or self.fnf_status
+
 	def validate(self):
 		self.validate_dates()
 		if not self.is_new():
