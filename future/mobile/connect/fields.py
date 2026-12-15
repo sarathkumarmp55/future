@@ -54,6 +54,15 @@ def _chain_fields(insert_after: str, with_approver: bool = False, with_rejected:
 
 
 CONNECT_FIELDS = {
+	"Department": [
+		{
+			"fieldname": "custom_hod",
+			"label": "HOD",
+			"fieldtype": "Link",
+			"options": "Employee",
+			"insert_after": "parent_department",
+		},
+	],
 	"Employee": [
 		{
 			"fieldname": "custom_hr_admin",

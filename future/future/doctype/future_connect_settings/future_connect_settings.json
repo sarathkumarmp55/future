@@ -41,7 +41,11 @@
   "it_contact_name",
   "it_contact_phone",
   "it_contact_email",
-  "support_email"
+  "support_email",
+  "section_5",
+  "team_hr_sees_all",
+  "notify_applicant_on_next_level",
+  "team_leave_lookahead_days"
  ],
  "fields": [
   {
@@ -243,6 +247,29 @@
    "fieldname": "support_email",
    "fieldtype": "Data",
    "label": "Support Email"
+  },
+  {
+   "fieldname": "section_5",
+   "fieldtype": "Section Break",
+   "label": "My Team"
+  },
+  {
+   "fieldname": "team_hr_sees_all",
+   "fieldtype": "Check",
+   "label": "HR Managers see all employees in My Team",
+   "default": "1"
+  },
+  {
+   "fieldname": "notify_applicant_on_next_level",
+   "fieldtype": "Check",
+   "label": "Notify applicant when a request moves to the next approval level",
+   "default": "1"
+  },
+  {
+   "fieldname": "team_leave_lookahead_days",
+   "fieldtype": "Int",
+   "label": "Team Leave Look-ahead (days)",
+   "default": "7"
   }
  ],
  "modified": "2026-12-13 13:00:00.000000",
