@@ -369,16 +369,25 @@ def _review_range(
 				last_out and last_out < ends - timedelta(minutes=cint(shift.early_exit_grace_period))
 			)
 			row["hours_met"] = bool(hours is not None and hours >= (ends - begins).total_seconds() / 3600)
-			row["missing"] = len(inside) == 1 and now >= ends
-		else:
-			row["missing"] = None
+		# a single punch is missing once the whole window for the day has passed; "today" is never missing
+		row["missing"] = len(inside) == 1 and now >= end
 		out[(employee, day)] = row
+	# a holiday, week off or leave day is not a working day, so a lone punch there is not "missing"
+	by_day: dict[date, list[str]] = {}
+	for (employee, day), row in out.items():
+		if row["missing"]:
+			by_day.setdefault(day, []).append(employee)
+	for day, candidates in by_day.items():
+		for employee, status in today_status(candidates, day).items():
+			if status in ("holiday", "week_off", "on_leave", "half_day_leave"):
+				out[(employee, day)]["missing"] = False
 	return out
 
 
 def review_day(employees: list[str], day: date, now: datetime | None = None) -> dict[str, dict]:
 	"""Punch review of each employee for [day]: first in / last out, worked hours and shift flags. The
-	flags are None for employees without a shift. A day with a single punch is "missing" once its shift
+	shift flags (late, early, hours_met) are None for employees without a shift. A working day with a single
+	punch is "missing" once its window has passed (never today; not on holidays or leave days)
 	has ended; [now] defaults to the current time."""
 	reviews = _review_range(employees, [day], now)
 	return {employee: reviews[(employee, day)] for employee in employees}
@@ -418,9 +427,49 @@ def attendance(date: str, start: int = 0, page_length: int = 30) -> list[dict]:
 	]
 
 
-def _leave_days(employees: list[str], first: date, last: date) -> Counter:
-	days: Counter = Counter()
-	for row in frappe.get_all(
+def _holiday_dates(employees: list[str], first: date, last: date) -> dict[str, set[date]]:
+	"""employee -> holiday and week-off dates within [first, last]; batched like _holiday_lists."""
+	company_of = dict(
+		frappe.get_all(
+			"Employee", filters={"name": ("in", employees)}, fields=["name", "company"], as_list=True
+		)
+	)
+	assignments = get_holiday_list_assignments([*employees, *set(company_of.values())])
+	list_days: dict[tuple[str, date], None] = {}
+	for employee in employees:
+		company = company_of.get(employee)
+		for i in range((last - first).days + 1):
+			day = add_days(first, i)
+			assignment = resolve_holiday_list_assignment(
+				assignments.get(employee, []), assignments.get(company, []), day
+			)
+			if assignment:
+				list_days[(employee, day)] = assignment.holiday_list
+	lists = set(list_days.values())
+	listed = (
+		{
+			(row.parent, getdate(row.holiday_date))
+			for row in frappe.get_all(
+				"Holiday",
+				filters={"parent": ("in", list(lists)), "holiday_date": ("between", [first, last])},
+				fields=["parent", "holiday_date"],
+			)
+		}
+		if lists
+		else set()
+	)
+	out: dict[str, set[date]] = {}
+	for (employee, day), holiday_list in list_days.items():
+		if (holiday_list, day) in listed:
+			out.setdefault(employee, set()).add(day)
+	return out
+
+
+def _leave_days(employees: list[str], first: date, last: date) -> dict[str, float]:
+	"""Approved leave days per employee within [first, last], counted per date the way HRMS does: holidays
+	and week offs are skipped unless the Leave Type includes them, a half day counts 0.5 and overlapping
+	leaves count a date once."""
+	rows = frappe.get_all(
 		"Leave Application",
 		filters={
 			"employee": ("in", employees),
@@ -429,14 +478,31 @@ def _leave_days(employees: list[str], first: date, last: date) -> Counter:
 			"from_date": ("<=", last),
 			"to_date": (">=", first),
 		},
-		fields=["employee", "from_date", "to_date", "half_day", "half_day_date"],
-	):
+		fields=["employee", "leave_type", "from_date", "to_date", "half_day", "half_day_date"],
+	)
+	if not rows:
+		return {}
+	include_holiday = dict(
+		frappe.get_all(
+			"Leave Type",
+			filters={"name": ("in", list({row.leave_type for row in rows}))},
+			fields=["name", "include_holiday"],
+			as_list=True,
+		)
+	)
+	needs_lookup = sorted({row.employee for row in rows if not cint(include_holiday.get(row.leave_type))})
+	holidays = _holiday_dates(needs_lookup, first, last) if needs_lookup else {}
+	dated: dict[str, dict[date, float]] = {}
+	for row in rows:
+		skip = set() if cint(include_holiday.get(row.leave_type)) else holidays.get(row.employee, set())
+		half = getdate(row.half_day_date) if cint(row.half_day) and row.half_day_date else None
+		mine = dated.setdefault(row.employee, {})
 		begin, finish = max(getdate(row.from_date), first), min(getdate(row.to_date), last)
-		count = (finish - begin).days + 1
-		if cint(row.half_day) and row.half_day_date and first <= getdate(row.half_day_date) <= last:
-			count -= 0.5
-		days[row.employee] += count
-	return days
+		for i in range((finish - begin).days + 1):
+			day = add_days(begin, i)
+			if day not in skip:
+				mine[day] = max(mine.get(day, 0), 0.5 if day == half else 1)
+	return {employee: sum(days.values()) for employee, days in dated.items()}
 
 
 @connect_api(methods=["GET"])
@@ -451,7 +517,7 @@ def attendance_month(month: str, start: int = 0, page_length: int = 30) -> list[
 	rows = _page(team_of(frappe.session.user), start, page_length)
 	names = [row.name for row in rows]
 	reviews = _review_range(names, days) if names else {}
-	leave = _leave_days(names, first, last) if names else Counter()
+	leave = _leave_days(names, first, last) if names else {}
 	totals = {name: Counter() for name in names}
 	for (employee, _day), review in reviews.items():
 		counts = totals[employee]
@@ -468,7 +534,7 @@ def attendance_month(month: str, start: int = 0, page_length: int = 30) -> list[
 			"late": totals[row.name]["late"],
 			"early": totals[row.name]["early"],
 			"missing": totals[row.name]["missing"],
-			"leave_days": leave[row.name],
+			"leave_days": leave.get(row.name, 0),
 		}
 		for row in rows
 	]
