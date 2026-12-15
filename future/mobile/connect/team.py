@@ -5,12 +5,14 @@ the HOD of their department (or of a department below it). HR Managers see every
 Future Connect Settings.team_hr_sees_all is on. Left employees and the user themself are never members.
 """
 
+import re
+from bisect import bisect_left
 from collections import Counter
-from datetime import date
+from datetime import date, datetime, timedelta
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, getdate, nowdate
+from frappe.utils import add_days, cint, get_last_day, getdate, now_datetime, nowdate
 from hrms.utils.holiday_list import (
 	get_holiday_list_assignments,
 	resolve_holiday_list_assignment,
@@ -238,6 +240,235 @@ def members(search: str = "", department: str = "", start: int = 0, page_length:
 			"department": row.department,
 			"image_url": community.image_url(row.name, row.image),
 			"today_status": statuses[row.name],
+		}
+		for row in rows
+	]
+
+
+def _stamp(day: date, offset) -> datetime:
+	"""[day] at a time-of-day offset (a timedelta as Frappe returns Time fields)."""
+	return datetime.combine(day, datetime.min.time()) + (offset or timedelta())
+
+
+def _shift_types(names: set[str]) -> dict[str, frappe._dict]:
+	if not names:
+		return {}
+	rows = frappe.get_all(
+		"Shift Type",
+		filters={"name": ("in", list(names))},
+		fields=[
+			"name",
+			"start_time",
+			"end_time",
+			"late_entry_grace_period",
+			"early_exit_grace_period",
+			"begin_check_in_before_shift_start_time",
+			"allow_check_out_after_shift_end_time",
+		],
+	)
+	return {row.name: row for row in rows}
+
+
+def _shift_resolver(employees: list[str], first: date, last: date):
+	"""resolve(employee, day) -> Shift Type name or None: the active Shift Assignment covering the day
+	(latest start wins), else Employee.default_shift. Two queries for the whole set of employees."""
+	assignments: dict[str, list] = {}
+	for row in frappe.get_all(
+		"Shift Assignment",
+		filters={
+			"employee": ("in", employees),
+			"docstatus": 1,
+			"status": "Active",
+			"start_date": ("<=", last),
+		},
+		fields=["employee", "shift_type", "start_date", "end_date"],
+		order_by="start_date asc",
+	):
+		if not row.end_date or getdate(row.end_date) >= first:
+			assignments.setdefault(row.employee, []).append(row)
+	defaults = dict(
+		frappe.get_all(
+			"Employee", filters={"name": ("in", employees)}, fields=["name", "default_shift"], as_list=True
+		)
+	)
+
+	def resolve(employee: str, day: date) -> str | None:
+		chosen = None
+		for row in assignments.get(employee, ()):
+			if getdate(row.start_date) <= day and (not row.end_date or getdate(row.end_date) >= day):
+				chosen = row.shift_type
+		return chosen or defaults.get(employee) or None
+
+	return resolve
+
+
+def _window(day: date, shift) -> tuple[datetime, datetime]:
+	"""Where a day's punches are looked for: the calendar day, or for a night shift (one that ends
+	at or before it starts) from before the shift start until after the next morning's end."""
+	if shift and shift.end_time <= shift.start_time:
+		return (
+			_stamp(day, shift.start_time)
+			- timedelta(minutes=cint(shift.begin_check_in_before_shift_start_time)),
+			_stamp(add_days(day, 1), shift.end_time)
+			+ timedelta(minutes=cint(shift.allow_check_out_after_shift_end_time)),
+		)
+	return _stamp(day, None), _stamp(add_days(day, 1), None)
+
+
+def _review_range(
+	employees: list[str], days: list[date], now: datetime | None = None
+) -> dict[tuple[str, date], dict]:
+	"""Punch review for every (employee, day). Four batch queries: shift assignments, default shifts,
+	shift types and check-ins."""
+	if not employees or not days:
+		return {}
+	now = now or now_datetime()
+	first, last = min(days), max(days)
+	resolve = _shift_resolver(employees, first, last)
+	shift_of = {(e, d): resolve(e, d) for e in employees for d in days}
+	shifts = _shift_types({s for s in shift_of.values() if s})
+	punches: dict[str, list[datetime]] = {}
+	for row in frappe.get_all(
+		"Employee Checkin",
+		filters={
+			"employee": ("in", employees),
+			"time": ("between", [add_days(first, -1), add_days(last, 2)]),
+		},
+		fields=["employee", "time"],
+		order_by="time asc",
+	):
+		punches.setdefault(row.employee, []).append(row.time)
+
+	out = {}
+	for (employee, day), shift_name in shift_of.items():
+		shift = shifts.get(shift_name)
+		start, end = _window(day, shift)
+		times = punches.get(employee, [])
+		inside = times[bisect_left(times, start) : bisect_left(times, end)]
+		first_in = inside[0] if inside else None
+		last_out = inside[-1] if len(inside) > 1 else None
+		hours = round((last_out - first_in).total_seconds() / 3600, 2) if last_out else None
+		row = {
+			"first_in": first_in.strftime("%H:%M") if first_in else None,
+			"last_out": last_out.strftime("%H:%M") if last_out else None,
+			"hours": hours,
+			"hours_met": None,
+			"late": None,
+			"early": None,
+			"missing": None,
+			"shift": shift.name if shift else None,
+		}
+		if shift:
+			begins, ends = _stamp(day, shift.start_time), _stamp(day, shift.end_time)
+			if ends <= begins:
+				ends += timedelta(days=1)
+			row["late"] = bool(
+				first_in and first_in > begins + timedelta(minutes=cint(shift.late_entry_grace_period))
+			)
+			row["early"] = bool(
+				last_out and last_out < ends - timedelta(minutes=cint(shift.early_exit_grace_period))
+			)
+			row["hours_met"] = bool(hours is not None and hours >= (ends - begins).total_seconds() / 3600)
+			row["missing"] = len(inside) == 1 and now >= ends
+		else:
+			row["missing"] = None
+		out[(employee, day)] = row
+	return out
+
+
+def review_day(employees: list[str], day: date, now: datetime | None = None) -> dict[str, dict]:
+	"""Punch review of each employee for [day]: first in / last out, worked hours and shift flags. The
+	flags are None for employees without a shift. A day with a single punch is "missing" once its shift
+	has ended; [now] defaults to the current time."""
+	reviews = _review_range(employees, [day], now)
+	return {employee: reviews[(employee, day)] for employee in employees}
+
+
+def _page(team: list[str], start, page_length) -> list[frappe._dict]:
+	start = max(cint(start), 0)
+	page_length = min(max(cint(page_length), 1), MAX_PAGE_LENGTH)
+	if not team:
+		return []
+	return frappe.get_all(
+		"Employee",
+		filters={"name": ("in", team)},
+		fields=["name", "employee_name"],
+		order_by="employee_name asc, name asc",
+		offset=start,
+		limit=page_length,
+	)
+
+
+@connect_api(methods=["GET"])
+def attendance(date: str, start: int = 0, page_length: int = 30) -> list[dict]:
+	"""A page of the team with each member's punches, shift flags and status on [date]."""
+	day = getdate(date)
+	rows = _page(team_of(frappe.session.user), start, page_length)
+	names = [row.name for row in rows]
+	statuses = today_status(names, day)
+	reviews = review_day(names, day)
+	return [
+		{
+			"employee": row.name,
+			"name": row.employee_name,
+			"today_status": statuses[row.name],
+			**reviews[row.name],
+		}
+		for row in rows
+	]
+
+
+def _leave_days(employees: list[str], first: date, last: date) -> Counter:
+	days: Counter = Counter()
+	for row in frappe.get_all(
+		"Leave Application",
+		filters={
+			"employee": ("in", employees),
+			"docstatus": 1,
+			"status": "Approved",
+			"from_date": ("<=", last),
+			"to_date": (">=", first),
+		},
+		fields=["employee", "from_date", "to_date", "half_day", "half_day_date"],
+	):
+		begin, finish = max(getdate(row.from_date), first), min(getdate(row.to_date), last)
+		count = (finish - begin).days + 1
+		if cint(row.half_day) and row.half_day_date and first <= getdate(row.half_day_date) <= last:
+			count -= 0.5
+		days[row.employee] += count
+	return days
+
+
+@connect_api(methods=["GET"])
+def attendance_month(month: str, start: int = 0, page_length: int = 30) -> list[dict]:
+	"""A page of the team with each member's month counts: present days (punched in and out), late,
+	early, missing-punch days and approved leave days. [month] is "YYYY-MM"."""
+	if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month or ""):
+		frappe.throw(_("Month must look like YYYY-MM."))
+	first = getdate(f"{month}-01")
+	last = get_last_day(first)
+	days = [add_days(first, i) for i in range((last - first).days + 1)]
+	rows = _page(team_of(frappe.session.user), start, page_length)
+	names = [row.name for row in rows]
+	reviews = _review_range(names, days) if names else {}
+	leave = _leave_days(names, first, last) if names else Counter()
+	totals = {name: Counter() for name in names}
+	for (employee, _day), review in reviews.items():
+		counts = totals[employee]
+		if review["first_in"] and not review["missing"]:
+			counts["present"] += 1
+		counts["late"] += bool(review["late"])
+		counts["early"] += bool(review["early"])
+		counts["missing"] += bool(review["missing"])
+	return [
+		{
+			"employee": row.name,
+			"name": row.employee_name,
+			"present": totals[row.name]["present"],
+			"late": totals[row.name]["late"],
+			"early": totals[row.name]["early"],
+			"missing": totals[row.name]["missing"],
+			"leave_days": leave[row.name],
 		}
 		for row in rows
 	]
