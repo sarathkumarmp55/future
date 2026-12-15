@@ -66,6 +66,8 @@ def get(kind: str, name: str) -> dict:
 	user = frappe.session.user
 	if not doc or not (user == employee_user or kind.can_decide(user, doc)):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	if user == employee_user and not kind.employee_detail:
+		frappe.throw(_("Open your resignation from Me → Resignation."), frappe.PermissionError)
 	result = kind.detail(doc, is_own=user == employee_user)
 	result["withdraw_removes"] = kind.withdraw_removes
 	result["progress"] = progress.steps(doc, kind.doctype)

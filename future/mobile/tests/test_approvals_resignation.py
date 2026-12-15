@@ -42,7 +42,7 @@ class TestApprovalsResignation(ResignationTestCase):
 		self.assertEqual(row["title"], "Personal reasons")
 		self.assertEqual(row["from_date"], str(self.doc.resignation_date))
 		self.assertEqual(row["to_date"], str(self.doc.proposed_lwd))
-		self.assertEqual(row["status"], "Under Review")
+		self.assertEqual(row["status"], "Open")
 		self.assertEqual(approvals.counts()["resignation"], 1)
 		frappe.set_user(self.hod_user)  # the RM goes first
 		self.assertEqual(approvals.list("resignation"), [])
@@ -136,6 +136,22 @@ class TestApprovalsResignation(ResignationTestCase):
 		frappe.set_user(self.emp_user)
 		self.assertEqual(requests.mine("resignation"), [])
 		self.assertEqual(requests.mine("resignation", status="Open"), [])
+
+	def test_employee_requests_get_refused(self):
+		self._sent()
+		frappe.set_user(self.emp_user)
+		with self.assertRaises(frappe.PermissionError) as ctx:
+			requests.get("resignation", self.name)
+		self.assertIn("Open your resignation from Me", str(ctx.exception))
+		frappe.set_user(self.rm_user)
+		self.assertEqual(requests.get("resignation", self.name)["kind"], "resignation")
+
+	def test_queue_row_status_matches_detail(self):
+		self._sent()
+		frappe.set_user(self.rm_user)
+		self.assertEqual(
+			approvals.list("resignation")[0]["status"], approvals.get("resignation", self.name)["status"]
+		)
 
 	def test_withdraw_never_offered(self):
 		kind = get_kind("resignation")

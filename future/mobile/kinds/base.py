@@ -66,6 +66,8 @@ class Kind:
 	decision_labels: dict = DECISION_LABELS
 	# False: the kind is not the employee's own request (requests.mine lists nothing of it).
 	in_my_requests: bool = True
+	# False: requests.get refuses the applicant (their own view of it is a Connect endpoint).
+	employee_detail: bool = True
 
 	# --- reading
 

@@ -42,6 +42,7 @@ class ResignationKind(Kind):
 	decide_ptype = "read"
 	decision_labels = DECISION_LABELS
 	in_my_requests = False
+	employee_detail = False
 	self_decision_message = DECIDE_OWN_REQUEST
 	fields = (
 		*QUEUE_FIELDS,
@@ -188,7 +189,7 @@ class ResignationKind(Kind):
 			"title": (row.reason or "")[:TITLE_LENGTH],
 			"from_date": date_str(row.resignation_date),
 			"to_date": date_str(row.proposed_lwd),
-			"status": row.status,
+			"status": self.status(row),
 		}
 
 	def self_decision_blocked(self, doc, decision: str) -> bool:

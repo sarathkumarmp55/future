@@ -226,7 +226,8 @@ def act(kind: str, name: str, decision: str, reason: str = "", expected_modified
 def _act_directly(kind, row, decision: str, reason: str) -> None:
 	"""No workflow: "approve" or "reject", applied through the approval chain (connect.chain.decide:
 	a request in the chain moves to its next level or gets its final decision; any other request
-	gets the kind's decision, as before) with the approver's own submit permission."""
+	gets the kind's decision, as before) with the approver's own permission of the kind's
+	`decide_ptype` ("submit" unless the kind says otherwise, e.g. a resignation is decided with read)."""
 	if decision not in DECISIONS:
 		frappe.throw(_("Unsupported decision."))
 	if decision == "reject" and not reason:
