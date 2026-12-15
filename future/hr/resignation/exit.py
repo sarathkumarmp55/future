@@ -219,7 +219,9 @@ def create_fnf(name: str) -> dict:
 	fnf.employee = doc.employee
 	fnf.company = doc.company
 	fnf.transaction_date = doc.lwd
-	return fnf.as_dict()
+	out = fnf.as_dict()
+	out["__islocal"] = 1
+	return out
 
 
 def fnf_status_of(doc) -> str | None:

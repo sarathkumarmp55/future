@@ -5,13 +5,14 @@ const GROUP = __("Actions");
 frappe.ui.form.on("Resignation", {
 	refresh(frm) {
 		if (frm.is_new()) return;
-		frappe
-			.xcall("future.hr.resignation.desk.form_state", { name: frm.doc.name })
-			.then((state) => {
-				frm.__state = state;
-				render_clearance(frm, state.clearance_tasks || []);
-				add_actions(frm, state);
-			});
+		const token = (frm.__rsg_token = frappe.utils.get_random(8));
+		const name = frm.doc.name;
+		frappe.xcall("future.hr.resignation.desk.form_state", { name }).then((state) => {
+			if (frm.__rsg_token !== token || frm.doc.name !== name) return; // a newer refresh won
+			frm.toggle_display("clearance_html", !!state.can_hr);
+			render_clearance(frm, state.clearance_tasks || []);
+			add_actions(frm, state);
+		});
 	},
 });
 
@@ -65,34 +66,73 @@ function add_actions(frm, state) {
 }
 
 function request_clarification(frm) {
-	frappe.prompt(
-		[{ fieldname: "question", label: __("Question"), fieldtype: "Small Text", reqd: 1 }],
-		(v) => call(frm, FLOW + "request_clarification", { question: v.question }),
-		__("Request Clarification"),
-		__("Send")
-	);
+	const d = new frappe.ui.Dialog({
+		title: __("Request Clarification"),
+		fields: [{ fieldname: "question", label: __("Question"), fieldtype: "Small Text", reqd: 1 }],
+		primary_action_label: __("Send"),
+		primary_action: (v) => call(frm, FLOW + "request_clarification", { question: v.question }, () => d.hide()),
+	});
+	d.show();
 }
 
 function reject(frm) {
-	frappe.prompt(
-		[{ fieldname: "hr_remark", label: __("HR Remark"), fieldtype: "Small Text", reqd: 1 }],
-		(v) => call(frm, FLOW + "reject", { hr_remark: v.hr_remark }),
-		__("Reject Resignation"),
-		__("Reject")
-	);
+	const d = new frappe.ui.Dialog({
+		title: __("Reject Resignation"),
+		fields: [{ fieldname: "hr_remark", label: __("HR Remark"), fieldtype: "Small Text", reqd: 1 }],
+		primary_action_label: __("Reject"),
+		primary_action: (v) => call(frm, FLOW + "reject", { hr_remark: v.hr_remark }, () => d.hide()),
+	});
+	d.show();
+}
+
+// Notice days and LWD edit each other. `last` holds the value each field is known to have, so an
+// onchange that only echoes a value we set (or a default) is ignored and never counts as a user edit.
+function link_notice(d, base, state) {
+	const put = (field, value) => {
+		state.last[field] = value;
+		d.set_value(field, value);
+	};
+	const user_changed = (field) => {
+		const value = d.get_value(field);
+		if (value === state.last[field] || (value == null && state.last[field] == null)) return false;
+		state.last[field] = value;
+		return true;
+	};
+	const untick_waive = (days) => {
+		if (d.fields_dict.waive && days > 0 && state.last.waive) put("waive", 0);
+	};
+	return {
+		notice_days() {
+			if (!user_changed("notice_days")) return;
+			const days = cint(d.get_value("notice_days"));
+			state.edited = "notice_days";
+			put("lwd", frappe.datetime.add_days(base, days));
+			untick_waive(days);
+		},
+		lwd() {
+			if (!user_changed("lwd") || !d.get_value("lwd")) return;
+			const days = frappe.datetime.get_diff(d.get_value("lwd"), base);
+			state.edited = "lwd";
+			put("notice_days", days);
+			untick_waive(days);
+		},
+		waive() {
+			if (!user_changed("waive") || !d.get_value("waive")) return;
+			state.edited = "lwd";
+			put("notice_days", 0);
+			put("lwd", base);
+		},
+	};
 }
 
 function approve(frm, preview) {
 	preview = preview || {};
 	const base = frm.doc.resignation_date;
-	let edited = null; // "lwd" or "notice_days": the field the user touched last
-	let busy = false;
-	const set_both = (d, days, lwd) => {
-		busy = true;
-		d.set_value("notice_days", days);
-		d.set_value("lwd", lwd);
-		busy = false;
+	const state = {
+		edited: null,
+		last: { notice_days: preview.notice_days, lwd: preview.lwd, waive: 0 },
 	};
+	let on;
 	const d = new frappe.ui.Dialog({
 		title: __("Approve Resignation"),
 		fields: [
@@ -108,58 +148,34 @@ function approve(frm, preview) {
 				label: __("Notice Days"),
 				fieldtype: "Int",
 				default: preview.notice_days,
-				onchange() {
-					if (busy) return;
-					edited = "notice_days";
-					const days = cint(d.get_value("notice_days"));
-					busy = true;
-					d.set_value("lwd", frappe.datetime.add_days(base, days));
-					busy = false;
-				},
+				onchange: () => on.notice_days(),
 			},
 			{
 				fieldname: "lwd",
 				label: __("Last Working Day"),
 				fieldtype: "Date",
 				default: preview.lwd,
-				onchange() {
-					if (busy) return;
-					const lwd = d.get_value("lwd");
-					if (!lwd) return;
-					edited = "lwd";
-					busy = true;
-					d.set_value("notice_days", frappe.datetime.get_diff(lwd, base));
-					busy = false;
-				},
+				onchange: () => on.lwd(),
 			},
-			{
-				fieldname: "waive",
-				label: __("Waive Notice"),
-				fieldtype: "Check",
-				onchange() {
-					if (busy || !d.get_value("waive")) return;
-					edited = "lwd";
-					set_both(d, 0, base);
-				},
-			},
+			{ fieldname: "waive", label: __("Waive Notice"), fieldtype: "Check", onchange: () => on.waive() },
 			{ fieldname: "hr_remark", label: __("HR Remark"), fieldtype: "Small Text" },
 		],
 		primary_action_label: __("Approve"),
 		primary_action(v) {
 			const args = { waive: v.waive ? 1 : 0, hr_remark: v.hr_remark || "" };
-			if (edited === "lwd") args.lwd = v.lwd;
-			else if (edited === "notice_days") args.notice_days = v.notice_days;
-			d.hide();
-			call(frm, FLOW + "approve", args);
+			if (state.edited === "lwd") args.lwd = v.lwd;
+			else if (state.edited === "notice_days") args.notice_days = v.notice_days;
+			call(frm, FLOW + "approve", args, () => d.hide());
 		},
 	});
+	on = link_notice(d, base, state);
 	d.show();
 }
 
 function update_lwd(frm) {
 	const base = frm.doc.resignation_date;
-	let edited = null;
-	let busy = false;
+	const state = { edited: null, last: { notice_days: frm.doc.notice_days, lwd: frm.doc.lwd } };
+	let on;
 	const d = new frappe.ui.Dialog({
 		title: __("Update Last Working Day"),
 		fields: [
@@ -168,52 +184,47 @@ function update_lwd(frm) {
 				label: __("Notice Days"),
 				fieldtype: "Int",
 				default: frm.doc.notice_days,
-				onchange() {
-					if (busy) return;
-					edited = "notice_days";
-					busy = true;
-					d.set_value("lwd", frappe.datetime.add_days(base, cint(d.get_value("notice_days"))));
-					busy = false;
-				},
+				onchange: () => on.notice_days(),
 			},
 			{
 				fieldname: "lwd",
 				label: __("Last Working Day"),
 				fieldtype: "Date",
 				default: frm.doc.lwd,
-				onchange() {
-					if (busy || !d.get_value("lwd")) return;
-					edited = "lwd";
-					busy = true;
-					d.set_value("notice_days", frappe.datetime.get_diff(d.get_value("lwd"), base));
-					busy = false;
-				},
+				onchange: () => on.lwd(),
 			},
 		],
 		primary_action_label: __("Update"),
 		primary_action(v) {
-			if (!edited) {
+			if (!state.edited) {
 				d.hide();
 				return;
 			}
-			const args = edited === "lwd" ? { lwd: v.lwd } : { notice_days: v.notice_days };
-			d.hide();
-			call(frm, FLOW + "update_lwd", args);
+			const args = state.edited === "lwd" ? { lwd: v.lwd } : { notice_days: v.notice_days };
+			call(frm, FLOW + "update_lwd", args, () => d.hide());
 		},
 	});
+	on = link_notice(d, base, state);
 	d.show();
 }
 
 function create_fnf(frm) {
 	frappe.call({ method: EXIT + "create_fnf", args: { name: frm.doc.name }, freeze: true }).then((r) => {
-		const doc = frappe.model.sync(r.message)[0];
+		// a fresh local doc with the server's values, so it is new and unsaved
+		const doc = frappe.model.get_new_doc("Full and Final Statement");
+		["employee", "company", "transaction_date"].forEach((f) => {
+			if (r.message[f]) doc[f] = r.message[f];
+		});
+		frappe.model.sync(doc);
 		frappe.set_route("Form", "Full and Final Statement", doc.name);
 	});
 }
 
 function mark_relieved(frm) {
 	frappe.confirm(
-		__("Mark {0} as relieved? The employee will be set to Left.", [frm.doc.employee_name || frm.doc.employee]),
+		__("Mark {0} as relieved? The employee will be set to Left.", [
+			frappe.utils.escape_html(frm.doc.employee_name || frm.doc.employee),
+		]),
 		() =>
 			call(frm, EXIT + "mark_relieved", {}, (out) => {
 				const warnings = (out && out.warnings) || [];
@@ -236,7 +247,7 @@ function render_clearance(frm, tasks) {
 	const field = frm.fields_dict.clearance_html;
 	if (!field) return;
 	if (!tasks.length) {
-		field.$wrapper.html(`<p class="text-muted">${__("No clearance activities yet.")}</p>`);
+		field.$wrapper.empty();
 		return;
 	}
 	const esc = frappe.utils.escape_html;

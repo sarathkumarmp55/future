@@ -305,7 +305,8 @@ class TestResignationExit(ResignationTestCase):
 		data = rexit.create_fnf(name)
 		frappe.set_user("Administrator")
 		self.assertEqual(data["doctype"], "Full and Final Statement")
-		self.assertFalse(data.get("__islocal") and data.get("name") and not data["name"].startswith("new-"))
+		self.assertTrue(data.get("__islocal"))
+		self.assertFalse(data.get("name") and not data["name"].startswith("new-"))
 		return frappe.get_doc(data)
 
 	def _settle(self, fnf):
