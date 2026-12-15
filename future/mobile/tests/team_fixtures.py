@@ -49,6 +49,7 @@ def dump(out_dir: str) -> list[str]:
 		written["requests.mine"] = requests.mine("leave", status="Open")
 		name = next(r["name"] for r in written["requests.mine"])
 		written["requests.get"] = requests.get("leave", name)
+		written["requests.get.chain"] = _chained_rejection(seed)
 	finally:
 		frappe.set_user("Administrator")
 		if created:
@@ -75,3 +76,43 @@ def _remove_leave(name: str) -> None:
 	):
 		frappe.db.delete(doctype, {field: name})
 	frappe.db.delete("Leave Application", name)
+
+
+CHAIN_FIELDS = ("custom_hr_admin", "custom_team_lead", "reports_to")
+FIXTURE_USERS = ("fixture.admin@alnoor.test", "fixture.lead@alnoor.test")
+
+
+def _chained_rejection(seed: dict) -> dict:
+	"""requests.get of a 3-level chained leave: level 1 approved, level 2 rejected with a reason.
+	Temporary users, chain fields and request; all removed / restored afterwards."""
+	from future.mobile.tests.test_approvals import _ensure_user
+	from future.mobile.tests.test_leave import _free_week
+
+	admin, lead = FIXTURE_USERS
+	employee = seed["employee"]
+	original = frappe.db.get_value("Employee", employee, CHAIN_FIELDS, as_dict=True)
+	name = None
+	frappe.set_user("Administrator")
+	try:
+		_ensure_user(admin, "Aisha", ["Employee"])
+		_ensure_user(lead, "Lateef", ["Employee"])
+		frappe.db.set_value(
+			"Employee",
+			employee,
+			{"custom_hr_admin": admin, "custom_team_lead": lead, "reports_to": seed["manager"]},
+		)
+		frappe.set_user(seed["employee_user"])
+		day = str(add_days(_free_week(seed), 2))
+		name = leave.apply("Annual Leave", day, day, reason="Family visit")["name"]
+		for user, decision, reason in ((admin, "approve", ""), (lead, "reject", "Peak season")):
+			frappe.set_user(user)
+			approvals.act("leave", name, decision, reason=reason)
+		frappe.set_user(seed["employee_user"])
+		return requests.get("leave", name)
+	finally:
+		frappe.set_user("Administrator")
+		if name:
+			_remove_leave(name)
+		frappe.db.set_value("Employee", employee, dict(original))
+		for user in FIXTURE_USERS:
+			frappe.delete_doc("User", user, force=1, ignore_permissions=True)

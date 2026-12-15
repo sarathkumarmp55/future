@@ -356,7 +356,7 @@ def decide(doc, decision: str, reason: str = "") -> None:
 
 	chain = levels(full.employee)
 	level = min(max(level_of(full), 1), max(len(chain), 1))
-	trail = _trail_with(full, level, user, decision, chain)
+	trail = _trail_with(full, level, user, decision, chain, reason)
 
 	if decision == "Approve" and level < len(chain):
 		_move_to_level(full, level + 1, chain, trail, reason)
@@ -395,7 +395,7 @@ def _is_open(doc) -> bool:
 	return not cint(doc.get(CLR_REJECTED_FIELD))
 
 
-def _trail_with(doc, level: int, user: str, decision: str, chain) -> str:
+def _trail_with(doc, level: int, user: str, decision: str, chain, reason: str = "") -> str:
 	try:
 		trail = json.loads(doc.get(TRAIL_FIELD) or "[]")
 	except ValueError:
@@ -408,6 +408,8 @@ def _trail_with(doc, level: int, user: str, decision: str, chain) -> str:
 		"decision": decision,
 		"at": now_datetime().strftime("%Y-%m-%d %H:%M:%S"),
 	}
+	if reason:
+		entry["reason"] = reason
 	current = doc.get(approver_field(doc.doctype))
 	if current and current != user:
 		entry["on_behalf_of"] = current
@@ -575,9 +577,9 @@ def repoint_open_requests(employee: str) -> dict[str, list[str]]:
 					result["moved"].append(name)
 	if result["failed"]:
 		frappe.msgprint(
-			_(
-				"These requests could not be moved to the employee's current approvers: {0}. See the Error Log."
-			).format(", ".join(result["failed"])),
+			_("These requests could not be moved to the employee's current approvers: {0}. See the Error Log.").format(
+				", ".join(result["failed"])
+			),
 			indicator="orange",
 		)
 	return result

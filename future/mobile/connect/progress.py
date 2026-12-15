@@ -116,14 +116,21 @@ def steps(doc, doctype: str) -> list[dict]:
 		kind = kind_for_doctype(doctype)
 		decided = STATUS_BY_REQUEST.get(kind.status(row)) if kind else None
 		status = "current" if is_open else decided or "waiting"
-		remark = _rejection_reason(row, doctype) if status == "rejected" else None
+		remark = _rejection_reason(row, doctype, None) if status == "rejected" else None
 		return [_step(1, _(SINGLE_LABEL), _name(user, cache), status, None, remark)]
 	trail = _trail(_value(row, doctype, chain.TRAIL_FIELD))
 	prefetch_names([user for user, _label in levels], cache)
 	result = []
+	kind = kind_for_doctype(doctype)
+	# rejected outside the chain (desk), no trail entry says so: the current level is the one
+	rejected_at = None
+	if kind and kind.status(row) == "Rejected" and not any(t.get("decision") == "Reject" for t in trail):
+		rejected_at = level
 	for index, (user, label) in enumerate(levels, start=1):
 		entry = next((t for t in reversed(trail) if cint(t.get("level")) == index), None)
 		status = STATUS_BY_DECISION.get(entry.get("decision")) if entry else None
+		if rejected_at and not status and index == rejected_at:
+			status = "rejected"
 		if not status:
 			if is_open and index == level:
 				status = "current"
@@ -131,7 +138,7 @@ def steps(doc, doctype: str) -> list[dict]:
 				status = "approved"
 			else:
 				status = "waiting"
-		remark = _rejection_reason(row, doctype) if status == "rejected" else None
+		remark = _rejection_reason(row, doctype, entry) if status == "rejected" else None
 		result.append(
 			_step(index, _(label), _name(user, cache), status, entry.get("at") if entry else None, remark)
 		)
@@ -150,17 +157,17 @@ def _trail(value) -> list[dict]:
 	return [t for t in trail if isinstance(t, dict)] if isinstance(trail, list) else []
 
 
-def _rejection_reason(row, doctype: str) -> str | None:
-	"""The rejecting approver's reason: the latest Comment (not Info) on the request."""
+def _rejection_reason(row, doctype: str, entry: dict | None) -> str | None:
+	"""The rejecting approver's reason: stored in the trail entry; for an older entry without one,
+	the first Comment at or after the rejection (never a later person's comment)."""
+	if entry and entry.get("reason"):
+		return entry["reason"]
 	if not row.get("name"):
 		return None
-	content = frappe.get_all(
-		"Comment",
-		filters={"reference_doctype": doctype, "reference_name": row.get("name"), "comment_type": "Comment"},
-		fields=["content"],
-		order_by="creation desc",
-		limit=1,
-	)
+	filters = {"reference_doctype": doctype, "reference_name": row.get("name"), "comment_type": "Comment"}
+	if entry and entry.get("at"):
+		filters["creation"] = (">=", entry["at"])
+	content = frappe.get_all("Comment", filters=filters, fields=["content"], order_by="creation asc", limit=1)
 	return (frappe.utils.strip_html(content[0].content or "").strip() or None) if content else None
 
 
@@ -178,13 +185,21 @@ def notify_applicant(doc, level: int, levels) -> None:
 	message = _("Approved by {0} ({1}); now with {2} ({3}).").format(
 		_name(done_user, cache), _(done_label), _name(next_user, cache), _(next_label)
 	)
-	frappe.get_doc(
-		{
-			"doctype": "PWA Notification",
-			"from_user": frappe.session.user,
-			"to_user": to_user,
-			"message": message,
-			"reference_document_type": doc.doctype,
-			"reference_document_name": doc.name,
-		}
-	).insert(ignore_permissions=True)
+	try:
+		frappe.get_doc(
+			{
+				"doctype": "PWA Notification",
+				"from_user": frappe.session.user,
+				"to_user": to_user,
+				"message": message,
+				"reference_document_type": doc.doctype,
+				"reference_document_name": doc.name,
+			}
+		).insert(ignore_permissions=True)
+	except Exception:  # noqa: BLE001
+		# the applicant's note never fails the approval
+		frappe.log_error(
+			title=f"Future Connect: could not notify the applicant of {doc.doctype} {doc.name}",
+			reference_doctype=doc.doctype,
+			reference_name=doc.name,
+		)

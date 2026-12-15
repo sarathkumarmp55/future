@@ -45,9 +45,10 @@ def mine(
 	kind.prefetch_summaries(rows)
 	cache: dict = {}
 	field = progress.approver_field(kind.doctype)
-	progress.prefetch_names(
-		[*(u for u, _label in chain.levels(employee)), *(r.get(field) for r in rows if field)], cache
-	)
+	users = [r.get(field) for r in rows if field]
+	if kind.doctype in chain.APPROVER_FIELDS:
+		users += [user for user, _label in chain.levels(employee)]
+	progress.prefetch_names(users, cache)
 	return [{**kind.summary(r), "pending_with": progress.pending_with(r, kind.doctype, cache)} for r in rows]
 
 

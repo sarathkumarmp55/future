@@ -20,12 +20,7 @@ from future.mobile.connect.gate import pending_policies
 
 SLIDER_MAX = 10
 UPDATES_PREVIEW_MAX = 3
-BALANCE_CODES = {
-	"cl_leave_type": "CL",
-	"sl_leave_type": "SL",
-	"el_leave_type": "EL",
-	"comp_off_leave_type": "COFF",
-}
+BALANCE_CODES = {"cl_leave_type": "CL", "sl_leave_type": "SL", "el_leave_type": "EL", "comp_off_leave_type": "COFF"}
 
 
 @connect_api(methods=["GET"])

@@ -2,6 +2,7 @@
 and the bootstrap's team_size. Levels are fatma's HR Admin and Team Lead (test users, deleted
 afterwards) and her Reporting Manager (the seed manager)."""
 
+import json
 from unittest.mock import patch
 
 import frappe
@@ -143,7 +144,8 @@ class TestConnectProgress(RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual((steps[0]["label"], steps[0]["status"]), ("Approver", "current"))
 		pending = progress.pending_with(doc, "Leave Application")
 		self.assertEqual((pending["label"], pending["level"], pending["of"]), ("Approver", 1, 1))
-		self.assertEqual(pending["name"], self._full_name(doc.leave_approver) if doc.leave_approver else "")
+		self.assertTrue(doc.leave_approver)
+		self.assertEqual(pending["name"], self._full_name(doc.leave_approver))
 
 	def test_mine_rows_have_pending_with(self):
 		name = self._apply()
@@ -197,3 +199,47 @@ class TestConnectProgress(RestoreConnectSettings, IntegrationTestCase):
 		frappe.set_user("Administrator")
 		self.assertGreaterEqual(manager_size, 1)
 		self.assertEqual(employee_size, 0)
+
+	def test_remark_is_the_rejection_reason_not_a_later_comment(self):
+		name = self._apply()
+		self._act(ADMIN, name)
+		self._act(LEAD, name, "reject", "X")
+		frappe.get_doc("Leave Application", name).add_comment("Comment", "Y")
+		steps = progress.steps(frappe.get_doc("Leave Application", name), "Leave Application")
+		self.assertEqual(steps[1]["remark"], "X")
+
+	def test_remark_of_an_older_entry_is_the_first_comment_after_it(self):
+		name = self._apply()
+		self._act(ADMIN, name)
+		self._act(LEAD, name, "reject", "X")
+		trail = json.loads(frappe.db.get_value("Leave Application", name, chain.TRAIL_FIELD))
+		for entry in trail:
+			entry.pop("reason", None)  # a trail written before reasons were kept
+		frappe.db.set_value("Leave Application", name, chain.TRAIL_FIELD, json.dumps(trail))
+		frappe.get_doc("Leave Application", name).add_comment("Comment", "Y")
+		steps = progress.steps(frappe.get_doc("Leave Application", name), "Leave Application")
+		self.assertEqual(steps[1]["remark"], "X")
+
+	def test_rejected_outside_the_chain_marks_the_current_level(self):
+		name = self._apply()
+		self._act(ADMIN, name)
+		frappe.db.set_value("Leave Application", name, "status", "Rejected")
+		doc = frappe.get_doc("Leave Application", name)
+		steps = progress.steps(doc, "Leave Application")
+		self.assertEqual([s["status"] for s in steps], ["approved", "rejected", "waiting"])
+		self.assertIsNone(progress.pending_with(doc, "Leave Application"))
+
+	def test_failed_applicant_note_does_not_fail_the_approval(self):
+		name = self._apply()
+		real = frappe.get_doc
+
+		def failing(*args, **kwargs):
+			doc = real(*args, **kwargs)
+			values = args[0] if args and isinstance(args[0], dict) else {}
+			if values.get("doctype") == "PWA Notification" and values.get("to_user") == EMPLOYEE_USER:
+				doc.insert = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("push down"))
+			return doc
+
+		with patch.object(frappe, "get_doc", side_effect=failing):
+			self._act(ADMIN, name)
+		self.assertEqual(frappe.db.get_value("Leave Application", name, chain.LEVEL_FIELD), 2)
