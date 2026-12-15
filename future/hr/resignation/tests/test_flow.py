@@ -1,0 +1,259 @@
+import frappe
+from frappe.utils import add_days, getdate
+
+from future.hr.resignation import flow
+from future.hr.resignation.tests.utils import ResignationTestCase
+
+
+class TestResignationFlow(ResignationTestCase):
+	def _status(self, name):
+		return frappe.db.get_value("Resignation", name, "status")
+
+	def _as(self, user):
+		frappe.set_user(user)
+
+	def _to_under_review(self, doc):
+		self._as(self.hr_user)
+		flow.start_review(doc.name)
+
+	def _to_pending_approval(self, doc):
+		self._to_under_review(doc)
+		flow.send_for_recommendation(doc.name)
+		flow.recommend(doc.name, self.rm_user, "approve", "")
+		flow.recommend(doc.name, self.hod_user, "approve", "")
+
+	def test_full_path_to_approved(self):
+		doc = self._chain()
+		self.assertEqual(self._status(doc.name), "Submitted")
+		self._as(self.hr_user)
+		flow.start_review(doc.name)
+		self.assertEqual(self._status(doc.name), "Under Review")
+		flow.send_for_recommendation(doc.name)
+		self.assertIn("recommendation", " ".join(self._notes(self.rm_user, doc.name)))
+		out = flow.recommend(doc.name, self.rm_user, "approve", "")
+		self.assertEqual(out["rm_recommendation"], "Recommended")
+		self.assertEqual(self._status(doc.name), "Under Review")
+		self.assertTrue(self._notes(self.hod_user, doc.name))
+		out = flow.recommend(doc.name, self.hod_user, "approve", "fine")
+		self.assertEqual(out["status"], "Pending Approval")
+		self.assertTrue(self._notes(self.hr_manager, doc.name))
+		self._as(self.hr_manager)
+		out = flow.approve(doc.name)
+		self.assertEqual(out["status"], "Approved")
+		expected = add_days(doc.resignation_date, 30)
+		self.assertEqual(getdate(out["lwd"]), getdate(expected))
+		self.assertEqual(out["notice_days"], 30)
+		self.assertEqual(out["decided_by"], self.hr_manager)
+		self.assertEqual(
+			getdate(frappe.db.get_value("Employee", self.emp, "relieving_date")), getdate(expected)
+		)
+		self.assertEqual(frappe.db.get_value("Employee", self.emp, "notice_number_of_days"), 30)
+		self.assertEqual(frappe.db.get_value("Employee", self.emp, "reason_for_leaving"), "Personal reasons")
+		self.assertEqual(frappe.db.get_value("Employee", self.emp, "status"), "Active")
+		self.assertIn(
+			"Your resignation is approved. Notice: 30 days. Last working day:",
+			" ".join(self._notes(self.emp_user, doc.name)),
+		)
+
+	def test_not_recommended_needs_remark(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		flow.send_for_recommendation(doc.name)
+		with self.assertRaises(frappe.ValidationError):
+			flow.recommend(doc.name, self.rm_user, "reject", "")
+		out = flow.recommend(doc.name, self.rm_user, "reject", "Needs a handover plan")
+		self.assertEqual(out["rm_recommendation"], "Not Recommended")
+
+	def test_wrong_recommender_refused(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		flow.send_for_recommendation(doc.name)
+		with self.assertRaises(frappe.PermissionError):
+			flow.recommend(doc.name, self.hod_user, "approve", "")
+		with self.assertRaises(frappe.PermissionError):
+			flow.recommend(doc.name, self.emp_user, "approve", "")
+
+	def test_both_skipped_goes_to_pending_approval(self):
+		self.hr_manager = self._user("Hrmgr", ("HR Manager",))
+		self.hr_user = self._user("Hruser", ("HR User",))
+		emp = self._emp("Alone", self._user("Alone"))
+		doc = self._resignation(emp)
+		self.assertEqual((doc.rm_recommendation, doc.hod_recommendation), ("Skipped", "Skipped"))
+		self._to_under_review(doc)
+		out = flow.send_for_recommendation(doc.name)
+		self.assertEqual(out["status"], "Pending Approval")
+		self.assertTrue(self._notes(self.hr_manager, doc.name))
+
+	def test_recommender_without_user_skipped(self):
+		self.hr_manager = self._user("Hrmgr", ("HR Manager",))
+		self.hr_user = self._user("Hruser", ("HR User",))
+		rm = self._emp("Nouser")
+		emp = self._emp("Staff", self._user("Staff"), reports_to=rm)
+		doc = self._resignation(emp)
+		self.assertTrue(
+			frappe.db.exists(
+				"Comment",
+				{
+					"reference_doctype": "Resignation",
+					"reference_name": doc.name,
+					"content": ("like", "%Reporting manager has no user account%"),
+				},
+			)
+		)
+		self._to_under_review(doc)
+		out = flow.send_for_recommendation(doc.name)
+		self.assertEqual(out["status"], "Pending Approval")
+		notes = " ".join(self._notes(self.hr_manager, doc.name))
+		self.assertIn("Reporting manager has no user account", notes)
+
+	def test_clarification_roundtrip(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		out = flow.request_clarification(doc.name, "Why now?")
+		self.assertEqual(out["status"], "Under Review")
+		self.assertEqual(len(out["clarifications"]), 1)
+		self.assertTrue(self._notes(self.emp_user, doc.name))
+		row = out["clarifications"][0]["name"]
+		before = len(self._notes(self.hr_user, doc.name))
+		self._as(self.emp_user)
+		out = flow.answer_clarification(doc.name, row, "Family move")
+		self.assertEqual(out["clarifications"][0]["answer"], "Family move")
+		self.assertEqual(out["status"], "Under Review")
+		self.assertGreater(len(self._notes(self.hr_user, doc.name)), before)
+
+	def test_only_employee_answers_clarification(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		row = flow.request_clarification(doc.name, "Why now?")["clarifications"][0]["name"]
+		for user in (self.rm_user, self.hr_user):
+			self._as(user)
+			with self.assertRaises(frappe.PermissionError):
+				flow.answer_clarification(doc.name, row, "x")
+		self._as(self.emp_user)
+		flow.answer_clarification(doc.name, row, "ok")
+		with self.assertRaises(frappe.ValidationError):
+			flow.answer_clarification(doc.name, row, "again")
+
+	def test_hr_user_cannot_approve(self):
+		doc = self._chain()
+		self._to_pending_approval(doc)
+		self._as(self.hr_user)
+		with self.assertRaises(frappe.PermissionError):
+			flow.approve(doc.name)
+		with self.assertRaises(frappe.PermissionError):
+			flow.reject(doc.name, "no")
+
+	def test_approve_with_lwd_sets_notice(self):
+		doc = self._chain()
+		self._to_pending_approval(doc)
+		self._as(self.hr_manager)
+		lwd = add_days(doc.resignation_date, 45)
+		out = flow.approve(doc.name, lwd=lwd, notice_days=10)
+		self.assertEqual(out["notice_days"], 45)
+		self.assertEqual(getdate(out["lwd"]), getdate(lwd))
+		self.assertEqual(out["policy_notice_days"], 30)
+
+	def test_approve_with_notice_days_sets_lwd(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		self._as(self.hr_manager)
+		out = flow.approve(doc.name, notice_days=15)
+		self.assertEqual(getdate(out["lwd"]), getdate(add_days(doc.resignation_date, 15)))
+
+	def test_preview_notice(self):
+		doc = self._chain()
+		out = flow.preview_notice(doc.name)
+		self.assertEqual(out["policy_notice_days"], 30)
+		self.assertEqual(getdate(out["lwd"]), getdate(add_days(doc.resignation_date, 30)))
+		self.assertEqual(self._status(doc.name), "Submitted")
+
+	def test_waive_notice(self):
+		doc = self._chain()
+		self._to_pending_approval(doc)
+		self._as(self.hr_manager)
+		out = flow.approve(doc.name, waive=1)
+		self.assertEqual(out["status"], "Approved")
+		self.assertEqual(out["notice_days"], 0)
+		self.assertEqual(getdate(out["lwd"]), getdate(doc.resignation_date))
+
+	def test_reject_needs_remark_and_notifies(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		self._as(self.hr_manager)
+		with self.assertRaises(frappe.ValidationError):
+			flow.reject(doc.name, "")
+		out = flow.reject(doc.name, "Critical project")
+		self.assertEqual(out["status"], "Rejected")
+		self.assertTrue(self._notes(self.emp_user, doc.name))
+		with self.assertRaises(frappe.ValidationError):
+			flow.approve(doc.name)
+
+	def test_update_lwd_resyncs_employee(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		self._as(self.hr_manager)
+		flow.approve(doc.name)
+		lwd = add_days(doc.resignation_date, 20)
+		out = flow.update_lwd(doc.name, lwd=lwd)
+		self.assertEqual(out["notice_days"], 20)
+		self.assertEqual(getdate(frappe.db.get_value("Employee", self.emp, "relieving_date")), getdate(lwd))
+		self.assertEqual(frappe.db.get_value("Employee", self.emp, "notice_number_of_days"), 20)
+		out = flow.update_lwd(doc.name, notice_days=25)
+		self.assertEqual(getdate(out["lwd"]), getdate(add_days(doc.resignation_date, 25)))
+
+	def test_update_lwd_before_resignation_refused(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		self._as(self.hr_manager)
+		flow.approve(doc.name)
+		with self.assertRaises(frappe.ValidationError):
+			flow.update_lwd(doc.name, lwd=add_days(doc.resignation_date, -1))
+		self._as(self.hr_user)
+		with self.assertRaises(frappe.PermissionError):
+			flow.update_lwd(doc.name, lwd=add_days(doc.resignation_date, 10))
+
+	def test_employee_sees_only_own(self):
+		doc = self._chain()
+		other_user = self._user("Other")
+		self._emp("Other", other_user)
+		self._as(other_user)
+		self.assertNotIn(doc.name, frappe.get_list("Resignation", pluck="name"))
+		self._as(self.emp_user)
+		self.assertIn(doc.name, frappe.get_list("Resignation", pluck="name"))
+
+	def test_rm_sees_assigned(self):
+		doc = self._chain()
+		for user in (self.rm_user, self.hod_user, self.hr_user):
+			self._as(user)
+			self.assertIn(doc.name, frappe.get_list("Resignation", pluck="name"))
+			self.assertTrue(frappe.has_permission("Resignation", "read", doc.name, user=user))
+
+	def test_outsider_has_no_permission(self):
+		doc = self._chain()
+		other_user = self._user("Outsider")
+		self._emp("Outsider", other_user)
+		self.assertFalse(frappe.has_permission("Resignation", "read", doc.name, user=other_user))
+		self.assertTrue(frappe.has_permission("Resignation", "read", doc.name, user=self.emp_user))
+
+	def test_notification_never_contains_rm_remark(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		flow.send_for_recommendation(doc.name)
+		flow.recommend(doc.name, self.rm_user, "reject", "SECRETRM remark")
+		flow.recommend(doc.name, self.hod_user, "approve", "SECRETHOD remark")
+		self._as(self.hr_manager)
+		flow.approve(doc.name, hr_remark="Looks fine")
+		names = [doc.name]
+		notes = frappe.get_all(
+			"PWA Notification", {"reference_document_name": ("in", names)}, pluck="message"
+		)
+		self.assertTrue(notes)
+		for message in notes:
+			self.assertNotIn("SECRET", message)
+		comments = frappe.get_all(
+			"Comment",
+			{"reference_doctype": "Resignation", "reference_name": doc.name},
+			pluck="content",
+		)
+		for content in comments:
+			self.assertNotIn("SECRET", content or "")

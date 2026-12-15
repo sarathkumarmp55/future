@@ -30,7 +30,8 @@
    "reqd": 1,
    "in_standard_filter": 1,
    "search_index": 1,
-   "label": "Employee"
+   "label": "Employee",
+   "ignore_user_permissions": 1
   },
   {
    "fieldname": "employee_name",
@@ -46,7 +47,8 @@
    "options": "Department",
    "fetch_from": "employee.department",
    "read_only": 1,
-   "label": "Department"
+   "label": "Department",
+   "ignore_user_permissions": 1
   },
   {
    "fieldname": "designation",
@@ -54,7 +56,8 @@
    "options": "Designation",
    "fetch_from": "employee.designation",
    "read_only": 1,
-   "label": "Designation"
+   "label": "Designation",
+   "ignore_user_permissions": 1
   },
   {
    "fieldname": "company",
@@ -62,7 +65,8 @@
    "options": "Company",
    "fetch_from": "employee.company",
    "read_only": 1,
-   "label": "Company"
+   "label": "Company",
+   "ignore_user_permissions": 1
   },
   {
    "fieldname": "column_break_emp",
@@ -74,7 +78,8 @@
    "options": "Employee",
    "fetch_from": "employee.reports_to",
    "read_only": 1,
-   "label": "Reports To"
+   "label": "Reports To",
+   "ignore_user_permissions": 1
   },
   {
    "fieldname": "date_of_joining",
@@ -137,7 +142,8 @@
    "options": "User",
    "read_only": 1,
    "label": "Reporting Manager User",
-   "permlevel": 1
+   "permlevel": 1,
+   "ignore_user_permissions": 1
   },
   {
    "fieldname": "rm_recommendation",
@@ -171,7 +177,8 @@
    "options": "User",
    "read_only": 1,
    "label": "HOD User",
-   "permlevel": 1
+   "permlevel": 1,
+   "ignore_user_permissions": 1
   },
   {
    "fieldname": "hod_recommendation",
@@ -246,7 +253,8 @@
    "fieldtype": "Link",
    "options": "User",
    "read_only": 1,
-   "label": "Decided By"
+   "label": "Decided By",
+   "ignore_user_permissions": 1
   },
   {
    "fieldname": "decided_at",

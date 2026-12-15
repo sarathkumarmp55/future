@@ -251,6 +251,7 @@ permission_query_conditions = {
     "Salary Slip Timesheet": _SLIP_CHILD_CONDITIONS,
     "Salary Slip Loan": _SLIP_CHILD_CONDITIONS,
     "PWA Notification": "future.mobile.notifications.permissions.pwa_notification_query",
+    "Resignation": "future.hr.resignation.permissions.query_conditions",
 }
 
 has_permission = {
@@ -267,6 +268,7 @@ has_permission = {
     "Salary Slip": "future.mobile.utils.payslip_access.has_permission",
     "PWA Notification": "future.mobile.notifications.permissions.pwa_notification_has_permission",
     "HR Policy": "future.future.doctype.hr_policy.hr_policy.has_permission",
+    "Resignation": "future.hr.resignation.permissions.has_permission",
 }
 
 scheduler_events = {
