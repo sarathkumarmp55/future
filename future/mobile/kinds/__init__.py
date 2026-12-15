@@ -6,12 +6,14 @@ from frappe import _
 from future.mobile.kinds.advance import AdvanceKind
 from future.mobile.kinds.attendance import AttendanceKind
 from future.mobile.kinds.base import Kind
+from future.mobile.kinds.compoff import CompOffKind
 from future.mobile.kinds.expense import ExpenseKind
 from future.mobile.kinds.leave import LeaveKind
 from future.mobile.kinds.shift import ShiftKind
 
 KINDS: dict[str, Kind] = {
-	kind.key: kind for kind in (LeaveKind(), AttendanceKind(), ShiftKind(), ExpenseKind(), AdvanceKind())
+	kind.key: kind
+	for kind in (LeaveKind(), AttendanceKind(), CompOffKind(), ShiftKind(), ExpenseKind(), AdvanceKind())
 }
 
 

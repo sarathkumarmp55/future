@@ -232,7 +232,7 @@ class TestQueueLimitsAndCounts(ApprovalTestCase):
 		frappe.set_user(HR_USER)
 		with patch.object(attendance_kind, "QUEUE_LIMIT", 1):
 			self.assertEqual([r["name"] for r in approvals.list(kind="attendance")], [newer])
-			self.assertEqual(approvals.counts(), {"attendance": 2})
+			self.assertEqual(approvals.counts(), {"attendance": 2, "compoff": 0})
 		self.assertEqual([r["name"] for r in approvals.list(kind="attendance")], [newer, older])
 		self.assertEqual(attendance_kind.QUEUE_LIMIT, 100)
 

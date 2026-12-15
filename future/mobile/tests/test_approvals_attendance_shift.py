@@ -184,7 +184,7 @@ class TestAttendanceApprovals(ApprovalTestCase):
 				"days": None,
 			},
 		)
-		self.assertEqual(approvals.counts(), {"attendance": 1})
+		self.assertEqual(approvals.counts(), {"attendance": 1, "compoff": 0})
 		frappe.set_user(MANAGER_USER)  # a leave, shift and expense approver, not HR
 		self.assertEqual(approvals.counts(), {"leave": 0, "shift": 0, "expense": 0})
 		with self.assertRaises(frappe.PermissionError):
@@ -201,7 +201,7 @@ class TestAttendanceApprovals(ApprovalTestCase):
 		# attendance segment from approvals_counts.
 		self.assertIs(data["is_approver"], False)
 		self.assertEqual(data["approvals_count"], 0)  # Plan 2: the leave queue only
-		self.assertEqual(data["approvals_counts"], {"attendance": 1})
+		self.assertEqual(data["approvals_counts"], {"attendance": 1, "compoff": 0})
 		self.assertEqual(data["approvals_total"], 1)
 
 	def test_get_offers_decisions_and_day_notes(self):
@@ -273,7 +273,7 @@ class TestAttendanceApprovals(ApprovalTestCase):
 		)
 		self.assertEqual(frappe.db.get_value(ATTENDANCE, name, ["docstatus", "hr_api_rejected"]), (0, 1))
 		self.assertEqual(approvals.list(kind="attendance"), [])
-		self.assertEqual(approvals.counts(), {"attendance": 0})
+		self.assertEqual(approvals.counts(), {"attendance": 0, "compoff": 0})
 		self.assertEqual(approvals.get("attendance", name)["actions"], [])
 		with self.assertRaisesRegex(frappe.ValidationError, NOT_OPEN):
 			approvals.act("attendance", name, "approve")
@@ -348,7 +348,7 @@ class TestAttendanceApprovals(ApprovalTestCase):
 		self._restrict_hr_to_own_employee()
 		frappe.set_user(HR_USER)
 		self.assertEqual(approvals.list(kind="attendance"), [])
-		self.assertEqual(approvals.counts(), {"attendance": 0})
+		self.assertEqual(approvals.counts(), {"attendance": 0, "compoff": 0})
 		for call in (
 			lambda: approvals.get("attendance", name),
 			lambda: approvals.act("attendance", name, "approve"),
@@ -872,7 +872,7 @@ class TestApprovalWorkflows(ApprovalTestCase):
 			{"name": name, "status": "Rejected", "docstatus": 0},
 		)
 		self.assertEqual(approvals.list(kind="attendance"), [])
-		self.assertEqual(approvals.counts(), {"attendance": 0})
+		self.assertEqual(approvals.counts(), {"attendance": 0, "compoff": 0})
 		self.assertEqual(approvals.get("attendance", name)["actions"], [])
 		with self.assertRaisesRegex(frappe.ValidationError, NOT_OPEN):
 			approvals.act("attendance", name, "Approve")
