@@ -9,11 +9,20 @@ from future.mobile.kinds.base import Kind
 from future.mobile.kinds.compoff import CompOffKind
 from future.mobile.kinds.expense import ExpenseKind
 from future.mobile.kinds.leave import LeaveKind
+from future.mobile.kinds.resignation import ResignationKind
 from future.mobile.kinds.shift import ShiftKind
 
 KINDS: dict[str, Kind] = {
 	kind.key: kind
-	for kind in (LeaveKind(), AttendanceKind(), CompOffKind(), ShiftKind(), ExpenseKind(), AdvanceKind())
+	for kind in (
+		LeaveKind(),
+		AttendanceKind(),
+		CompOffKind(),
+		ShiftKind(),
+		ExpenseKind(),
+		AdvanceKind(),
+		ResignationKind(),
+	)
 }
 
 

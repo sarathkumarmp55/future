@@ -59,6 +59,13 @@ class Kind:
 	fields: tuple[str, ...] = ()  # what `load` reads: enough for detail, access and decisions
 	summary_fields: tuple[str, ...] = ()  # what requests.mine reads for `summary`
 	summary_order_by: str = "creation desc"
+	# The permission frappe must grant the decider on a request outside a workflow (approvals.act
+	# and action_details); most kinds are decided by submitting.
+	decide_ptype: str = "submit"
+	# The decisions without a workflow and their button labels (translated when the detail is built).
+	decision_labels: dict = DECISION_LABELS
+	# False: the kind is not the employee's own request (requests.mine lists nothing of it).
+	in_my_requests: bool = True
 
 	# --- reading
 
@@ -221,11 +228,11 @@ class Kind:
 				):
 					details.append({"action": t.action, "label": _(t.action), "is_rejection": rejection})
 			return details
-		if not frappe_allows(self.doctype, doc.name, "submit"):
+		if not frappe_allows(self.doctype, doc.name, self.decide_ptype):
 			return []
 		blocked = self._blocked_decisions(doc)
 		return [
-			{"action": d, "label": _(DECISION_LABELS[d]), "is_rejection": d == "reject"}
+			{"action": d, "label": _(self.decision_labels[d]), "is_rejection": d == "reject"}
 			for d in DECISIONS
 			if not blocked[d]
 		]

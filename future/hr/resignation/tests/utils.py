@@ -168,17 +168,21 @@ class ResignationTestCase(IntegrationTestCase):
 		doc.insert(ignore_permissions=True)
 		return doc
 
-	def _chain(self):
-		"""An employee with an RM and an HOD, each with a user, plus an HR manager and an HR user."""
+	def _org(self):
+		"""An employee with an RM and an HOD, each with a user, plus an HR manager and an HR user; no resignation."""
 		self.hr_manager = self._user("Hrmgr", ("HR Manager",))
 		self.hr_user = self._user("Hruser", ("HR User",))
 		self.rm_user = self._user("Rm")
 		self.hod_user = self._user("Hod")
 		self.emp_user = self._user("Staff")
-		rm = self._emp("Rm", self.rm_user)
-		hod = self._emp("Hod", self.hod_user)
-		dept = self._dept("Chain", hod=hod)
-		self.emp = self._emp("Staff", self.emp_user, reports_to=rm, department=dept)
+		self.rm_emp = self._emp("Rm", self.rm_user)
+		self.hod_emp = self._emp("Hod", self.hod_user)
+		dept = self._dept("Chain", hod=self.hod_emp)
+		self.emp = self._emp("Staff", self.emp_user, reports_to=self.rm_emp, department=dept)
+
+	def _chain(self):
+		"""_org plus the employee's resignation."""
+		self._org()
 		return self._resignation(self.emp)
 
 	def _notes(self, user, name):

@@ -27,6 +27,8 @@ def mine(
 	pending_with: {name, label, level, of} | None (None unless open)}."""
 	kind = get_kind(kind)
 	employee = get_session_employee()
+	if not kind.in_my_requests:
+		return []
 	filters, or_filters = {"employee": employee}, None
 	if status:
 		if status not in STATUSES:

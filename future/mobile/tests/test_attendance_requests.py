@@ -147,7 +147,10 @@ class TestAttendanceRequests(IntegrationTestCase):
 	# --- registry
 
 	def test_registry(self):
-		self.assertEqual(list(KINDS), ["leave", "attendance", "shift", "expense", "advance"])
+		self.assertEqual(
+			list(KINDS),
+			["leave", "attendance", "compoff", "shift", "expense", "advance", "resignation"],
+		)
 		kind = get_kind("attendance")
 		self.assertEqual((kind.key, kind.doctype), ("attendance", DOCTYPE))
 		self.assertIs(kind.withdraw_removes, True)

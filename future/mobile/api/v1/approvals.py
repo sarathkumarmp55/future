@@ -232,7 +232,7 @@ def _act_directly(kind, row, decision: str, reason: str) -> None:
 	if decision == "reject" and not reason:
 		frappe.throw(_("Please give a reason for rejecting."))
 	_check_open(kind, row)
-	if not frappe_allows(kind.doctype, row.name, "submit"):
+	if not frappe_allows(kind.doctype, row.name, kind.decide_ptype):
 		_deny_frappe_permission()
 	_check_self_decision(kind, row, decision)
 	chain.decide(frappe._dict(row, doctype=kind.doctype), decision, reason)
