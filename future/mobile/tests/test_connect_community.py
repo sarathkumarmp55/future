@@ -49,6 +49,13 @@ class TestConnectCommunity(seed.RestoreConnectSettings, IntegrationTestCase):
 			for e in (self.fatma, self.salim)
 		}
 		self.saved = {k: frappe.db.get_single_value(SETTINGS, k) for k in SETTING_KEYS}
+		# Celebrations read every Active employee on the site; other employees' real dates (seed HR,
+		# leftovers from other suites, demo data) must not leak into the frozen day's lists.
+		only_ours = {self.fatma, self.salim}
+		active = community._active
+		patcher = patch.object(community, "_active", lambda: [r for r in active() if r.name in only_ours])
+		patcher.start()
+		self.addCleanup(patcher.stop)
 		self._quiet()
 		frappe.db.delete("Institution Update")
 		frappe.db.delete("Connect Course")
