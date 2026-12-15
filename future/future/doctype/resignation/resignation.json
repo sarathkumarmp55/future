@@ -268,6 +268,11 @@
    "label": "Exit"
   },
   {
+   "fieldname": "clearance_html",
+   "fieldtype": "HTML",
+   "label": "Clearance Tasks"
+  },
+  {
    "fieldname": "employee_separation",
    "fieldtype": "Link",
    "options": "Employee Separation",
@@ -357,6 +362,7 @@
   "decided_by",
   "decided_at",
   "section_exit",
+  "clearance_html",
   "employee_separation",
   "exit_interview",
   "full_and_final_statement",
