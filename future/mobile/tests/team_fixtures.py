@@ -27,7 +27,12 @@ def dump(out_dir: str) -> list[str]:
 	month = get_first_day(today).strftime("%Y-%m")
 	created = None
 	written = {}
+	punches: list[str] = []
+	team_leave = None
 	try:
+		frappe.set_user("Administrator")
+		punches = _temp_punches(seed["employee"], today)
+		team_leave = _temp_team_leave(seed["employee"], today)
 		frappe.set_user(manager)
 		written["team.summary"] = team.summary()
 		written["team.members"] = team.members()
@@ -54,6 +59,10 @@ def dump(out_dir: str) -> list[str]:
 		frappe.set_user("Administrator")
 		if created:
 			_remove_leave(created)
+		if team_leave:
+			_remove_leave(team_leave)
+		for name in punches:
+			frappe.db.delete("Employee Checkin", name)
 		frappe.db.commit()
 	paths = []
 	for key, value in written.items():
@@ -63,6 +72,55 @@ def dump(out_dir: str) -> list[str]:
 			f.write("\n")
 		paths.append(path)
 	return paths
+
+
+def _temp_punches(employee: str, today) -> list[str]:
+	"""Today's IN and OUT punches for the team member, 09:10 and 17:30: the seed shift is 08:00-17:00,
+	so the day is late. Returns the check-in names, deleted by the caller."""
+	names = []
+	for time, log_type in (("09:10:00", "IN"), ("17:30:00", "OUT")):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Employee Checkin",
+				"employee": employee,
+				"time": f"{today} {time}",
+				"log_type": log_type,
+			}
+		)
+		doc.flags.ignore_validate = True  # no geolocation on a fixture punch
+		doc.insert(ignore_permissions=True)
+		names.append(doc.name)
+	return names
+
+
+def _temp_team_leave(employee: str, today) -> str | None:
+	"""A submitted, approved one-day Casual Leave inside the look-ahead window, so team.leave has an
+	on_leave row. Tries each day of the window until one is accepted; None if none is. Removed by the
+	caller with _remove_leave."""
+	leave_type = frappe.db.get_single_value("Future Connect Settings", "cl_leave_type")
+	if not leave_type:
+		return None
+	for offset in range(1, 8):
+		day = str(add_days(today, offset))
+		doc = frappe.get_doc(
+			{
+				"doctype": "Leave Application",
+				"employee": employee,
+				"leave_type": leave_type,
+				"from_date": day,
+				"to_date": day,
+				"status": "Approved",
+				"description": "Fixture team leave",
+			}
+		)
+		try:
+			doc.insert(ignore_permissions=True)
+			doc.submit()
+		except frappe.ValidationError:
+			frappe.db.rollback()
+			continue
+		return doc.name
+	return None
 
 
 def _remove_leave(name: str) -> None:

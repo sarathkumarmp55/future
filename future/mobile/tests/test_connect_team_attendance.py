@@ -132,7 +132,7 @@ class TestConnectTeamAttendance(seed.RestoreConnectSettings, IntegrationTestCase
 		_punch(e, f"{DAY} 09:05:00")
 		_punch(e, f"{DAY} 17:05:00", "OUT")
 		r = self._review(e)
-		self.assertEqual((r["first_in"], r["last_out"]), ("09:05", "17:05"))
+		self.assertEqual((r["first_in"], r["last_out"]), (f"{DAY} 09:05:00", f"{DAY} 17:05:00"))
 		self.assertEqual(r["hours"], 8.0)
 		self.assertIs(r["late"], False)
 		self.assertIs(r["early"], False)
@@ -239,7 +239,7 @@ class TestConnectTeamAttendance(seed.RestoreConnectSettings, IntegrationTestCase
 		r = self._review(e)
 		for key in ("late", "early", "hours_met", "shift"):
 			self.assertIsNone(r[key], key)
-		self.assertEqual((r["first_in"], r["last_out"]), ("09:30", "18:00"))
+		self.assertEqual((r["first_in"], r["last_out"]), (f"{DAY} 09:30:00", f"{DAY} 18:00:00"))
 
 	def test_default_shift_used_without_assignment(self):
 		e = self._emp("DefShift", shift=None, default_shift=DAY_SHIFT)
@@ -254,7 +254,7 @@ class TestConnectTeamAttendance(seed.RestoreConnectSettings, IntegrationTestCase
 		self.assertIs(r["missing"], False)
 		self.assertIs(r["late"], False)
 		self.assertIs(r["early"], False)
-		self.assertEqual((r["first_in"], r["last_out"]), ("21:58", "06:02"))
+		self.assertEqual((r["first_in"], r["last_out"]), (f"{DAY} 21:58:00", f"{NEXT} 06:02:00"))
 
 	def test_attendance_lists_members_without_punch(self):
 		e = self._emp("NoPunch")

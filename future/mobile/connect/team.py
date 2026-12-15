@@ -359,8 +359,8 @@ def _review_range(
 		last_out = inside[-1] if len(inside) > 1 else None
 		hours = round((last_out - first_in).total_seconds() / 3600, 2) if last_out else None
 		row = {
-			"first_in": first_in.strftime("%H:%M") if first_in else None,
-			"last_out": last_out.strftime("%H:%M") if last_out else None,
+			"first_in": first_in.strftime("%Y-%m-%d %H:%M:%S") if first_in else None,
+			"last_out": last_out.strftime("%Y-%m-%d %H:%M:%S") if last_out else None,
 			"hours": hours,
 			"hours_met": None,
 			"late": None,

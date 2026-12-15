@@ -22,7 +22,15 @@ SETTING_KEYS = (
 	"it_contact_email",
 	"support_email",
 )
-EMP_FIELDS = ("date_of_birth", "date_of_joining", "status", "cell_number", "reports_to", "department", "image")
+EMP_FIELDS = (
+	"date_of_birth",
+	"date_of_joining",
+	"status",
+	"cell_number",
+	"reports_to",
+	"department",
+	"image",
+)
 TODAY = "2026-12-13"
 
 
@@ -186,9 +194,7 @@ class TestConnectCommunity(seed.RestoreConnectSettings, IntegrationTestCase):
 	def test_updates_sorted_and_capped(self):
 		frappe.set_user("Administrator")
 		for i, when in enumerate(("2026-01-01 10:00:00", "2026-03-01 10:00:00")):
-			doc = frappe.get_doc(
-				{"doctype": "Institution Update", "title": f"U{i}", "published": 1}
-			).insert()
+			doc = frappe.get_doc({"doctype": "Institution Update", "title": f"U{i}", "published": 1}).insert()
 			frappe.db.set_value("Institution Update", doc.name, "published_on", when)
 		frappe.set_user(seed.EMPLOYEE_USER)
 		self.assertEqual([r["title"] for r in community.updates()], ["U1", "U0"])
@@ -225,7 +231,9 @@ class TestConnectCommunity(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual([c["title"] for c in info["courses"]], ["C1"])
 
 	def test_more_info_missing_values_are_null(self):
-		frappe.db.set_value("Employee", self.fatma, {"reports_to": None, "department": None}, update_modified=False)
+		frappe.db.set_value(
+			"Employee", self.fatma, {"reports_to": None, "department": None}, update_modified=False
+		)
 		frappe.set_user(seed.EMPLOYEE_USER)
 		info = more.info()
 		self.assertIsNone(info["help"]["hod"])
@@ -252,6 +260,49 @@ class TestConnectCommunity(seed.RestoreConnectSettings, IntegrationTestCase):
 			doc.set("leave_approvers", [{"approver": r["approver"]} for r in before])
 			doc.save(ignore_permissions=True)
 
+	def _with_department_hod(self, hod, approvers):
+		"""Fatma's department with custom_hod and leave approvers set; returns a restore callable."""
+		dept = frappe.db.get_value("Employee", self.fatma, "department")
+		if not dept:
+			self.skipTest("seed employee has no department")
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc("Department", dept)
+		before_hod = doc.get("custom_hod")
+		before = [r.approver for r in doc.leave_approvers]
+		doc.custom_hod = hod
+		doc.set("leave_approvers", [{"approver": a} for a in approvers])
+		doc.save(ignore_permissions=True)
+
+		def restore():
+			frappe.set_user("Administrator")
+			doc.reload()
+			doc.custom_hod = before_hod
+			doc.set("leave_approvers", [{"approver": a} for a in before])
+			doc.save(ignore_permissions=True)
+
+		return restore
+
+	def test_hod_from_custom_hod_when_filled(self):
+		restore = self._with_department_hod(self.salim, [seed.EMPLOYEE_USER])
+		try:
+			self._set(self.salim, cell_number="777")
+			frappe.set_user(seed.EMPLOYEE_USER)
+			hod = more.info()["help"]["hod"]
+			self.assertEqual(hod["phone"], "777")
+		finally:
+			restore()
+
+	def test_hod_empty_custom_hod_falls_back_to_leave_approver(self):
+		restore = self._with_department_hod(None, [seed.MANAGER_USER])
+		try:
+			self._set(self.salim, cell_number="888")
+			frappe.set_user(seed.EMPLOYEE_USER)
+			hod = more.info()["help"]["hod"]
+			self.assertIsNotNone(hod)
+			self.assertEqual(hod["phone"], "888")
+		finally:
+			restore()
+
 	def test_wish_once_per_day(self):
 		frappe.set_user(seed.MANAGER_USER)
 		community.wish(self.fatma, "One")
@@ -261,7 +312,12 @@ class TestConnectCommunity(seed.RestoreConnectSettings, IntegrationTestCase):
 	def test_private_cover_null_public_url(self):
 		frappe.set_user("Administrator")
 		frappe.get_doc(
-			{"doctype": "Institution Update", "title": "Priv", "published": 1, "cover_image": "/private/files/a.png"}
+			{
+				"doctype": "Institution Update",
+				"title": "Priv",
+				"published": 1,
+				"cover_image": "/private/files/a.png",
+			}
 		).insert()
 		frappe.get_doc(
 			{"doctype": "Institution Update", "title": "Pub", "published": 1, "cover_image": "/files/b.png"}

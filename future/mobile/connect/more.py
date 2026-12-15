@@ -43,7 +43,6 @@ def _hod(department: str | None) -> dict | None:
 			emp = frappe.db.get_value("Employee", hod, ["employee_name", "cell_number"], as_dict=True)
 			if emp:
 				return _person(emp.employee_name, emp.cell_number)
-		return None
 	approver = frappe.db.get_value(
 		"Department Approver",
 		{"parent": department, "parentfield": "leave_approvers"},

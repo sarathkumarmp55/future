@@ -120,3 +120,24 @@ class TestApprovalsDashboard(IntegrationTestCase):
 	def test_avg_none_without_decisions(self):
 		result = self._dash()
 		self.assertEqual((result["approved"], result["rejected"], result["avg_days"]), (0, 0, None))
+
+	def test_cancelled_single_approver_doc_not_counted(self):
+		self._leave(
+			0,
+			leave_approver=MANAGER_USER,
+			status="Approved",
+			modified="2026-06-10 12:00:00",
+			docstatus=2,
+		)
+		self._leave(1, leave_approver=MANAGER_USER, status="Approved", modified="2026-06-10 12:00:00")
+		self.assertEqual(self._dash()["approved"], 1)
+
+	def test_malformed_trail_entry_is_skipped(self):
+		self._leave(
+			0,
+			trail=[
+				_entry(MANAGER_USER, "Approve", "not a date"),
+				_entry(MANAGER_USER, "Approve", "2026-06-10 10:00:00", level=2),
+			],
+		)
+		self.assertEqual(self._dash()["approved"], 1)

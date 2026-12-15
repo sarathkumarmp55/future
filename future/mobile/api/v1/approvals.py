@@ -74,7 +74,10 @@ _REJECTED_WORDS = ("reject", "rejected")
 def _days(start, end) -> float | None:
 	if not start or not end:
 		return None
-	return max((get_datetime(end) - get_datetime(start)).total_seconds(), 0) / 86400
+	try:
+		return max((get_datetime(end) - get_datetime(start)).total_seconds(), 0) / 86400
+	except (ValueError, TypeError):
+		return None  # a malformed trail timestamp: no duration, not a 500
 
 
 def _trail_of(raw) -> builtins.list:
@@ -113,7 +116,13 @@ def dashboard() -> dict:
 			for index, entry in enumerate(trail):
 				decision = str(entry.get("decision") or "").lower()
 				at = entry.get("at")
-				if entry.get("user") != user or not at or not start <= get_datetime(at) < end:
+				if entry.get("user") != user or not at:
+					continue
+				try:
+					in_month = start <= get_datetime(at) < end
+				except (ValueError, TypeError):
+					continue  # one malformed trail entry must not fail the whole dashboard
+				if not in_month:
 					continue
 				if decision in _APPROVED_WORDS:
 					approved += 1
@@ -136,6 +145,7 @@ def dashboard() -> dict:
 			filters={
 				approver: user,
 				status_field: ["in", ok + no],
+				"docstatus": ["!=", 2],  # a cancelled claim keeps its approval_status
 				"modified": ["between", [start, end]],
 			},
 			fields=fields,
