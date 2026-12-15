@@ -45,6 +45,22 @@ def _dept(name, parent=None, hod=None):
 	return doc.name
 
 
+def _drop_team_departments():
+	"""Delete the Team % departments, first putting any Employee in one back in the seed Operations
+	department so later suites do not find a missing Department link."""
+	names = frappe.get_all(
+		"Department", {"department_name": ("like", "Team %")}, order_by="lft desc", pluck="name"
+	)
+	if not names:
+		return
+	operations = frappe.db.get_value("Department", {"department_name": "Operations", "company": seed.COMPANY})
+	frappe.db.set_value(
+		"Employee", {"department": ("in", names)}, "department", operations, update_modified=False
+	)
+	for name in names:
+		frappe.delete_doc("Department", name, force=True, ignore_permissions=True)
+
+
 class TestConnectTeam(seed.RestoreConnectSettings, IntegrationTestCase):
 	DELETE_NEW_EMPLOYEES = True
 
@@ -56,10 +72,7 @@ class TestConnectTeam(seed.RestoreConnectSettings, IntegrationTestCase):
 	@classmethod
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
-		for name in frappe.get_all(
-			"Department", {"department_name": ("like", "Team %")}, order_by="lft desc", pluck="name"
-		):
-			frappe.delete_doc("Department", name, force=True, ignore_permissions=True)
+		_drop_team_departments()
 		frappe.delete_doc("User", HR_MGR_USER, force=True, ignore_permissions=True)
 		super().tearDownClass()
 
@@ -248,8 +261,7 @@ class TestConnectTeamToday(seed.RestoreConnectSettings, IntegrationTestCase):
 	@classmethod
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
-		for name in frappe.get_all("Department", {"department_name": ("like", "Team %")}, pluck="name"):
-			frappe.delete_doc("Department", name, force=True, ignore_permissions=True)
+		_drop_team_departments()
 		for name in frappe.get_all(
 			"Holiday List Assignment", {"holiday_list": ("like", "Team HL%")}, pluck="name"
 		):
