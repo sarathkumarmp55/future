@@ -197,7 +197,11 @@ doc_events = {
     "Employee": {
         # Employee ID from the Group (Future HR Settings > Employee ID by Group), e.g. FTR00376.
         "autoname": "future.hr.employee_id.autoname",
-        "validate": "future.mobile.utils.approvers.validate_employee_routing",
+        "validate": [
+            "future.mobile.utils.approvers.validate_employee_routing",
+            # a Group change that changes the Employee ID goes through change_group (form popup)
+            "future.hr.employee_id.validate",
+        ],
         "on_update": [
             "future.mobile.utils.approvers.reroute_after_employee_change",
             # Future Connect approval chain: open chain requests follow a change of their levels.
