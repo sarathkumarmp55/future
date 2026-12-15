@@ -1,5 +1,5 @@
 import frappe
-from frappe.utils import add_days, getdate
+from frappe.utils import add_days, getdate, today
 
 from future.hr.resignation import flow
 from future.hr.resignation.tests.utils import ResignationTestCase
@@ -257,3 +257,102 @@ class TestResignationFlow(ResignationTestCase):
 		)
 		for content in comments:
 			self.assertNotIn("SECRET", content or "")
+
+	def test_recommend_before_send_refused(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		with self.assertRaises(frappe.ValidationError):
+			flow.recommend(doc.name, self.rm_user, "approve", "")
+
+	def test_send_twice_refused(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		flow.send_for_recommendation(doc.name)
+		with self.assertRaises(frappe.ValidationError):
+			flow.send_for_recommendation(doc.name)
+
+	def test_direct_status_write_refused(self):
+		doc = self._chain()
+		self._as(self.hr_manager)
+		raw = frappe.get_doc("Resignation", doc.name)
+		raw.status = "Approved"
+		with self.assertRaises(frappe.ValidationError):
+			raw.save()
+		raw = frappe.get_doc("Resignation", doc.name)
+		raw.lwd = today()
+		with self.assertRaises(frappe.ValidationError):
+			raw.save()
+		self.assertEqual(self._status(doc.name), "Submitted")
+
+	def test_hr_manager_cannot_approve_own_resignation(self):
+		self.hr_manager = self._user("Hrmgr", ("HR Manager",))
+		other_manager = self._user("Hrmgrtwo", ("HR Manager",))
+		emp = self._emp("Hrmgr", self.hr_manager)
+		doc = self._resignation(emp)
+		self._as(self.hr_manager)
+		with self.assertRaises(frappe.PermissionError):
+			flow.start_review(doc.name)
+		frappe.db.set_value("Resignation", doc.name, "status", "Under Review")
+		with self.assertRaises(frappe.PermissionError):
+			flow.approve(doc.name)
+		with self.assertRaises(frappe.PermissionError):
+			flow.reject(doc.name, "no")
+		self._as(other_manager)
+		self.assertEqual(flow.approve(doc.name)["status"], "Approved")
+
+	def test_answer_needs_open_status(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		row = flow.request_clarification(doc.name, "Why?")["clarifications"][0]["name"]
+		self._as(self.hr_manager)
+		flow.reject(doc.name, "no")
+		self._as(self.emp_user)
+		with self.assertRaises(frappe.ValidationError):
+			flow.answer_clarification(doc.name, row, "late")
+
+	def test_update_lwd_clears_waived(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		self._as(self.hr_manager)
+		self.assertEqual(flow.approve(doc.name, waive=1)["notice_waived"], 1)
+		out = flow.update_lwd(doc.name, lwd=add_days(doc.resignation_date, 10))
+		self.assertEqual(out["notice_waived"], 0)
+
+	def test_update_lwd_sets_separation_date(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		self._as(self.hr_manager)
+		flow.approve(doc.name)
+		sep = frappe.get_doc(
+			{
+				"doctype": "Employee Separation",
+				"employee": self.emp,
+				"company": frappe.db.get_value("Employee", self.emp, "company"),
+				"boarding_begins_on": today(),
+			}
+		).insert(ignore_permissions=True)
+		try:
+			frappe.db.set_value("Resignation", doc.name, "employee_separation", sep.name)
+			lwd = add_days(doc.resignation_date, 12)
+			flow.update_lwd(doc.name, lwd=lwd)
+			self.assertEqual(
+				getdate(frappe.db.get_value("Employee Separation", sep.name, "boarding_begins_on")),
+				getdate(lwd),
+			)
+		finally:
+			frappe.db.set_value("Resignation", doc.name, "employee_separation", None)
+			frappe.delete_doc("Employee Separation", sep.name, force=True, ignore_permissions=True)
+
+	def test_employee_get_list_hides_remarks(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		flow.send_for_recommendation(doc.name)
+		flow.recommend(doc.name, self.rm_user, "reject", "PRIVATE remark")
+		self._as(self.emp_user)
+		try:
+			rows = frappe.get_list("Resignation", fields=["name", "rm_remark", "hod_remark"])
+		except frappe.PermissionError:
+			return
+		for row in rows:
+			self.assertFalse(row.get("rm_remark"))
+			self.assertFalse(row.get("hod_remark"))

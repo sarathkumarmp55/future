@@ -5,10 +5,24 @@ from frappe.utils import getdate, today
 
 from future.hr.resignation import policy
 
+FLOW_FIELDS = (
+	"status",
+	"notice_days",
+	"notice_waived",
+	"lwd",
+	"policy_notice_days",
+	"decided_by",
+	"decided_at",
+	"hr_remark",
+	"sent_for_recommendation",
+)
+
 
 class Resignation(Document):
 	def validate(self):
 		self.validate_dates()
+		if not self.is_new():
+			self.validate_flow_fields()
 		self._skip_reasons = []
 		if self.is_new():
 			self.validate_no_open_resignation()
@@ -17,6 +31,20 @@ class Resignation(Document):
 	def after_insert(self):
 		for reason in self._skip_reasons:
 			self.add_comment("Info", reason)
+
+	def validate_flow_fields(self):
+		"""The decision fields change only through future.hr.resignation.flow."""
+		if self.flags.from_flow:
+			return
+		before = self.get_doc_before_save()
+		if not before:
+			return
+		for field in FLOW_FIELDS:
+			if self.get(field) != before.get(field):
+				frappe.throw(_("Use the form actions to change this resignation."))
+		rows = lambda doc: [(r.question, r.answer) for r in doc.clarifications]
+		if rows(self) != rows(before):
+			frappe.throw(_("Use the form actions to change this resignation."))
 
 	def validate_dates(self):
 		if getdate(self.resignation_date) > getdate(today()):

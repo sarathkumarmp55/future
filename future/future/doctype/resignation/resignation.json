@@ -307,6 +307,14 @@
    "fieldname": "experience_certificate_issued",
    "fieldtype": "Check",
    "label": "Experience Certificate Issued"
+  },
+  {
+   "fieldname": "sent_for_recommendation",
+   "fieldtype": "Check",
+   "label": "Sent For Recommendation",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
   }
  ],
  "field_order": [
@@ -327,6 +335,7 @@
   "reason",
   "resignation_letter",
   "section_recommend",
+  "sent_for_recommendation",
   "rm_user",
   "rm_recommendation",
   "rm_remark",
@@ -372,8 +381,6 @@
   {
    "role": "HR User",
    "read": 1,
-   "write": 1,
-   "create": 1,
    "report": 1
   },
   {

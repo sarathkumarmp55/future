@@ -7,7 +7,7 @@ fields the caller may not read stripped."""
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, getdate, now_datetime
+from frappe.utils import cint, getdate, now_datetime
 
 from future.hr.resignation import notify, policy
 
@@ -31,7 +31,14 @@ SKIP_REASONS = (
 
 
 def _load(name: str):
-	return frappe.get_doc("Resignation", name, for_update=True)
+	doc = frappe.get_doc("Resignation", name, for_update=True)
+	doc.flags.from_flow = True  # the controller refuses these changes from anywhere else
+	return doc
+
+
+def _require_not_own(doc) -> None:
+	if _employee_user(doc) == frappe.session.user:
+		frappe.throw(_("You cannot act on your own resignation."), frappe.PermissionError)
 
 
 def _has_role(*roles: str) -> bool:
@@ -133,6 +140,7 @@ def _run(doc, comment: str) -> dict:
 def start_review(name: str) -> dict:
 	_require_hr()
 	doc = _load(name)
+	_require_not_own(doc)
 	_require_status(doc, "Submitted")
 	doc.status = "Under Review"
 	return _run(doc, _("Review started."))
@@ -145,6 +153,7 @@ def request_clarification(name: str, question: str) -> dict:
 	if not question:
 		frappe.throw(_("Please write the question."))
 	doc = _load(name)
+	_require_not_own(doc)
 	_require_status(doc, *OPEN_FOR_DECISION)
 	doc.append(
 		"clarifications",
@@ -162,6 +171,7 @@ def answer_clarification(name: str, row: str, answer: str) -> dict:
 	doc = _load(name)
 	if not _employee_user(doc) or frappe.session.user != _employee_user(doc):
 		frappe.throw(_("Only the employee can answer."), frappe.PermissionError)
+	_require_status(doc, *OPEN_FOR_DECISION)
 	answer = (answer or "").strip()
 	if not answer:
 		frappe.throw(_("Please write your answer."))
@@ -187,7 +197,11 @@ def answer_clarification(name: str, row: str, answer: str) -> dict:
 def send_for_recommendation(name: str) -> dict:
 	_require_hr()
 	doc = _load(name)
+	_require_not_own(doc)
 	_require_status(doc, "Under Review")
+	if doc.sent_for_recommendation:
+		frappe.throw(_("Already sent for recommendation."))
+	doc.sent_for_recommendation = 1
 	_ask_next_recommender(doc)
 	return _run(doc, _("Sent for recommendation."))
 
@@ -203,6 +217,8 @@ def recommend(name: str, user: str, decision: str, remark: str = "") -> dict:
 		frappe.throw(_("A remark is required when not recommending."))
 	doc = _load(name)
 	_require_status(doc, "Under Review")
+	if not doc.sent_for_recommendation:
+		frappe.throw(_("This resignation has not been sent for recommendation."))
 	if doc.rm_recommendation == "Pending":
 		step, expected = "rm", doc.rm_user
 	elif doc.hod_recommendation == "Pending":
@@ -275,6 +291,7 @@ def preview_notice(name: str) -> dict:
 def approve(name: str, notice_days=None, lwd=None, waive=0, hr_remark: str = "") -> dict:
 	_require_manager()
 	doc = _load(name)
+	_require_not_own(doc)
 	_require_status(doc, *OPEN_FOR_DECISION)
 	days, last_day = _terms(doc, notice_days, lwd, waive)
 	_check_lwd(doc, last_day)
@@ -306,6 +323,7 @@ def reject(name: str, hr_remark: str) -> dict:
 	if not (hr_remark or "").strip():
 		frappe.throw(_("A remark is required to reject."))
 	doc = _load(name)
+	_require_not_own(doc)
 	_require_status(doc, *OPEN_FOR_DECISION)
 	doc.hr_remark = hr_remark
 	doc.decided_by = frappe.session.user
@@ -324,6 +342,7 @@ def update_lwd(name: str, lwd=None, notice_days=None) -> dict:
 	if not lwd and notice_days in (None, ""):
 		frappe.throw(_("Give a last working day or a notice period."))
 	doc = _load(name)
+	_require_not_own(doc)
 	_require_status(doc, *LWD_EDITABLE)
 	if lwd:
 		last_day = getdate(lwd)
@@ -334,6 +353,8 @@ def update_lwd(name: str, lwd=None, notice_days=None) -> dict:
 	_check_lwd(doc, last_day)
 	doc.lwd = last_day
 	doc.notice_days = days
+	if days > 0 or getdate(last_day) > getdate(doc.resignation_date):
+		doc.notice_waived = 0
 	doc.flags.notify = (
 		[_employee_user(doc)],
 		_("Your last working day is now {0}. Notice: {1} days.").format(
@@ -343,6 +364,5 @@ def update_lwd(name: str, lwd=None, notice_days=None) -> dict:
 	out = _run(doc, _("Last working day changed to {0} (notice {1} days).").format(last_day, days))
 	_sync_employee(doc)
 	if doc.employee_separation:
-		begins = add_days(last_day, -cint(policy.settings().resignation_clearance_days_before_lwd))
-		frappe.db.set_value("Employee Separation", doc.employee_separation, "boarding_begins_on", begins)
+		frappe.db.set_value("Employee Separation", doc.employee_separation, "boarding_begins_on", last_day)
 	return out

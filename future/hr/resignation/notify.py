@@ -3,6 +3,8 @@
 import frappe
 
 HR_ROLES = ("HR Manager", "HR User")
+EXCLUDED = ("Administrator", "Guest")
+SAVEPOINT = "resignation_notify"
 
 
 def hr_users(managers_only: bool = False) -> list[str]:
@@ -18,7 +20,7 @@ def hr_users(managers_only: bool = False) -> list[str]:
 		return []
 	return frappe.get_all(
 		"User",
-		filters={"name": ("in", users), "enabled": 1},
+		filters={"name": ("in", [u for u in users if u not in EXCLUDED]), "enabled": 1},
 		pluck="name",
 		order_by="name",
 	)
@@ -28,9 +30,10 @@ def notify(users: list[str], subject: str, doc) -> None:
 	"""One PWA Notification per distinct user; empty, Administrator and Guest are skipped."""
 	seen = set()
 	for user in users or []:
-		if not user or user in ("Administrator", "Guest") or user in seen:
+		if not user or user in EXCLUDED or user in seen:
 			continue
 		seen.add(user)
+		frappe.db.savepoint(SAVEPOINT)
 		try:
 			frappe.get_doc(
 				{
@@ -42,8 +45,9 @@ def notify(users: list[str], subject: str, doc) -> None:
 					"reference_document_name": doc.name,
 				}
 			).insert(ignore_permissions=True)
-		except Exception:  # noqa: BLE001
-			# a notification never fails the transition
+		except (frappe.ValidationError, frappe.DoesNotExistError):
+			# a notification that cannot be made never fails the transition; a database error does
+			frappe.db.rollback(save_point=SAVEPOINT)
 			frappe.log_error(
 				title=f"Resignation: could not notify {user} of {doc.name}",
 				reference_doctype="Resignation",

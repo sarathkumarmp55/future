@@ -1,5 +1,7 @@
 """Shared fixtures for the resignation flow tests: own users, employees, departments, resignations."""
 
+from unittest import mock
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
@@ -54,6 +56,7 @@ class ResignationTestCase(IntegrationTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		self._patch_outside_world()
 		self.users = []
 		self.employees = []
 		self.departments = []
@@ -62,6 +65,23 @@ class ResignationTestCase(IntegrationTestCase):
 		settings.resignation_notice_days_hod = 90
 		settings.set("resignation_notice_rules", [])
 		settings.save(ignore_permissions=True)
+
+	def _patch_outside_world(self):
+		"""No real push, and no notification to the site's own HR users: HR means the test's."""
+		from future.hr.resignation import notify
+
+		real = notify.hr_users
+		patches = [
+			mock.patch("future.mobile.push.sender._enqueue"),
+			mock.patch.object(
+				notify,
+				"hr_users",
+				lambda managers_only=False: [u for u in real(managers_only) if u.endswith(DOMAIN)],
+			),
+		]
+		for p in patches:
+			p.start()
+			self.addCleanup(p.stop)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
