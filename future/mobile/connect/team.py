@@ -12,14 +12,17 @@ from datetime import date, datetime, timedelta
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, get_last_day, getdate, now_datetime, nowdate
+from frappe.utils import add_days, cint, flt, get_last_day, getdate, now_datetime, nowdate
+from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
 from hrms.utils.holiday_list import (
 	get_holiday_list_assignments,
 	resolve_holiday_list_assignment,
 )
 
+from future.mobile.api.v1.attendance import calendar_for
 from future.mobile.connect import community
 from future.mobile.connect.context import connect_api, get_settings
+from future.mobile.connect.home import BALANCE_CODES
 
 
 def _today() -> date:
@@ -538,3 +541,89 @@ def attendance_month(month: str, start: int = 0, page_length: int = 30) -> list[
 		}
 		for row in rows
 	]
+
+
+def _balances(employees: list[str], day: date) -> dict[str, dict[str, float]]:
+	"""employee -> {CL, SL, EL, COFF} on [day]; a code whose settings leave type is empty is 0.0. Team
+	membership is already settled, so HRMS's own per-employee read check is skipped by reading as the
+	system user."""
+	settings = get_settings()
+	types = {code: settings.get(field) for field, code in BALANCE_CODES.items()}
+	out = {employee: dict.fromkeys(types, 0.0) for employee in employees}
+	caller = frappe.session.user
+	frappe.set_user("Administrator")
+	try:
+		for employee in employees:
+			for code, leave_type in types.items():
+				if leave_type:
+					out[employee][code] = flt(get_leave_balance_on(employee, leave_type, day))
+	finally:
+		frappe.set_user(caller)
+	return out
+
+
+@connect_api(methods=["GET"])
+def member(employee: str, month: str | None = None) -> dict:
+	"""One team member's profile, attendance calendar for [month] and leave balances; nothing else."""
+	require_member(employee)
+	row = frappe.db.get_value(
+		"Employee",
+		employee,
+		["employee_name", "designation", "department", "image", "date_of_joining", "cell_number"],
+		as_dict=True,
+	)
+	return {
+		"profile": {
+			"employee": employee,
+			"name": row.employee_name,
+			"code": employee,
+			"designation": row.designation,
+			"department": row.department,
+			"image_url": community.image_url(employee, row.image),
+			"date_of_joining": str(row.date_of_joining) if row.date_of_joining else None,
+			"cell_number": row.cell_number,
+		},
+		"calendar": calendar_for(employee, month),
+		"balances": _balances([employee], _today())[employee],
+	}
+
+
+@connect_api(methods=["GET"])
+def leave(days: int | None = None, start: int = 0, page_length: int = 30) -> dict:
+	"""Team members on approved leave from today to [days] ahead (default: the lookahead setting), and a
+	page of the team's leave balances."""
+	team = team_of(frappe.session.user)
+	if not team:
+		return {"on_leave": [], "balances": []}
+	today = _today()
+	days = max(cint(days if days is not None else get_settings().team_leave_lookahead_days), 0)
+	rows = frappe.get_all(
+		"Leave Application",
+		filters={
+			"employee": ("in", team),
+			"docstatus": 1,
+			"status": "Approved",
+			"from_date": ("<=", add_days(today, days)),
+			"to_date": (">=", today),
+		},
+		fields=["employee", "employee_name", "leave_type", "from_date", "to_date", "half_day"],
+		order_by="from_date asc, employee_name asc",
+	)
+	codes = {get_settings().get(field): code for field, code in BALANCE_CODES.items()}
+	page = _page(team, start, page_length)
+	balances = _balances([row.name for row in page], today)
+	return {
+		"on_leave": [
+			{
+				"employee": row.employee,
+				"name": row.employee_name,
+				"leave_type": row.leave_type,
+				"code": codes.get(row.leave_type),
+				"from_date": str(row.from_date),
+				"to_date": str(row.to_date),
+				"half_day": bool(cint(row.half_day)),
+			}
+			for row in rows
+		],
+		"balances": [{"employee": row.name, "name": row.employee_name, **balances[row.name]} for row in page],
+	}

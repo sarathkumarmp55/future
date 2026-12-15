@@ -34,7 +34,11 @@ def calendar(month: str | None = None) -> dict:
 	"""One month of the session employee's attendance, every day of it. A day's status is its
 	submitted Attendance, else weekly_off / holiday from the employee's holiday list, else None
 	(attendance beats a holiday, as in HRMS)."""
-	employee = get_session_employee()
+	return calendar_for(get_session_employee(), month)
+
+
+def calendar_for(employee: str, month: str | None) -> dict:
+	"""The calendar() body for any employee; the caller decides who may see it."""
 	today = getdate(nowdate())
 	joining = frappe.db.get_value("Employee", employee, "date_of_joining")
 	min_month = get_first_day(joining) if joining else get_first_day(add_months(today, -12))
