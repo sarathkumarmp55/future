@@ -122,8 +122,6 @@ class TestApprovalsCompoff(RestoreConnectSettings, IntegrationTestCase):
 			frappe.db.set_value("Holiday List Assignment", name, "docstatus", 2)
 			frappe.delete_doc("Holiday List Assignment", name, force=True, ignore_permissions=True)
 		super().tearDownClass()  # deletes the employees (and their attendance)
-		frappe.db.set_single_value("Future Connect Settings", "comp_off_leave_type", None)
-		clear_settings_cache()
 		frappe.delete_doc("Holiday List", HOLIDAY_LIST, force=1, ignore_permissions=True)
 		frappe.delete_doc("Leave Type", LEAVE_TYPE, force=1, ignore_permissions=True)
 		for user in (CA, OTHER, HR, APPLICANT):
