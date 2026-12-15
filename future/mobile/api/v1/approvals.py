@@ -17,11 +17,13 @@ workflow engine applies them; otherwise they are "approve" and "reject", applied
 Either way a request is decidable only while the kind says it is open (Kind.is_open)."""
 
 import builtins
+import json
+from datetime import date, datetime
 
 import frappe
 from frappe import _
 from frappe.model.workflow import get_transitions
-from frappe.utils import get_datetime
+from frappe.utils import add_months, get_datetime, get_first_day, getdate, nowdate
 
 from future.mobile.connect import chain
 from future.mobile.kinds import KINDS, get_kind
@@ -53,6 +55,109 @@ def counts() -> dict[str, int]:
 	if user == "Administrator":
 		return {}
 	return {key: count(key) for key, kind in KINDS.items() if kind.has_queue(user)}
+
+
+def _today() -> date:
+	return getdate(nowdate())
+
+
+# doctype -> (status field, approved values, rejected values) for requests with one approver
+_SINGLE_APPROVER = {
+	"Leave Application": ("status", ("Approved",), ("Rejected",)),
+	"Expense Claim": ("approval_status", ("Approved",), ("Rejected",)),
+	"Shift Request": ("status", ("Approved",), ("Rejected",)),
+}
+_APPROVED_WORDS = ("approve", "approved")
+_REJECTED_WORDS = ("reject", "rejected")
+
+
+def _days(start, end) -> float | None:
+	if not start or not end:
+		return None
+	return max((get_datetime(end) - get_datetime(start)).total_seconds(), 0) / 86400
+
+
+def _trail_of(raw) -> builtins.list:
+	try:
+		trail = json.loads(raw or "[]")
+	except ValueError:
+		return []
+	return [e for e in trail if isinstance(e, dict)] if isinstance(trail, builtins.list) else []
+
+
+@frappe.whitelist(methods=["GET"])
+def dashboard() -> dict:
+	"""The approver's small dashboard: {"pending": counts(), "approved", "rejected" (their own
+	decisions this calendar month), "avg_days" (mean days from a request reaching them to their
+	decision, 1 dp; None without decisions)}.
+
+	Chain requests are read from the approval trail (each decision is an entry by the user); a
+	request outside the chain, with one approver, counts when it is theirs and was decided this
+	month (by `modified`)."""
+	user = frappe.session.user
+	start = datetime.combine(get_first_day(_today()), datetime.min.time())
+	end = datetime.combine(add_months(start.date(), 1), datetime.min.time())
+	approved = rejected = 0
+	durations: builtins.list[float] = []
+
+	for doctype in chain.CHAIN_DOCTYPES:
+		if not frappe.get_meta(doctype).has_field(chain.TRAIL_FIELD):
+			continue
+		rows = frappe.get_all(
+			doctype,
+			filters={chain.TRAIL_FIELD: ["like", f"%{user}%"]},
+			fields=["name", "creation", chain.TRAIL_FIELD],
+		)
+		for row in rows:
+			trail = _trail_of(row.get(chain.TRAIL_FIELD))
+			for index, entry in enumerate(trail):
+				decision = str(entry.get("decision") or "").lower()
+				at = entry.get("at")
+				if entry.get("user") != user or not at or not start <= get_datetime(at) < end:
+					continue
+				if decision in _APPROVED_WORDS:
+					approved += 1
+				elif decision in _REJECTED_WORDS:
+					rejected += 1
+				else:
+					continue
+				reached = row.creation if index == 0 else trail[index - 1].get("at")
+				if (days := _days(reached, at)) is not None:
+					durations.append(days)
+
+	for doctype, (status_field, ok, no) in _SINGLE_APPROVER.items():
+		approver = chain.APPROVER_FIELDS.get(doctype) or "approver"
+		fields = ["name", "creation", "modified", status_field]
+		has_trail = frappe.get_meta(doctype).has_field(chain.TRAIL_FIELD)
+		if has_trail:
+			fields.append(chain.TRAIL_FIELD)
+		rows = frappe.get_all(
+			doctype,
+			filters={
+				approver: user,
+				status_field: ["in", ok + no],
+				"modified": ["between", [start, end]],
+			},
+			fields=fields,
+		)
+		for row in rows:
+			if has_trail and _trail_of(row.get(chain.TRAIL_FIELD)):
+				continue  # decided through the chain: counted from its trail
+			if row.modified >= end:
+				continue
+			if row.get(status_field) in ok:
+				approved += 1
+			else:
+				rejected += 1
+			if (days := _days(row.creation, row.modified)) is not None:
+				durations.append(days)
+
+	return {
+		"pending": counts(),
+		"approved": approved,
+		"rejected": rejected,
+		"avg_days": round(sum(durations) / len(durations), 1) if durations else None,
+	}
 
 
 @frappe.whitelist(methods=["GET"])
