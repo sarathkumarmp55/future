@@ -20,6 +20,12 @@ class TestResignationExit(ResignationTestCase):
 		settings.save(ignore_permissions=True)
 
 	def tearDown(self):
+		try:
+			self._cleanup()
+		finally:
+			frappe.db.commit()  # daily() commits its steps, so whatever was deleted must be committed
+
+	def _cleanup(self):
 		frappe.set_user("Administrator")
 		emps = self.employees
 		names = frappe.get_all("Resignation", {"employee": ("in", emps)}, pluck="name")
@@ -44,7 +50,6 @@ class TestResignationExit(ResignationTestCase):
 		for tpl in self.templates:
 			frappe.delete_doc("Employee Separation Template", tpl, force=True, ignore_permissions=True)
 		super().tearDown()
-		frappe.db.commit()  # daily() commits its steps, so the cleanup must be committed too
 
 	# fixtures
 
@@ -356,6 +361,34 @@ class TestResignationExit(ResignationTestCase):
 		row = frappe.db.get_value("Resignation", name, ["full_and_final_statement", "fnf_status"], as_dict=1)
 		self.assertEqual(row.full_and_final_statement, fnf.name)
 		self.assertEqual(row.fnf_status, "Draft")
+
+	def test_sync_fnf_ignores_older_resignation(self):
+		emp = self._emp("Rehire")
+		old = self._resignation(emp)
+		frappe.db.set_value("Resignation", old.name, "status", "Relieved")
+		new = self._resignation(emp)
+		frappe.db.set_value("Resignation", new.name, {"status": "Exit Clearance", "lwd": today()})
+		frappe.db.set_value("Employee", emp, "relieving_date", today())
+		first = frappe.get_doc(
+			{
+				"doctype": "Full and Final Statement",
+				"employee": emp,
+				"company": seed.COMPANY,
+				"transaction_date": today(),
+			}
+		).insert(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Resignation", new.name, "full_and_final_statement"), first.name)
+		second = frappe.get_doc(
+			{
+				"doctype": "Full and Final Statement",
+				"employee": emp,
+				"company": seed.COMPANY,
+				"transaction_date": today(),
+			}
+		).insert(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Resignation", new.name, "full_and_final_statement"), first.name)
+		self.assertFalse(frappe.db.get_value("Resignation", old.name, "full_and_final_statement"))
+		self.assertNotEqual(first.name, second.name)
 
 	def test_sync_fnf_without_open_resignation_does_nothing(self):
 		emp = self._emp("Solo")

@@ -239,27 +239,33 @@ def fnf_status_of(doc) -> str | None:
 
 
 def sync_fnf(doc, method=None) -> None:
-	"""Doc event of Full and Final Statement: link it to the employee's latest resignation that has none."""
+	"""Doc event of Full and Final Statement: link it to the employee's newest resignation, if that is open or relieved and not linked elsewhere."""
 	if not doc.employee:
 		return
-	candidates = frappe.get_all(
+	# only the newest resignation counts: an older one (a rehire's first exit) is never touched
+	row = frappe.get_all(
 		"Resignation",
-		{"employee": doc.employee, "status": ("in", (*OPEN_FOR_FNF, "Relieved"))},
-		["name", "full_and_final_statement"],
+		{"employee": doc.employee},
+		["name", "status", "full_and_final_statement"],
 		order_by="creation desc",
+		limit=1,
 	)
-	for row in candidates:
-		if not row.full_and_final_statement or row.full_and_final_statement == doc.name:
-			if doc.docstatus == 2 and row.full_and_final_statement != doc.name:
-				return  # a cancelled statement that was never linked links nothing
-			state = {0: "Draft", 2: "Cancelled"}.get(doc.docstatus, doc.status)
-			frappe.db.set_value(
-				"Resignation",
-				row.name,
-				{"full_and_final_statement": doc.name, "fnf_status": state},
-				update_modified=False,
-			)
-			return
+	if not row:
+		return
+	row = row[0]
+	if row.status not in (*OPEN_FOR_FNF, "Relieved"):
+		return
+	if row.full_and_final_statement and row.full_and_final_statement != doc.name:
+		return
+	if doc.docstatus == 2 and not row.full_and_final_statement:
+		return  # a cancelled statement that was never linked links nothing
+	state = {0: "Draft", 2: "Cancelled"}.get(doc.docstatus, doc.status)
+	frappe.db.set_value(
+		"Resignation",
+		row.name,
+		{"full_and_final_statement": doc.name, "fnf_status": state},
+		update_modified=False,
+	)
 
 
 # relieving
