@@ -534,6 +534,7 @@ class TestExpense(IntegrationTestCase):
 		rows = requests.mine(kind="expense")
 		self.assertEqual(len(rows), 1)
 		row = rows[0]
+		self.assertEqual(row.pop("pending_with")["label"], "Approver")
 		self.assertEqual(
 			row,
 			{

@@ -333,7 +333,18 @@ class TestLeaveRequests(IntegrationTestCase):
 		self.assertNotIn(other, [r["name"] for r in rows])
 		row = rows[0]
 		self.assertEqual(
-			set(row), {"name", "kind", "title", "from_date", "to_date", "days", "status", "posting_date"}
+			set(row),
+			{
+				"name",
+				"kind",
+				"title",
+				"from_date",
+				"to_date",
+				"days",
+				"status",
+				"posting_date",
+				"pending_with",
+			},
 		)
 		self.assertEqual(row["kind"], "leave")
 		self.assertEqual(row["title"], "Annual Leave")

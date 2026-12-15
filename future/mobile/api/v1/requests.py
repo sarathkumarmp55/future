@@ -5,6 +5,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
+from future.mobile.connect import chain, progress
 from future.mobile.kinds import get_kind
 from future.mobile.utils.session import get_session_employee
 
@@ -22,7 +23,8 @@ def mine(
 	page_length: int = DEFAULT_PAGE_LENGTH,
 ) -> list[dict]:
 	"""The session employee's own requests of one kind, newest first:
-	{name, kind, title, from_date, to_date|None, days|None, status, posting_date}."""
+	{name, kind, title, from_date, to_date|None, days|None, status, posting_date,
+	pending_with: {name, label, level, of} | None (None unless open)}."""
 	kind = get_kind(kind)
 	employee = get_session_employee()
 	filters, or_filters = {"employee": employee}, None
@@ -35,13 +37,18 @@ def mine(
 		kind.doctype,
 		filters=filters,
 		or_filters=or_filters,
-		fields=kind.summary_query_fields(),
+		fields=[*kind.summary_query_fields(), *progress.extra_fields(kind.doctype)],
 		order_by=kind.summary_order_by,
 		limit_start=max(cint(start), 0),
 		limit_page_length=_page_length(page_length),
 	)
 	kind.prefetch_summaries(rows)
-	return [kind.summary(r) for r in rows]
+	cache: dict = {}
+	field = progress.approver_field(kind.doctype)
+	progress.prefetch_names(
+		[*(u for u, _label in chain.levels(employee)), *(r.get(field) for r in rows if field)], cache
+	)
+	return [{**kind.summary(r), "pending_with": progress.pending_with(r, kind.doctype, cache)} for r in rows]
 
 
 @frappe.whitelist(methods=["GET"])
@@ -58,6 +65,7 @@ def get(kind: str, name: str) -> dict:
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	result = kind.detail(doc, is_own=user == employee_user)
 	result["withdraw_removes"] = kind.withdraw_removes
+	result["progress"] = progress.steps(doc, kind.doctype)
 	return result
 
 

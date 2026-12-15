@@ -52,8 +52,19 @@ DETAIL_KEYS = {
 	"can_withdraw",
 	"timeline",
 	"withdraw_removes",
+	"progress",
 }
-SUMMARY_KEYS = {"name", "kind", "title", "from_date", "to_date", "days", "status", "posting_date"}
+SUMMARY_KEYS = {
+	"name",
+	"kind",
+	"title",
+	"from_date",
+	"to_date",
+	"days",
+	"status",
+	"posting_date",
+	"pending_with",
+}
 
 
 def clean_shift_requests(employees) -> None:
@@ -959,7 +970,8 @@ class TestRequestEmployeeGuard(ShiftTestCase):
 			with self.subTest(doctype):
 				events = frappe.get_hooks("doc_events")[doctype]
 				self.assertEqual(
-					events["before_validate"], ["future.mobile.utils.approvers.guard_request_employee", *after]
+					events["before_validate"],
+					["future.mobile.utils.approvers.guard_request_employee", *after],
 				)
 
 	def test_two_step_status_forgery_refused(self):

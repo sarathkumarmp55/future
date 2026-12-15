@@ -16,7 +16,17 @@ WITHDRAWN = "Withdrawn by employee"
 # the manager, approver checks x4, unread notifications); a new per-user query must be a deliberate change here.
 # Task 6: +1, whether the user holds a level of some employee's approval chain (connect.chain).
 BOOTSTRAP_MAX_QUERIES = 11
-SUMMARY_KEYS = {"name", "kind", "title", "from_date", "to_date", "days", "status", "posting_date"}
+SUMMARY_KEYS = {
+	"name",
+	"kind",
+	"title",
+	"from_date",
+	"to_date",
+	"days",
+	"status",
+	"posting_date",
+	"pending_with",
+}
 
 
 class TestKinds(IntegrationTestCase):

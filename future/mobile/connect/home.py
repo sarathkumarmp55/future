@@ -20,11 +20,18 @@ from future.mobile.connect.gate import pending_policies
 
 SLIDER_MAX = 10
 UPDATES_PREVIEW_MAX = 3
-BALANCE_CODES = {"cl_leave_type": "CL", "sl_leave_type": "SL", "el_leave_type": "EL", "comp_off_leave_type": "COFF"}
+BALANCE_CODES = {
+	"cl_leave_type": "CL",
+	"sl_leave_type": "SL",
+	"el_leave_type": "EL",
+	"comp_off_leave_type": "COFF",
+}
 
 
 @connect_api(methods=["GET"])
 def bootstrap() -> dict:
+	from future.mobile.connect import team  # team imports this module
+
 	employee = current_employee()
 	today = getdate(nowdate())
 	settings = get_settings()
@@ -45,6 +52,7 @@ def bootstrap() -> dict:
 		"unread_notifications": get_unread_notifications_count(),
 		"approvals_pending": sum(approvals.counts().values()),
 		"pending_policies": [*pending_policies()],
+		"team_size": team.team_size(frappe.session.user),
 	}
 
 

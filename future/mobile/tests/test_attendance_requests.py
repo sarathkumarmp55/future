@@ -19,7 +19,17 @@ WFH, ON_DUTY = "Work From Home", "On Duty"
 GUARD = "Only HR can reject attendance requests."
 SYSTEM_MANAGER = "sysmgr.t4@alnoor.test"
 NOTHING = "Nothing to request: every day in this range is a holiday, on leave or already marked that way."
-SUMMARY_KEYS = {"name", "kind", "title", "from_date", "to_date", "days", "status", "posting_date"}
+SUMMARY_KEYS = {
+	"name",
+	"kind",
+	"title",
+	"from_date",
+	"to_date",
+	"days",
+	"status",
+	"posting_date",
+	"pending_with",
+}
 DETAIL_KEYS = {
 	"name",
 	"kind",
@@ -41,6 +51,7 @@ DETAIL_KEYS = {
 	"can_withdraw",
 	"timeline",
 	"withdraw_removes",
+	"progress",
 }
 
 

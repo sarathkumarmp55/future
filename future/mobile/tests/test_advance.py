@@ -130,6 +130,7 @@ class TestAdvance(IntegrationTestCase):
 		rows = requests.mine(kind="advance")
 		self.assertEqual(len(rows), 1)
 		precision = rows[0]["precision"]
+		self.assertEqual(rows[0].pop("pending_with")["label"], "Approver")
 		self.assertEqual(
 			rows[0],
 			{

@@ -442,6 +442,9 @@ def _move_to_level(doc, level: int, chain, trail: str, reason: str) -> None:
 	if field == CURRENT_APPROVER_FIELD:
 		_share(doc, new)
 	_notify_new_approver(doc)
+	from future.mobile.connect.progress import notify_applicant
+
+	notify_applicant(doc, level - 1, chain)
 
 
 @contextmanager
@@ -572,9 +575,9 @@ def repoint_open_requests(employee: str) -> dict[str, list[str]]:
 					result["moved"].append(name)
 	if result["failed"]:
 		frappe.msgprint(
-			_("These requests could not be moved to the employee's current approvers: {0}. See the Error Log.").format(
-				", ".join(result["failed"])
-			),
+			_(
+				"These requests could not be moved to the employee's current approvers: {0}. See the Error Log."
+			).format(", ".join(result["failed"])),
 			indicator="orange",
 		)
 	return result
