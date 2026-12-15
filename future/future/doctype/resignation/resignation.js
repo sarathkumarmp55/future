@@ -5,6 +5,10 @@ const GROUP = __("Actions");
 frappe.ui.form.on("Resignation", {
 	refresh(frm) {
 		if (frm.is_new()) return;
+		// the server refuses these once HR has picked the resignation up
+		["employee", "resignation_date"].forEach((f) =>
+			frm.set_df_property(f, "read_only", frm.doc.status !== "Submitted")
+		);
 		const token = (frm.__rsg_token = frappe.utils.get_random(8));
 		const name = frm.doc.name;
 		frappe.xcall("future.hr.resignation.desk.form_state", { name }).then((state) => {
@@ -44,7 +48,7 @@ function add_actions(frm, state) {
 	if (can_manager && is("Approved", "Notice Period", "Exit Clearance")) {
 		add("Update LWD", () => update_lwd(frm));
 	}
-	if (can_hr && is("Approved", "Notice Period")) {
+	if (can_hr && (is("Approved", "Notice Period") || state.can_restart_clearance)) {
 		add("Start Exit Clearance", () => call(frm, EXIT + "start_clearance"));
 	}
 	if (
@@ -54,7 +58,9 @@ function add_actions(frm, state) {
 	) {
 		add("Create Full & Final", () => create_fnf(frm));
 	}
-	if (can_manager && is("Exit Clearance")) add("Mark Relieved", () => mark_relieved(frm));
+	if (can_manager && is("Exit Clearance")) {
+		add("Mark Relieved", () => mark_relieved(frm, state.warnings_preview || []));
+	}
 	if (can_manager && is("Relieved")) {
 		if (!frm.doc.relieving_letter_issued) {
 			add("Issue Relieving Letter", () => issue(frm, "relieving_letter"));
@@ -220,23 +226,17 @@ function create_fnf(frm) {
 	});
 }
 
-function mark_relieved(frm) {
-	frappe.confirm(
-		__("Mark {0} as relieved? The employee will be set to Left.", [
-			frappe.utils.escape_html(frm.doc.employee_name || frm.doc.employee),
-		]),
-		() =>
-			call(frm, EXIT + "mark_relieved", {}, (out) => {
-				const warnings = (out && out.warnings) || [];
-				if (warnings.length) {
-					frappe.msgprint({
-						title: __("Relieved, with warnings"),
-						indicator: "orange",
-						message: "<ul>" + warnings.map((w) => `<li>${frappe.utils.escape_html(w)}</li>`).join("") + "</ul>",
-					});
-				}
-			})
-	);
+function mark_relieved(frm, warnings) {
+	const esc = frappe.utils.escape_html;
+	let message = __("Mark {0} as relieved? The employee will be set to Left.", [
+		esc(frm.doc.employee_name || frm.doc.employee),
+	]);
+	if (warnings.length) {
+		message +=
+			`<p class="text-warning" style="margin-top: var(--margin-md)">${__("Please note:")}</p>` +
+			"<ul>" + warnings.map((w) => `<li>${esc(w)}</li>`).join("") + "</ul>";
+	}
+	frappe.confirm(message, () => call(frm, EXIT + "mark_relieved"));
 }
 
 function issue(frm, kind) {

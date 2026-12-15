@@ -100,6 +100,7 @@ doc_events = {
         "on_update_after_submit": "future.hr.resignation.exit.sync_fnf",
     },
     "Leave Allocation": {"validate": "future.mobile.connect.allocations.set_comp_off_expiry"},
+    "Version": {"before_insert": "future.hr.resignation.permissions.strip_private_changes"},
     "Program Enrollment": {
         "validate": "future.admissions.enrollment_validate",
         "on_submit": "future.hostel_management.on_enrollment_change",

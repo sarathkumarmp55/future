@@ -1,7 +1,10 @@
 """Who may see a Resignation: HR and System Managers all; everyone else only their own, or the
 ones assigned to them as reporting manager or HOD."""
 
+import json
+
 import frappe
+from frappe.utils import cint
 
 UNRESTRICTED = ("HR Manager", "HR User", "System Manager")
 
@@ -33,3 +36,31 @@ def has_permission(doc, ptype: str | None = None, user: str | None = None, **kwa
 	row = frappe.db.get_value("Resignation", name, ["employee", "rm_user", "hod_user"], as_dict=True)
 	own = frappe.db.get_value("Employee", row.employee, "user_id")
 	return user in (own, row.rm_user, row.hod_user)
+
+
+def strip_private_changes(doc, method=None) -> None:
+	"""Doc event of Version (before_insert): a Resignation's Version is read by everyone who can read
+	the resignation (the form's timeline, get_docinfo), so it never records a permlevel 1+ field (the
+	reporting manager's and HOD's recommendation and remark). Read from the meta: a new such field is
+	covered too. status is permlevel 0 and stays: the app's stages read it from the Versions."""
+	if doc.ref_doctype != "Resignation" or not doc.data:
+		return
+	try:
+		data = json.loads(doc.data)
+	except ValueError:
+		return
+	meta = frappe.get_meta("Resignation")
+	private = {f.fieldname for f in meta.fields if cint(f.permlevel) >= 1}
+	private_tables = {f.fieldname for f in meta.get_table_fields() if f.fieldname in private}
+	if data.get("changed"):
+		data["changed"] = [c for c in data["changed"] if c and c[0] not in private]
+	for key in ("added", "removed", "row_changed"):
+		if data.get(key):
+			data[key] = [r for r in data[key] if r and r[0] not in private_tables]
+	if data.get("row_changed"):
+		for row in data["row_changed"]:
+			if len(row) > 3 and isinstance(row[3], list):
+				child = frappe.get_meta(meta.get_field(row[0]).options)
+				hidden = {f.fieldname for f in child.fields if cint(f.permlevel) >= 1}
+				row[3] = [c for c in row[3] if c and c[0] not in hidden]
+	doc.data = frappe.as_json(data, indent=None, separators=(",", ":"))

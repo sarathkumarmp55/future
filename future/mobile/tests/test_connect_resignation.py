@@ -5,8 +5,9 @@ import json
 from unittest import mock
 
 import frappe
-from frappe.utils import add_days, today
+from frappe.utils import add_days, add_to_date, today
 
+from future.hr.resignation import exit as exit_flow
 from future.hr.resignation import flow
 from future.hr.resignation.tests.utils import SETTINGS, ResignationTestCase
 from future.mobile.connect import resignation as api
@@ -204,6 +205,62 @@ class TestConnectResignation(ResignationTestCase):
 		states = [s["state"] for s in api.mine()[0]["stages"]]
 		self.assertEqual(states, ["done", "done", "current", "todo", "todo", "todo", "todo"])
 
+	def test_stages_skip_waived_notice(self):
+		name = self._submit()["name"]
+		self._to_pending_approval(name)
+		frappe.set_user(self.hr_manager)
+		flow.approve(name, waive=1)
+		frappe.set_user(self.emp_user)
+		stages = api.mine()[0]["stages"]
+		self.assertEqual(
+			[s["state"] for s in stages], ["done", "done", "done", "done", "skipped", "current", "todo"]
+		)
+		self.assertIsNone(stages[4]["at"])
+
+	def test_stages_skip_pending_approval_when_approved_from_review(self):
+		name = self._submit()["name"]
+		frappe.set_user(self.hr_user)
+		flow.start_review(name)
+		frappe.set_user(self.hr_manager)
+		flow.approve(name)
+		frappe.set_user(self.emp_user)
+		states = [s["state"] for s in api.mine()[0]["stages"]]
+		self.assertEqual(states, ["done", "done", "skipped", "current", "todo", "todo", "todo"])
+
+	def test_stages_for_rejected_from_review(self):
+		name = self._submit()["name"]
+		frappe.set_user(self.hr_user)
+		flow.start_review(name)
+		frappe.set_user(self.hr_manager)
+		flow.reject(name, "Cannot spare you")
+		frappe.set_user(self.emp_user)
+		self.assertEqual(
+			[s["status"] for s in api.mine()[0]["stages"]], ["Submitted", "Under Review", "Rejected"]
+		)
+
+	def test_stages_ignore_versions_of_a_deleted_namesake(self):
+		name = self._submit()["name"]
+		creation = frappe.db.get_value("Resignation", name, "creation")
+		stale = frappe.get_doc(
+			{
+				"doctype": "Version",
+				"ref_doctype": "Resignation",
+				"docname": name,
+				"data": json.dumps({"changed": [["status", "Submitted", "Approved"]]}),
+			}
+		).insert(ignore_permissions=True)
+		frappe.db.sql(
+			"update `tabVersion` set creation=%s where name=%s",
+			(add_to_date(creation, days=-30), stale.name),
+		)
+		try:
+			frappe.set_user(self.emp_user)
+			stages = {s["status"]: s for s in api.mine()[0]["stages"]}
+			self.assertIsNone(stages["Approved"]["at"])
+		finally:
+			frappe.set_user("Administrator")
+			frappe.delete_doc("Version", stale.name, force=True, ignore_permissions=True)
+
 	# clarification
 
 	def test_answer_clarification_via_api(self):
@@ -222,13 +279,52 @@ class TestConnectResignation(ResignationTestCase):
 	# documents
 
 	def _relieved_with_documents(self):
-		doc = self._resignation(self.emp)
-		frappe.db.set_value(
-			"Resignation",
-			doc.name,
-			{"status": "Relieved", "relieving_letter_issued": 1, "experience_certificate_issued": 0},
+		"""Relieved through the real flow (the employee is then Left), the relieving letter issued."""
+		name = self._submit()["name"]
+		self._to_pending_approval(name)
+		frappe.set_user(self.hr_manager)
+		flow.approve(name, lwd=today())
+		exit_flow.start_clearance(name)  # no template: no activities, relieving only warns
+		exit_flow.mark_relieved(name)
+		exit_flow.issue_document(name, "relieving_letter")
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Employee", self.emp, "status"), "Left")
+		return name
+
+	def test_relieved_employee_sees_outcome_and_letter(self):
+		name = self._relieved_with_documents()
+		frappe.set_user(self.emp_user)
+		mine = api.mine()
+		self.assertEqual(mine[0]["name"], name)
+		self.assertEqual(mine[0]["status"], "Relieved")
+		self.assertEqual(
+			(mine[0]["stages"][-1]["status"], mine[0]["stages"][-1]["state"]), ("Relieved", "current")
 		)
-		return doc.name
+		policy = api.policy()
+		self.assertFalse(policy["enabled"])  # a relieved employee cannot resign again
+		self.assertIsNone(policy["open"])
+		with mock.patch("frappe.get_print", return_value=b"%PDF-1.4 stub"):
+			api.document(name, "relieving_letter")
+		self.assertEqual(frappe.local.response.filename, "Relieving Letter.pdf")
+		# the other endpoints still need an active employee
+		with self.assertRaises(frappe.PermissionError):
+			self._submit()
+
+	def test_left_employee_without_relieved_resignation_refused(self):
+		frappe.db.set_value("Employee", self.emp, "status", "Left")
+		frappe.set_user(self.emp_user)
+		for call in (api.mine, api.policy):
+			with self.assertRaises(frappe.PermissionError):
+				call()
+
+	def test_document_refused_before_relieved(self):
+		name = self._submit()["name"]
+		frappe.db.set_value("Resignation", name, {"status": "Notice Period", "relieving_letter_issued": 1})
+		frappe.set_user(self.emp_user)
+		with mock.patch("frappe.get_print", return_value=b"%PDF-1.4 stub") as render:
+			with self.assertRaises(frappe.PermissionError):
+				api.document(name, "relieving_letter")
+		render.assert_not_called()
 
 	def test_document_not_issued_403(self):
 		name = self._relieved_with_documents()

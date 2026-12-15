@@ -232,8 +232,9 @@ def recommend(name: str, user: str, decision: str, remark: str = "") -> dict:
 	doc.set(f"{step}_remark", remark)
 	doc.set(f"{step}_at", now_datetime())
 	_ask_next_recommender(doc)
-	label = _("Reporting manager") if step == "rm" else _("HOD")
-	return _run(doc, _("{0}: {1}.").format(label, _(value)))
+	# the timeline is the employee's to read too: no decision, no remark
+	label = _("the reporting manager") if step == "rm" else _("the HOD")
+	return _run(doc, _("Recommendation recorded by {0}.").format(label))
 
 
 # HR decision
@@ -367,6 +368,5 @@ def update_lwd(name: str, lwd=None, notice_days=None) -> dict:
 	)
 	out = _run(doc, _("Last working day changed to {0} (notice {1} days).").format(last_day, days))
 	_sync_employee(doc)
-	if doc.employee_separation:
-		frappe.db.set_value("Employee Separation", doc.employee_separation, "boarding_begins_on", last_day)
+	# the separation's boarding_begins_on stays the day clearance started: HRMS dates the tasks from it
 	return out

@@ -15,7 +15,12 @@ FLOW_FIELDS = (
 	"decided_at",
 	"hr_remark",
 	"sent_for_recommendation",
+	# set only by exit.issue_document, once relieved
+	"relieving_letter_issued",
+	"experience_certificate_issued",
 )
+# who resigned and when: open to edit while Submitted, fixed once HR has picked it up
+LOCKED_AFTER_SUBMITTED = ("employee", "resignation_date")
 
 
 class Resignation(Document):
@@ -48,6 +53,14 @@ class Resignation(Document):
 		for field in FLOW_FIELDS:
 			if self._flow_field_changed(field, before):
 				frappe.throw(_("Use the form actions to change this resignation."))
+		if before.status != "Submitted":
+			for field in LOCKED_AFTER_SUBMITTED:
+				if self._flow_field_changed(field, before):
+					frappe.throw(
+						_("{0} cannot be changed once the review has started.").format(
+							_(self.meta.get_label(field))
+						)
+					)
 		rows = lambda doc: [(r.question, r.answer) for r in doc.clarifications]
 		if rows(self) != rows(before):
 			frappe.throw(_("Use the form actions to change this resignation."))

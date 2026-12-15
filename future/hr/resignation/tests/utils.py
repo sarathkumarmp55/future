@@ -87,9 +87,11 @@ class ResignationTestCase(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		self._restore_settings()
 		names = frappe.get_all("Resignation", {"employee": ("in", self.employees)}, pluck="name")
+		self._remove_exit_records(names)
 		if names:
 			frappe.db.delete("PWA Notification", {"reference_document_name": ("in", names)})
 			frappe.db.delete("Comment", {"reference_doctype": "Resignation", "reference_name": ("in", names)})
+			frappe.db.delete("Version", {"ref_doctype": "Resignation", "docname": ("in", names)})
 		for name in names:
 			frappe.delete_doc("Resignation", name, force=True, ignore_permissions=True)
 		for dept in self.departments:
@@ -100,6 +102,25 @@ class ResignationTestCase(IntegrationTestCase):
 			frappe.delete_doc("Department", dept, force=True, ignore_permissions=True)
 		for user in self.users:
 			frappe.delete_doc("User", user, force=True, ignore_permissions=True)
+
+	def _remove_exit_records(self, names):
+		"""The separations (with their tasks), exit interviews and statements the flow made."""
+		for name in names:
+			frappe.db.set_value(
+				"Resignation",
+				name,
+				{"employee_separation": None, "exit_interview": None, "full_and_final_statement": None},
+			)
+		for dt in ("Full and Final Statement", "Exit Interview", "Employee Separation"):
+			for doc in frappe.get_all(dt, {"employee": ("in", self.employees)}, ["name", "docstatus"]):
+				if doc.docstatus == 1:
+					frappe.get_doc(dt, doc.name).cancel()
+				if dt == "Employee Separation":
+					project = frappe.db.get_value(dt, doc.name, "project")
+					for task in frappe.get_all("Task", {"project": project}, pluck="name") if project else []:
+						frappe.db.delete("ToDo", {"reference_type": "Task", "reference_name": task})
+						frappe.delete_doc("Task", task, force=True, ignore_permissions=True)
+				frappe.delete_doc(dt, doc.name, force=True, ignore_permissions=True)
 
 	# fixtures
 

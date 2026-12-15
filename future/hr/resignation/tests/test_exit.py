@@ -154,6 +154,35 @@ class TestResignationExit(ResignationTestCase):
 		self.assertEqual(self._status(good), "Notice Period")
 		self.assertEqual(self._status(bad), "Approved")
 
+	def test_daily_survives_a_failed_savepoint_rollback(self):
+		"""After a deadlock the savepoint is gone and rolling back to it raises: the run goes on."""
+		from unittest import mock
+
+		bad = self._plain_approved("Bad")
+		real = rexit._to_notice
+		full = []
+
+		def flaky(name):
+			if name == bad:
+				raise frappe.QueryDeadlockError("deadlock")
+			return real(name)
+
+		def rollback(save_point=None, **kwargs):
+			if save_point:
+				raise frappe.db.InternalError("SAVEPOINT does not exist")
+			full.append(1)  # recorded, not run: the test's own fixtures are not committed
+
+		with (
+			mock.patch.object(rexit, "_to_notice", flaky),
+			mock.patch.object(frappe.db, "rollback", rollback),
+			mock.patch.object(frappe.db, "commit"),
+		):
+			rexit.daily()
+		self.assertEqual(full, [1])
+		self.assertTrue(
+			frappe.db.exists("Error Log", {"reference_name": bad, "creation": (">=", self.started)})
+		)
+
 	# start clearance
 
 	def test_start_clearance_creates_separation_and_exit_interview(self):
@@ -165,7 +194,8 @@ class TestResignationExit(ResignationTestCase):
 		self.assertEqual(out["status"], "Exit Clearance")
 		sep = frappe.get_doc("Employee Separation", out["employee_separation"])
 		self.assertEqual(sep.docstatus, 1)
-		self.assertEqual(getdate(sep.boarding_begins_on), getdate(out["lwd"]))
+		# HRMS starts each task on boarding_begins_on + begin_on: the day clearance starts
+		self.assertEqual(getdate(sep.boarding_begins_on), getdate(today()))
 		self.assertEqual(len(sep.activities), 2)
 		self.assertTrue(all(a.task for a in sep.activities))
 		self.assertEqual(frappe.db.count("Task", {"project": sep.project}), 2)
@@ -196,6 +226,96 @@ class TestResignationExit(ResignationTestCase):
 		self.assertEqual(out["employee_separation"], sep.name)
 		self.assertEqual(frappe.db.count("Employee Separation", {"employee": emp}), 1)
 
+	def _old_separation(self, emp):
+		"""A completed separation from an earlier exit of the same employee, made a year ago."""
+		sep = frappe.get_doc(
+			{
+				"doctype": "Employee Separation",
+				"employee": emp,
+				"company": seed.COMPANY,
+				"boarding_begins_on": add_days(today(), -365),
+				"boarding_status": "Completed",
+			}
+		).insert(ignore_permissions=True)
+		past = add_days(now_datetime(), -365)
+		frappe.db.sql("update `tabEmployee Separation` set creation=%s where name=%s", (past, sep.name))
+		frappe.db.set_value("Employee", emp, "relieving_date", add_days(today(), -365))
+		interview = frappe.get_doc(
+			{
+				"doctype": "Exit Interview",
+				"employee": emp,
+				"company": seed.COMPANY,
+				"date": add_days(today(), -365),
+				"status": "Completed",
+			}
+		).insert(ignore_permissions=True)
+		frappe.db.sql("update `tabExit Interview` set creation=%s where name=%s", (past, interview.name))
+		frappe.db.set_value("Employee", emp, "relieving_date", None)
+		return sep.name, interview.name
+
+	def test_start_clearance_ignores_earlier_exit(self):
+		self._template()
+		name = self._approved()
+		emp = frappe.db.get_value("Resignation", name, "employee")
+		old_sep, old_interview = self._old_separation(emp)
+		frappe.set_user(self.hr_user)
+		out = rexit.start_clearance(name)
+		frappe.set_user("Administrator")
+		self.assertNotEqual(out["employee_separation"], old_sep)
+		self.assertFalse(out["exit_interview"])  # HRMS allows one open interview: the old one is not linked
+		self.assertEqual(frappe.db.count("Employee Separation", {"employee": emp}), 2)
+
+	def _cancel_separation(self, name):
+		sep = frappe.db.get_value("Resignation", name, "employee_separation")
+		frappe.get_doc("Employee Separation", sep).cancel()
+		return sep
+
+	def test_cancelled_separation_restarts_clearance(self):
+		name = self._clearance(lwd=today())
+		old = self._cancel_separation(name)
+		frappe.set_user(self.hr_manager)
+		with self.assertRaises(frappe.ValidationError):
+			rexit.mark_relieved(name)  # an empty clearance is not a done one
+		from future.hr.resignation import desk
+
+		self.assertTrue(desk.form_state(name)["can_restart_clearance"])
+		frappe.set_user(self.hr_user)
+		out = rexit.start_clearance(name)
+		self.assertEqual(out["status"], "Exit Clearance")
+		self.assertNotEqual(out["employee_separation"], old)
+		self.assertEqual(
+			frappe.db.get_value("Employee Separation", out["employee_separation"], "docstatus"), 1
+		)
+		self.assertEqual(len(rexit.clearance_tasks(name)), 2)
+		self._complete_tasks(name)
+		frappe.set_user(self.hr_manager)
+		self.assertFalse(desk.form_state(name)["can_restart_clearance"])
+		self.assertEqual(rexit.mark_relieved(name)["status"], "Relieved")
+
+	def test_cancelled_separation_relinks_a_newer_one(self):
+		name = self._clearance(lwd=today())
+		self._cancel_separation(name)
+		emp = frappe.db.get_value("Resignation", name, "employee")
+		newer = frappe.get_doc(
+			{
+				"doctype": "Employee Separation",
+				"employee": emp,
+				"company": seed.COMPANY,
+				"boarding_begins_on": today(),
+			}
+		).insert(ignore_permissions=True)
+		frappe.set_user(self.hr_user)
+		self.assertEqual(rexit.clearance_tasks(name), [])
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Resignation", name, "employee_separation"), newer.name)
+		self.assertFalse(rexit.needs_new_separation(frappe.get_doc("Resignation", name)))
+
+	def test_start_clearance_refused_in_clearance_while_separation_lives(self):
+		name = self._clearance()
+		frappe.set_user(self.hr_user)
+		with self.assertRaises(frappe.ValidationError):
+			rexit.start_clearance(name)
+
 	def test_start_clearance_without_template_returns_message(self):
 		name = self._approved()
 		frappe.set_user(self.hr_user)
@@ -211,7 +331,7 @@ class TestResignationExit(ResignationTestCase):
 	def _warnings(self, name):
 		frappe.set_user(self.hr_manager)
 		try:
-			return rexit._relieve_warnings(frappe.get_doc("Resignation", name))
+			return rexit.relieve_warnings(frappe.get_doc("Resignation", name))
 		finally:
 			frappe.set_user("Administrator")
 
@@ -238,6 +358,30 @@ class TestResignationExit(ResignationTestCase):
 		self.assertEqual(self._status(name), "Exit Clearance")
 		self.assertTrue(frappe.db.get_value("Resignation", name, "employee_separation"))
 		self.assertTrue(frappe.db.get_value("Resignation", name, "exit_interview"))
+
+	def test_warnings_preview_in_exit_clearance(self):
+		doc = self._chain()
+		frappe.set_user(self.hr_user)
+		flow.start_review(doc.name)
+		frappe.set_user(self.hr_manager)
+		flow.approve(doc.name)
+		self.assertEqual(self._form_state(self.hr_manager, doc.name)["warnings_preview"], [])
+		frappe.set_user(self.hr_user)
+		rexit.start_clearance(doc.name)
+		frappe.set_user("Administrator")
+		state = self._form_state(self.hr_manager, doc.name)
+		self.assertIn("Full and Final Statement is not made.", state["warnings_preview"])
+		self.assertIn("Exit interview is not submitted.", state["warnings_preview"])
+		self.assertEqual(self._form_state(self.hr_user, doc.name)["warnings_preview"], [])
+
+	def _form_state(self, user, name):
+		from future.hr.resignation import desk
+
+		frappe.set_user(user)
+		try:
+			return desk.form_state(name)
+		finally:
+			frappe.set_user("Administrator")
 
 	# relieve
 

@@ -210,12 +210,15 @@ def _build(world: _World) -> dict:
 	clearance = approved("clearance")
 	hr(exit_flow.start_clearance, clearance)
 	statuses["Exit Clearance"] = clearance
+	# relieved through the real flow: the employee is Left after it, as in the app
 	relieved = approved("relieved")
-	frappe.db.set_value(
-		"Resignation",
-		relieved,
-		{"status": "Relieved", "relieving_letter_issued": 1, "experience_certificate_issued": 1},
-	)
+	hr(flow.update_lwd, relieved, lwd=today(), user=hr_manager)
+	hr(exit_flow.start_clearance, relieved)
+	for task in exit_flow.clearance_tasks(relieved):
+		frappe.db.set_value("Task", task["task"], "status", "Completed")
+	hr(exit_flow.mark_relieved, relieved, user=hr_manager)
+	for kind in exit_flow.PRINT_FORMATS:
+		hr(exit_flow.issue_document, relieved, kind, user=hr_manager)
 	statuses["Relieved"] = relieved
 	statuses["Rejected"] = first
 

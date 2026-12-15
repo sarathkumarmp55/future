@@ -324,7 +324,7 @@ class TestResignationFlow(ResignationTestCase):
 		out = flow.update_lwd(doc.name, lwd=add_days(doc.resignation_date, 10))
 		self.assertEqual(out["notice_waived"], 0)
 
-	def test_update_lwd_sets_separation_date(self):
+	def test_update_lwd_keeps_separation_date(self):
 		doc = self._chain()
 		self._to_under_review(doc)
 		self._as(self.hr_manager)
@@ -341,9 +341,10 @@ class TestResignationFlow(ResignationTestCase):
 			frappe.db.set_value("Resignation", doc.name, "employee_separation", sep.name)
 			lwd = add_days(doc.resignation_date, 12)
 			flow.update_lwd(doc.name, lwd=lwd)
+			# HRMS dates the tasks from the day clearance started: a new LWD does not move it
 			self.assertEqual(
 				getdate(frappe.db.get_value("Employee Separation", sep.name, "boarding_begins_on")),
-				getdate(lwd),
+				getdate(today()),
 			)
 		finally:
 			frappe.db.set_value("Resignation", doc.name, "employee_separation", None)
@@ -357,9 +358,89 @@ class TestResignationFlow(ResignationTestCase):
 		# a Desk form sends dates and datetimes as strings
 		desk = frappe.get_doc(json.loads(frappe.as_json(frappe.get_doc("Resignation", doc.name).as_dict())))
 		self.assertIsInstance(desk.lwd, str)
-		desk.relieving_letter_issued = 1
+		desk.reason = "Personal reasons, in more words"
 		desk.save()
-		self.assertEqual(frappe.db.get_value("Resignation", doc.name, "relieving_letter_issued"), 1)
+		self.assertEqual(
+			frappe.db.get_value("Resignation", doc.name, "reason"), "Personal reasons, in more words"
+		)
+
+	def test_desk_style_issued_flag_refused(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		self._as(self.hr_manager)
+		flow.approve(doc.name)
+		for flag in ("relieving_letter_issued", "experience_certificate_issued"):
+			with self.assertRaises(frappe.ValidationError):
+				self._desk_copy(doc.name, **{flag: 1}).save()
+			self.assertEqual(frappe.db.get_value("Resignation", doc.name, flag), 0)
+
+	def test_employee_and_date_locked_after_submitted(self):
+		doc = self._chain()
+		other = self._emp("Otherstaff")
+		# while Submitted the employee may still correct them
+		self._as("Administrator")
+		self._desk_copy(doc.name, resignation_date=str(add_days(today(), -1))).save()
+		self._to_under_review(doc)
+		self._as(self.hr_manager)
+		for changes in ({"employee": other}, {"resignation_date": str(add_days(today(), -2))}):
+			with self.assertRaises(frappe.ValidationError):
+				self._desk_copy(doc.name, **changes).save()
+		self.assertEqual(frappe.db.get_value("Resignation", doc.name, "employee"), self.emp)
+		self.assertEqual(
+			getdate(frappe.db.get_value("Resignation", doc.name, "resignation_date")),
+			getdate(add_days(today(), -1)),
+		)
+
+	def test_recommend_comment_is_neutral(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		flow.send_for_recommendation(doc.name)
+		flow.recommend(doc.name, self.rm_user, "reject", "PRIVATE remark")
+		comments = frappe.get_all(
+			"Comment", {"reference_doctype": "Resignation", "reference_name": doc.name}, pluck="content"
+		)
+		self.assertIn("Recommendation recorded by the reporting manager.", comments)
+		text = " ".join(c or "" for c in comments)
+		self.assertNotIn("Not Recommended", text)
+		self.assertNotIn("PRIVATE remark", text)
+
+	def test_employee_docinfo_hides_recommendations(self):
+		from frappe.desk.form.load import get_docinfo
+
+		doc = self._chain()
+		self._to_under_review(doc)
+		flow.send_for_recommendation(doc.name)
+		# frappe saves no Version under test: record each step's Version as a Desk save would
+		for user, decision, remark in (
+			(self.rm_user, "reject", "rm-PRIVATE-remark"),
+			(self.hod_user, "approve", "hod-PRIVATE-remark"),
+		):
+			before = frappe.get_doc("Resignation", doc.name)
+			flow.recommend(doc.name, user, decision, remark)
+			version = frappe.new_doc("Version")
+			self.assertTrue(version.update_version_info(before, frappe.get_doc("Resignation", doc.name)))
+			self.assertIn("_remark", version.data)  # the diff had the remark before the hook
+			version.insert(ignore_permissions=True)
+		versions = frappe.get_all(
+			"Version", {"ref_doctype": "Resignation", "docname": doc.name}, pluck="data"
+		)
+		self.assertEqual(len(versions), 2)
+		self.assertTrue(any('"status"' in v for v in versions))  # status changes are still recorded
+		self._as(self.emp_user)
+		frappe.response.pop("docinfo", None)
+		get_docinfo(doctype="Resignation", name=doc.name)
+		text = json.dumps(frappe.response.pop("docinfo"), default=str)
+		for secret in (
+			"rm-PRIVATE-remark",
+			"hod-PRIVATE-remark",
+			"rm_remark",
+			"hod_remark",
+			"rm_recommendation",
+			"hod_recommendation",
+			"Not Recommended",
+		):
+			self.assertNotIn(secret, text)
+		self.assertIn("Pending Approval", text)
 
 	def _desk_copy(self, name, **changes):
 		desk = frappe.get_doc(json.loads(frappe.as_json(frappe.get_doc("Resignation", name).as_dict())))

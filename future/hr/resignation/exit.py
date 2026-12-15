@@ -55,7 +55,10 @@ def _guarded(fn, name: str) -> None:
 		fn(name)
 		frappe.db.commit()  # a later deadlock then loses at most the current item
 	except Exception:  # noqa: BLE001 - logged below, the loop goes on
-		frappe.db.rollback(save_point=SAVEPOINT)
+		try:
+			frappe.db.rollback(save_point=SAVEPOINT)
+		except Exception:  # noqa: BLE001 - a deadlock already ended the transaction and its savepoint
+			frappe.db.rollback()
 		frappe.log_error(
 			title=f"Resignation: daily step failed for {name}",
 			reference_doctype="Resignation",
@@ -82,34 +85,65 @@ def _start(name: str) -> None:
 
 @frappe.whitelist()
 def start_clearance(name: str) -> dict:
+	"""Approved or Notice Period -> Exit Clearance. Also runs again in Exit Clearance when the linked
+	separation was cancelled outside the flow and no newer one replaced it: it links or makes a new one."""
 	flow._require_hr()
 	doc = flow._load(name)
 	flow._require_not_own(doc)
+	if doc.status == "Exit Clearance" and needs_new_separation(doc):
+		return _begin_clearance(doc, restart=True)
 	return _begin_clearance(doc)
 
 
-def _begin_clearance(doc) -> dict:
+def _begin_clearance(doc, restart: bool = False) -> dict:
 	"""Approved or Notice Period -> Exit Clearance: the separation (linked or new), the exit interview."""
-	flow._require_status(doc, "Approved", "Notice Period")
+	if not restart:
+		flow._require_status(doc, "Approved", "Notice Period")
 	separation, created_empty = _separation_for(doc)
 	doc.employee_separation = separation
 	doc.exit_interview = _exit_interview_for(doc)
 	doc.status = "Exit Clearance"
-	doc.flags.notify = (
-		[flow._employee_user(doc)],
-		_("Your exit clearance has started. Please complete your handover."),
-	)
-	out = flow._run(doc, _("Exit clearance started."))
+	if not restart:
+		doc.flags.notify = (
+			[flow._employee_user(doc)],
+			_("Your exit clearance has started. Please complete your handover."),
+		)
+	out = flow._run(doc, _("Exit clearance restarted.") if restart else _("Exit clearance started."))
 	if created_empty:
 		out["message"] = _("Add clearance activities to {0}").format(separation)
 	return out
 
 
+def _since(doc) -> dict:
+	"""Filters for the employee's records made for this resignation: never one from an earlier exit."""
+	return {"employee": doc.employee, "docstatus": ("!=", 2), "creation": (">=", doc.creation)}
+
+
+def _newest(doctype: str, doc) -> str | None:
+	rows = frappe.get_all(doctype, _since(doc), pluck="name", order_by="creation desc", limit=1)
+	return rows[0] if rows else None
+
+
+def live_separation(doc) -> str | None:
+	"""The linked separation; when HR cancelled it, the newest one made for this resignation instead
+	(relinked), or None. With None in Exit Clearance, start_clearance runs again to make a new one."""
+	linked = doc.employee_separation
+	if not linked or frappe.db.get_value("Employee Separation", linked, "docstatus") != 2:
+		return linked
+	newer = _newest("Employee Separation", doc)
+	if newer:
+		doc.employee_separation = newer
+		frappe.db.set_value("Resignation", doc.name, "employee_separation", newer, update_modified=False)
+	return newer
+
+
+def needs_new_separation(doc) -> bool:
+	return doc.status == "Exit Clearance" and not live_separation(doc)
+
+
 def _separation_for(doc) -> tuple[str, bool]:
 	"""(separation name, True when it was created with no template activities)."""
-	existing = frappe.db.get_value(
-		"Employee Separation", {"employee": doc.employee, "docstatus": ("!=", 2)}, "name"
-	)
+	existing = _newest("Employee Separation", doc)
 	if existing:
 		return existing, False
 	template = policy.settings().get("resignation_separation_template")
@@ -124,7 +158,8 @@ def _separation_for(doc) -> tuple[str, bool]:
 			"department": employee.department,
 			"designation": employee.designation,
 			"resignation_letter_date": doc.resignation_date,
-			"boarding_begins_on": doc.lwd,
+			# HRMS starts each task on boarding_begins_on + begin_on: clearance starts today
+			"boarding_begins_on": nowdate(),
 		}
 	)
 	activities = []
@@ -152,12 +187,15 @@ def _separation_for(doc) -> tuple[str, bool]:
 	return sep.name, not activities
 
 
-def _exit_interview_for(doc) -> str:
-	existing = frappe.db.get_value(
-		"Exit Interview", {"employee": doc.employee, "docstatus": ("!=", 2)}, "name"
-	)
+def _exit_interview_for(doc) -> str | None:
+	"""The exit interview made for this resignation, or a new one. HRMS allows one open interview per
+	employee: while one from an earlier exit is still there, none is linked or made (HR cancels the
+	old one; the relieve warnings say the interview is not submitted)."""
+	existing = _newest("Exit Interview", doc)
 	if existing:
 		return existing
+	if frappe.db.exists("Exit Interview", {"employee": doc.employee, "docstatus": ("!=", 2)}):
+		return None
 	if not frappe.db.get_value("Employee", doc.employee, "relieving_date"):
 		frappe.db.set_value("Employee", doc.employee, "relieving_date", doc.lwd)  # the interview needs it
 	interview = frappe.get_doc(
@@ -174,11 +212,12 @@ def _exit_interview_for(doc) -> str:
 
 
 def _tasks(doc) -> list[dict]:
-	if not doc.employee_separation:
+	separation = live_separation(doc)
+	if not separation:
 		return []
 	rows = frappe.get_all(
 		"Employee Boarding Activity",
-		filters={"parent": doc.employee_separation, "parenttype": "Employee Separation"},
+		filters={"parent": separation, "parenttype": "Employee Separation"},
 		fields=["activity_name", "user", "role", "task"],
 		order_by="idx asc",
 	)
@@ -281,10 +320,12 @@ def mark_relieved(name: str) -> dict:
 	flow._require_status(doc, "Exit Clearance")
 	if not doc.lwd or getdate(nowdate()) < getdate(doc.lwd):
 		frappe.throw(_("The employee cannot be relieved before the last working day."))
+	if needs_new_separation(doc):
+		frappe.throw(_("The Employee Separation was cancelled. Start Exit Clearance again."))
 	open_tasks = [t["activity"] for t in _tasks(doc) if t["status"] not in TASK_DONE]
 	if open_tasks:
 		frappe.throw(_("Clearance is not complete: {0}.").format(", ".join(open_tasks)))
-	warnings = _relieve_warnings(doc)
+	warnings = relieve_warnings(doc)
 	# through the document, so ERPNext's own checks run (for example people still reporting to them)
 	employee = frappe.get_doc("Employee", doc.employee)
 	employee.status = "Left"
@@ -300,7 +341,7 @@ def mark_relieved(name: str) -> dict:
 	return out
 
 
-def _relieve_warnings(doc) -> list[str]:
+def relieve_warnings(doc) -> list[str]:
 	warnings = []
 	if not _tasks(doc):
 		warnings.append(_("No clearance activities were recorded for this employee."))
