@@ -357,6 +357,30 @@ class TestResignationFlow(ResignationTestCase):
 		desk.save()
 		self.assertEqual(frappe.db.get_value("Resignation", doc.name, "relieving_letter_issued"), 1)
 
+	def _desk_copy(self, name, **changes):
+		desk = frappe.get_doc(json.loads(frappe.as_json(frappe.get_doc("Resignation", name).as_dict())))
+		for key, value in changes.items():
+			desk.set(key, value)
+		return desk
+
+	def test_desk_style_clear_lwd_refused(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		self._as(self.hr_manager)
+		flow.approve(doc.name, waive=1)  # lwd = resignation_date = today
+		self.assertEqual(getdate(frappe.db.get_value("Resignation", doc.name, "lwd")), getdate(today()))
+		with self.assertRaises(frappe.ValidationError):
+			self._desk_copy(doc.name, lwd="").save()
+
+	def test_desk_style_lwd_change_refused(self):
+		doc = self._chain()
+		self._to_under_review(doc)
+		self._as(self.hr_manager)
+		flow.approve(doc.name)
+		other = str(add_days(doc.resignation_date, 5))
+		with self.assertRaises(frappe.ValidationError):
+			self._desk_copy(doc.name, lwd=other).save()
+
 	def test_employee_get_list_hides_remarks(self):
 		doc = self._chain()
 		self._to_under_review(doc)

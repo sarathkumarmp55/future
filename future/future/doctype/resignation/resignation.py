@@ -40,11 +40,18 @@ class Resignation(Document):
 		if not before:
 			return
 		for field in FLOW_FIELDS:
-			if self.has_value_changed(field):
+			if self._flow_field_changed(field, before):
 				frappe.throw(_("Use the form actions to change this resignation."))
 		rows = lambda doc: [(r.question, r.answer) for r in doc.clarifications]
 		if rows(self) != rows(before):
 			frappe.throw(_("Use the form actions to change this resignation."))
+
+	def _flow_field_changed(self, field, before) -> bool:
+		"""Empty is explicit: getdate(None) is today, so has_value_changed alone would miss a cleared date."""
+		now, was = self.get(field), before.get(field)
+		if (now in (None, "")) != (was in (None, "")):
+			return True
+		return self.has_value_changed(field)
 
 	def validate_dates(self):
 		if getdate(self.resignation_date) > getdate(today()):
