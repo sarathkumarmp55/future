@@ -467,8 +467,8 @@ class TestConnectTeamMember(seed.RestoreConnectSettings, IntegrationTestCase):
 
 	def test_team_leave_lookahead(self):
 		member = self._member("Ahead")
-		soon = self._leave_in(member, 3)
-		later = self._leave_in(member, 10)
+		self._leave_in(member, 3)
+		self._leave_in(member, 10)
 		frappe.set_user(self.mgr_user)
 		rows = team.leave(days=7)["on_leave"]
 		self.assertEqual([r["employee"] for r in rows if r["employee"] == member], [member])
@@ -476,7 +476,11 @@ class TestConnectTeamMember(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual(one["leave_type"], "Casual Leave")
 		self.assertEqual(one["from_date"], str(frappe.utils.add_days(self.today, 3)))
 		self.assertFalse(one["half_day"])
-		self.assertTrue(soon and later)
+		self.assertNotIn(
+			later,
+			[r["employee"] for r in rows if r["from_date"] == str(frappe.utils.add_days(self.today, 10))],
+		)
+		self.assertEqual([r["from_date"] for r in rows if r["employee"] == member], [one["from_date"]])
 		frappe.set_user("Administrator")
 		frappe.db.set_single_value("Future Connect Settings", "team_leave_lookahead_days", 14)
 		clear_settings_cache()
@@ -491,4 +495,39 @@ class TestConnectTeamMember(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual({r["employee"] for r in rows}, set(team.team_of(self.mgr_user)))
 		row = next(r for r in rows if r["employee"] == a)
 		self.assertEqual(sorted(row), ["CL", "COFF", "EL", "SL", "employee", "name"])
-		self.assertTrue(b)
+		self.assertEqual([row[c] for c in ("CL", "SL", "EL", "COFF")], [0.0] * 4)
+		self.assertEqual(next(r for r in rows if r["employee"] == b)["CL"], 0.0)
+
+	def test_team_leave_days_capped_at_90(self):
+		member = self._member("Far")
+		self._leave_in(member, 89)
+		self._leave_in(member, 120)
+		frappe.set_user(self.mgr_user)
+		rows = [r for r in team.leave(days=100000)["on_leave"] if r["employee"] == member]
+		self.assertEqual([r["from_date"] for r in rows], [str(frappe.utils.add_days(self.today, 89))])
+
+	def test_hod_without_employee_read_gets_balances(self):
+		user = "team.hod@future.test"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": user,
+					"first_name": "Hodonly",
+					"send_welcome_email": 0,
+					"roles": [{"role": "Employee"}],
+				}
+			).insert(ignore_permissions=True)
+		hod = _emp("Hodder", user_id=user)
+		dept = _dept("Team Hodperm", hod=hod)
+		member = _emp("Hodmember", department=dept)
+		seed._leave_period_and_allocations(member, self.today.year)
+		frappe.db.set_single_value("Future Connect Settings", "cl_leave_type", "Annual Leave")
+		clear_settings_cache()
+		frappe.set_user(user)
+		self.assertFalse(frappe.has_permission("Employee", "read", member))
+		self.assertEqual(team.member(member)["balances"]["CL"], 30.0)
+		row = next(r for r in team.leave(page_length=100)["balances"] if r["employee"] == member)
+		self.assertEqual(row["CL"], 30.0)
+		frappe.set_user("Administrator")
+		frappe.delete_doc("User", user, force=True, ignore_permissions=True)

@@ -13,7 +13,13 @@ from datetime import date, datetime, timedelta
 import frappe
 from frappe import _
 from frappe.utils import add_days, cint, flt, get_last_day, getdate, now_datetime, nowdate
-from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
+from hrms.hr.doctype.leave_application.leave_application import (
+	get_allocation_expiry_for_cf_leaves,
+	get_leave_allocation_records,
+	get_leaves_for_period,
+	get_manually_expired_leaves,
+	get_remaining_leaves,
+)
 from hrms.utils.holiday_list import (
 	get_holiday_list_assignments,
 	resolve_holiday_list_assignment,
@@ -30,6 +36,7 @@ def _today() -> date:
 
 
 MAX_PAGE_LENGTH = 100
+MAX_LOOKAHEAD_DAYS = 90
 OFF_STATUSES = ("holiday", "week_off")
 
 
@@ -543,23 +550,28 @@ def attendance_month(month: str, start: int = 0, page_length: int = 30) -> list[
 	]
 
 
+def _leave_balance(employee: str, leave_type: str, day: date) -> float:
+	"""HRMS get_leave_balance_on minus its validate_leave_access call. That check needs Employee read
+	permission, which a HOD or leave approver in the team may lack; team membership, checked by the
+	caller, is the authorisation here."""
+	allocation = get_leave_allocation_records(employee, day, leave_type).get(leave_type, frappe._dict())
+	cf_expiry = get_allocation_expiry_for_cf_leaves(employee, leave_type, nowdate(), allocation.from_date)
+	taken = get_leaves_for_period(employee, leave_type, allocation.from_date, day)
+	expired = get_manually_expired_leaves(employee, leave_type, allocation.from_date, day)
+	return flt(get_remaining_leaves(allocation, taken, day, cf_expiry, expired).get("leave_balance"))
+
+
 def _balances(employees: list[str], day: date) -> dict[str, dict[str, float]]:
-	"""employee -> {CL, SL, EL, COFF} on [day]; a code whose settings leave type is empty is 0.0. Team
-	membership is already settled, so HRMS's own per-employee read check is skipped by reading as the
-	system user."""
+	"""employee -> {CL, SL, EL, COFF} on [day]; a code whose settings leave type is empty is 0.0."""
 	settings = get_settings()
 	types = {code: settings.get(field) for field, code in BALANCE_CODES.items()}
-	out = {employee: dict.fromkeys(types, 0.0) for employee in employees}
-	caller = frappe.session.user
-	frappe.set_user("Administrator")
-	try:
-		for employee in employees:
-			for code, leave_type in types.items():
-				if leave_type:
-					out[employee][code] = flt(get_leave_balance_on(employee, leave_type, day))
-	finally:
-		frappe.set_user(caller)
-	return out
+	return {
+		employee: {
+			code: _leave_balance(employee, leave_type, day) if leave_type else 0.0
+			for code, leave_type in types.items()
+		}
+		for employee in employees
+	}
 
 
 @connect_api(methods=["GET"])
@@ -596,7 +608,8 @@ def leave(days: int | None = None, start: int = 0, page_length: int = 30) -> dic
 	if not team:
 		return {"on_leave": [], "balances": []}
 	today = _today()
-	days = max(cint(days if days is not None else get_settings().team_leave_lookahead_days), 0)
+	settings = get_settings()
+	days = max(0, min(cint(settings.team_leave_lookahead_days if days is None else days), MAX_LOOKAHEAD_DAYS))
 	rows = frappe.get_all(
 		"Leave Application",
 		filters={
@@ -609,7 +622,7 @@ def leave(days: int | None = None, start: int = 0, page_length: int = 30) -> dic
 		fields=["employee", "employee_name", "leave_type", "from_date", "to_date", "half_day"],
 		order_by="from_date asc, employee_name asc",
 	)
-	codes = {get_settings().get(field): code for field, code in BALANCE_CODES.items()}
+	codes = {settings.get(field): code for field, code in BALANCE_CODES.items()}
 	page = _page(team, start, page_length)
 	balances = _balances([row.name for row in page], today)
 	return {
