@@ -152,7 +152,7 @@ class TestExpense(IntegrationTestCase):
 	# --- registry, fields
 
 	def test_registry(self):
-		self.assertEqual(list(KINDS), ["leave", "attendance", "shift", "expense", "advance"])
+		self.assertIn("expense", KINDS)  # the full list is asserted once, in test_kinds
 		kind = get_kind("expense")
 		self.assertEqual((kind.doctype, kind.withdraw_removes), (DOCTYPE, True))
 		self.assertTrue(kind.has_queue(MANAGER_USER))  # Task 5: the expense Approvals segment

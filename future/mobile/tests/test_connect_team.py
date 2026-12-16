@@ -4,7 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from future.hr.consultant.policy import consultant_group
-from future.mobile.connect import team
+from future.mobile.connect import codes, team
 from future.mobile.connect.context import clear_settings_cache
 from future.mobile.tests import seed
 
@@ -389,8 +389,13 @@ class TestConnectTeamToday(seed.RestoreConnectSettings, IntegrationTestCase):
 			"select value from tabSingles where doctype='Future HR Settings' and field='consultant_payroll_group'"
 		)
 		frappe.db.set_single_value("Future HR Settings", "consultant_payroll_group", group)
+		before = set(frappe.get_all("Employee", pluck="name"))
 
 		def restore():
+			# the restore commits: first delete this test's own employees (and their check-ins), so the
+			# commit never makes them permanent on the test site
+			frappe.set_user("Administrator")
+			seed.delete_employees_except(before)
 			frappe.db.set_single_value(
 				"Future HR Settings", "consultant_payroll_group", saved[0][0] if saved else None
 			)
@@ -554,7 +559,7 @@ class TestConnectTeamMember(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual(out["profile"]["date_of_joining"], "2020-01-01")
 		self.assertEqual(out["calendar"]["month"], self.today.strftime("%Y-%m"))
 		self.assertEqual(team.member(member, month=self.today.strftime("%Y-%m"))["calendar"], out["calendar"])
-		self.assertEqual(list(out["balances"]), ["CL", "SL", "EL", "COFF"])
+		self.assertEqual(out["balances"], {})  # no allocation, no balance cards (never CL/SL zeros)
 
 	def test_member_detail_balances_from_settings(self):
 		member = self._member("Bal")
@@ -564,8 +569,11 @@ class TestConnectTeamMember(seed.RestoreConnectSettings, IntegrationTestCase):
 		clear_settings_cache()
 		frappe.set_user(self.mgr_user)
 		balances = team.member(member)["balances"]
-		self.assertEqual(balances["CL"], 30.0)
-		self.assertEqual(balances["SL"], 0.0)
+		self.assertEqual(balances[codes.code_for("Annual Leave", set())], 30.0)
+		# every allocated type under its code (codes table), never LV, never an unallocated EL/COFF
+		self.assertEqual(balances[codes.code_for("Sick Leave", set())], 10.0)
+		self.assertEqual(len(balances), 2)
+		self.assertNotIn("LV", balances)
 
 	def test_member_detail_outsider_403(self):
 		frappe.set_user(self.seed["employee_user"])
@@ -602,9 +610,36 @@ class TestConnectTeamMember(seed.RestoreConnectSettings, IntegrationTestCase):
 		rows = team.leave(page_length=100)["balances"]
 		self.assertEqual({r["employee"] for r in rows}, set(team.team_of(self.mgr_user)))
 		row = next(r for r in rows if r["employee"] == a)
-		self.assertEqual(sorted(row), ["CL", "COFF", "EL", "SL", "employee", "name"])
-		self.assertEqual([row[c] for c in ("CL", "SL", "EL", "COFF")], [0.0] * 4)
-		self.assertEqual(next(r for r in rows if r["employee"] == b)["CL"], 0.0)
+		self.assertEqual(sorted(row), ["employee", "name"])  # nothing allocated
+		self.assertEqual(sorted(next(r for r in rows if r["employee"] == b)), ["employee", "name"])
+
+	def test_consultant_balances_are_mco_only(self):
+		from unittest.mock import patch
+
+		from future.hr.consultant import policy
+
+		group = frappe.db.get_single_value("Future HR Settings", "consultant_payroll_group")
+		self.addCleanup(frappe.db.set_single_value, "Future HR Settings", "consultant_payroll_group", group)
+		frappe.db.set_single_value("Future HR Settings", "consultant_payroll_group", "Consultant")
+		frappe.db.set_single_value("Future Connect Settings", "mco_leave_type", "Monthly Consultant Off")
+		clear_settings_cache()
+		member = self._member("Cons", custom_payroll_group="Consultant")
+		seed._leave_period_and_allocations(member, self.today.year)
+		fake = {"available": 2.5, "carry_in": 0, "per_month": 4, "off_days": 1.5}
+		frappe.set_user(self.mgr_user)
+		with patch.object(policy, "mco_balance", lambda employee, day=None: fake):
+			self.assertEqual(team.member(member)["balances"], {"MCO": 2.5})
+			row = next(r for r in team.leave(page_length=100)["balances"] if r["employee"] == member)
+		self.assertEqual({k: v for k, v in row.items() if k not in ("employee", "name")}, {"MCO": 2.5})
+
+	def test_on_leave_code_from_codes_table(self):
+		member = self._member("Coded")
+		self._leave_in(member, 1)
+		frappe.set_user(self.mgr_user)
+		one = next(r for r in team.leave(days=7)["on_leave"] if r["employee"] == member)
+		self.assertEqual(one["code"], codes.code_for("Casual Leave", set()))
+		self.assertTrue(one["code"])
+		self.assertNotEqual(one["code"], "LV")
 
 	def test_team_leave_days_capped_at_90(self):
 		member = self._member("Far")
@@ -634,8 +669,9 @@ class TestConnectTeamMember(seed.RestoreConnectSettings, IntegrationTestCase):
 		clear_settings_cache()
 		frappe.set_user(user)
 		self.assertFalse(frappe.has_permission("Employee", "read", member))
-		self.assertEqual(team.member(member)["balances"]["CL"], 30.0)
+		annual = codes.code_for("Annual Leave", set())
+		self.assertEqual(team.member(member)["balances"][annual], 30.0)
 		row = next(r for r in team.leave(page_length=100)["balances"] if r["employee"] == member)
-		self.assertEqual(row["CL"], 30.0)
+		self.assertEqual(row[annual], 30.0)
 		frappe.set_user("Administrator")
 		frappe.delete_doc("User", user, force=True, ignore_permissions=True)

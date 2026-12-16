@@ -25,11 +25,11 @@ from hrms.utils.holiday_list import (
 	resolve_holiday_list_assignment,
 )
 
+from future.hr.consultant import policy
 from future.hr.consultant.policy import consultant_group
 from future.mobile.api.v1.attendance import calendar_for
-from future.mobile.connect import community
+from future.mobile.connect import codes, community
 from future.mobile.connect.context import connect_api, get_settings
-from future.mobile.connect.home import BALANCE_CODES
 from future.mobile.connect.punch import punch_state
 
 
@@ -610,16 +610,51 @@ def _leave_balance(employee: str, leave_type: str, day: date) -> float:
 
 
 def _balances(employees: list[str], day: date) -> dict[str, dict[str, float]]:
-	"""employee -> {CL, SL, EL, COFF} on [day]; a code whose settings leave type is empty is 0.0."""
-	settings = get_settings()
-	types = {code: settings.get(field) for field, code in BALANCE_CODES.items()}
-	return {
-		employee: {
-			code: _leave_balance(employee, leave_type, day) if leave_type else 0.0
-			for code, leave_type in types.items()
-		}
-		for employee in employees
-	}
+	"""employee -> {code: balance} on [day], as Home shows them: every leave type the employee has an
+	allocation for, under its code (codes table), summed when two types share a code; unpaid leave
+	and MCO left out. A consultant gets only their MCO available (no staff leave balances)."""
+	if not employees:
+		return {}
+	lwps = set(frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name"))
+	mco = policy.mco_leave_type()
+	group = policy.consultant_group()
+	consultants = set(
+		frappe.get_all(
+			"Employee", filters={"name": ("in", employees), "custom_payroll_group": group}, pluck="name"
+		)
+	)
+	allocated: dict[str, list[str]] = {}
+	for row in frappe.get_all(
+		"Leave Allocation",
+		filters={
+			"employee": ("in", employees),
+			"docstatus": 1,
+			"from_date": ("<=", day),
+			"to_date": (">=", day),
+		},
+		fields=["employee", "leave_type"],
+		order_by="leave_type asc",
+	):
+		types = allocated.setdefault(row.employee, [])
+		if row.leave_type not in types:
+			types.append(row.leave_type)
+	out = {}
+	for employee in employees:
+		if employee in consultants:
+			out[employee] = (
+				{codes.code_for(mco, lwps): flt(policy.mco_balance(employee, day)["available"])}
+				if mco
+				else {}
+			)
+			continue
+		balances: dict[str, float] = {}
+		for leave_type in allocated.get(employee, []):
+			if leave_type == mco or leave_type in lwps:
+				continue
+			code = codes.code_for(leave_type, lwps)
+			balances[code] = balances.get(code, 0.0) + _leave_balance(employee, leave_type, day)
+		out[employee] = balances
+	return out
 
 
 @connect_api(methods=["GET"])
@@ -670,7 +705,7 @@ def leave(days: int | None = None, start: int = 0, page_length: int = 30) -> dic
 		fields=["employee", "employee_name", "leave_type", "from_date", "to_date", "half_day"],
 		order_by="from_date asc, employee_name asc",
 	)
-	codes = {settings.get(field): code for field, code in BALANCE_CODES.items()}
+	lwps = set(frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name"))
 	page = _page(team, start, page_length)
 	balances = _balances([row.name for row in page], today)
 	return {
@@ -679,7 +714,7 @@ def leave(days: int | None = None, start: int = 0, page_length: int = 30) -> dic
 				"employee": row.employee,
 				"name": row.employee_name,
 				"leave_type": row.leave_type,
-				"code": codes.get(row.leave_type),
+				"code": codes.code_for(row.leave_type, lwps),
 				"from_date": str(row.from_date),
 				"to_date": str(row.to_date),
 				"half_day": bool(cint(row.half_day)),

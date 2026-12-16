@@ -177,10 +177,7 @@ class TestShiftRequests(ShiftTestCase):
 	# --- registry
 
 	def test_registry(self):
-		self.assertEqual(
-			list(KINDS),
-			["leave", "attendance", "compoff", "shift", "expense", "advance", "resignation"],
-		)
+		self.assertIn("shift", KINDS)  # the full list is asserted once, in test_kinds
 		kind = get_kind("shift")
 		self.assertEqual((kind.key, kind.doctype), ("shift", DOCTYPE))
 		self.assertIs(kind.withdraw_removes, False)

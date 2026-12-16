@@ -2,7 +2,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate, nowdate
+from frappe.utils import cint, flt, get_last_day, getdate, nowdate
 from hrms.api import get_holidays_for_employee
 from hrms.hr.doctype.leave_application.leave_application import (
 	get_leave_balance_on,
@@ -94,19 +94,21 @@ def preview(
 	)
 
 	parts = _parts(leave_type, from_date, to_date, half_day, half_day_date)
+	mco = policy.mco_leave_type()
 	rows = []
 	for p_from, p_to, p_half_day, p_half_date in parts:
 		p_days = flt(get_number_of_leave_days(employee, leave_type, p_from, p_to, p_half_day, p_half_date))
 		p_balance = None
-		if not is_lwp:
+		if mco and leave_type == mco:
+			# MCO has no allocation: the balance is the one the fee run pays by (policy.mco_balance)
+			p_balance = flt(policy.mco_balance(employee)["available"])
+		elif not is_lwp:
 			p_balance = flt(
 				get_leave_balance_on(
 					employee, leave_type, p_from, p_to, consider_all_leaves_in_the_allocation_period=True
 				)
 			)
-		rows.append(
-			{"from_date": str(p_from), "to_date": str(p_to), "days": p_days, "balance": p_balance}
-		)
+		rows.append({"from_date": str(p_from), "to_date": str(p_to), "days": p_days, "balance": p_balance})
 	days = sum(r["days"] for r in rows)
 	# A split request is checked against each month's own allocation: the first part's balance is shown.
 	balance = rows[0]["balance"]
@@ -119,7 +121,47 @@ def preview(
 	}
 	if len(rows) > 1:
 		result["parts"] = rows
+	if mco and leave_type == mco:
+		result["mco_days"], result["mco_pending"] = _mco_month_days(
+			employee, leave_type, from_date, to_date, half_day, half_day_date
+		)
 	return result
+
+
+def _mco_month_days(employee, leave_type, from_date, to_date, half_day, half_day_date) -> tuple[float, float]:
+	"""(days of this request, days of the employee's other open or approved MCO requests) that fall in
+	the current month from today on: what can still use up this month's MCO available. Days before
+	today are already counted as off in it; later months have their own days."""
+	today = getdate(nowdate())
+	month_end = getdate(get_last_day(today))
+
+	def counted(start, end, half, half_date) -> float:
+		start, end = max(getdate(start), today), min(getdate(end), month_end)
+		if start > end:
+			return 0.0
+		half_date = getdate(half_date) if half_date else (start if cint(half) and start == end else None)
+		if not (cint(half) and half_date and start <= half_date <= end):
+			half_date = None
+		return flt(
+			get_number_of_leave_days(employee, leave_type, start, end, 1 if half_date else 0, half_date)
+		)
+
+	pending = frappe.get_all(
+		"Leave Application",
+		filters={
+			"employee": employee,
+			"leave_type": leave_type,
+			"docstatus": ("<", 2),
+			"status": ("in", ("Open", "Approved")),
+			"from_date": ("<=", month_end),
+			"to_date": (">=", today),
+		},
+		fields=["from_date", "to_date", "half_day", "half_day_date"],
+	)
+	return (
+		counted(from_date, to_date, half_day, half_day_date),
+		sum(counted(r.from_date, r.to_date, r.half_day, r.half_day_date) for r in pending),
+	)
 
 
 @frappe.whitelist(methods=["POST"])

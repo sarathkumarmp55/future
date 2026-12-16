@@ -57,7 +57,11 @@ class TestKinds(IntegrationTestCase):
 		return leave.apply("Annual Leave", str(self.monday), str(add_days(self.monday, 1)))["name"]
 
 	def test_registry(self):
-		self.assertEqual(next(iter(KINDS)), "leave")
+		# the one place the whole registry (and its order) is asserted
+		self.assertEqual(
+			list(KINDS),
+			["leave", "attendance", "compoff", "shift", "expense", "advance", "resignation", "tenure"],
+		)
 		kind = get_kind("leave")
 		self.assertEqual((kind.key, kind.doctype), ("leave", "Leave Application"))
 		self.assertFalse(hasattr(kind, "approver_field"))  # re-routing reads Routing.approver_field

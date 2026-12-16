@@ -43,7 +43,8 @@ def hint_for(role: str | None, settings) -> str | None:
 
 @connect_api(methods=["GET"])
 def types() -> list[dict]:
-	"""The leave types of api.v1.leave.types (same order) with the policy role, hint and balance."""
+	"""The leave types of api.v1.leave.types (same order, with their code, label and is_lwp) plus the
+	policy role, hint and balance."""
 	settings = get_settings()
 	balances = {b["leave_type"]: b["balance"] for b in leave_api.balances()}
 	rows = []
@@ -53,6 +54,9 @@ def types() -> list[dict]:
 		rows.append(
 			{
 				"leave_type": name,
+				"code": row["code"],
+				"label": row["label"],
+				"is_lwp": row["is_lwp"],
 				"role": role,
 				"hint": hint_for(role, settings),
 				"balance": balances.get(name),

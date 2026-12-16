@@ -89,7 +89,7 @@ class TestAdvance(IntegrationTestCase):
 	# --- registry
 
 	def test_registry(self):
-		self.assertEqual(list(KINDS)[-2:], ["expense", "advance"])
+		self.assertIn("advance", KINDS)  # the full list is asserted once, in test_kinds
 		kind = get_kind("advance")
 		self.assertEqual((kind.doctype, kind.withdraw_removes), (DOCTYPE, True))
 		for user in SEED_USERS:

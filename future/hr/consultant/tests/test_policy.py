@@ -137,14 +137,38 @@ class TestConsultantPolicy(IntegrationTestCase):
 		self.assertFalse(policy.is_consultant(consultant))
 
 	def test_balance_no_fee_run_mid_month_joiner(self):
+		# ruling S4b: counted from the 1st like the fee run, not from the joining date
 		emp = self._employee("Consultant", joined=date(2019, 5, 10))
 		for day in (10, 11, 12):
 			self._attend(emp, date(2019, 5, day))
-		balance = policy.mco_balance(emp, DAY)
-		self.assertEqual(balance["off_days"], 2)
+		balance = policy.mco_balance(emp, DAY)  # counted 1..14 = 14 days, worked 3
+		self.assertEqual(balance["off_days"], 11)
 		self.assertEqual(balance["carry_in"], 0)
 		self.assertEqual(balance["per_month"], 4)
-		self.assertEqual(balance["available"], 2)
+		self.assertEqual(balance["available"], -7)
+
+	def test_no_attendance_means_no_off_days(self):
+		# the fee run pays a consultant with no submitted attendance in full (off_days 0)
+		emp = self._employee("Consultant", joined=date(2019, 5, 1))
+		balance = policy.mco_balance(emp, DAY)
+		self.assertEqual(balance["off_days"], 0)
+		self.assertEqual(balance["available"], 4)
+
+	def test_mid_month_joiner_matches_fee_run(self):
+		emp = self._employee("Consultant", joined=date(2019, 5, 10), custom_monthly_gross=1000)
+		for day in range(10, 32):
+			if day not in (20, 21):
+				self._attend(emp, date(2019, 5, day))
+		# the balance on the last day counts the 1st..30th; the 31st is worked, so the off days of the
+		# whole month are the same as the fee run's
+		balance = policy.mco_balance(emp, date(2019, 5, 31))
+		run = frappe.get_doc({"doctype": "Consultant Fee Run", "fee_month": MONTH, "company": seed.COMPANY})
+		ConsultantFeeRun.get_consultants(run)
+		row = next(r for r in run.items if r.employee == emp)
+		self.assertEqual(balance["off_days"], row.off_days)
+		self.assertEqual(balance["off_days"], 11)
+		self.assertEqual(balance["carry_in"] + balance["per_month"], row.leave_allowed)
+		self.assertEqual(max(balance["available"], 0), row.leave_closing)
 
 	def test_balance_uses_last_submitted_run_only(self):
 		emp = self.cid
@@ -156,13 +180,14 @@ class TestConsultantPolicy(IntegrationTestCase):
 		emp = self._employee("Consultant", joined=date(2019, 5, 10))
 		self._attend(emp, date(2019, 5, 10), "Half Day")
 		self._attend(emp, date(2019, 5, 11), "Work From Home")
-		balance = policy.mco_balance(emp, DAY)  # counted 10..14 = 5 days, worked 1.5
-		self.assertEqual(balance["off_days"], 3.5)
-		self.assertEqual(balance["available"], 0.5)
+		balance = policy.mco_balance(emp, DAY)  # counted 1..14 = 14 days, worked 1.5
+		self.assertEqual(balance["off_days"], 12.5)
+		self.assertEqual(balance["available"], -8.5)
 
 	def test_balance_may_go_negative(self):
 		emp = self._employee("Consultant", joined=date(2019, 5, 1))
-		self.assertEqual(policy.mco_balance(emp, DAY)["available"], 4 - 14)
+		self._attend(emp, date(2019, 5, 1))
+		self.assertEqual(policy.mco_balance(emp, DAY)["available"], 4 - 13)
 
 	def test_consultant_may_apply_only_mco_or_lwp(self):
 		emp = self.cid
@@ -181,6 +206,37 @@ class TestConsultantPolicy(IntegrationTestCase):
 			rules.validate_leave_application(apply("Casual Leave"))
 		policy.validate_consultant_leave(apply("Monthly Consultant Off"))
 		policy.validate_consultant_leave(apply("Leave Without Pay"))
+
+	def test_existing_consultant_request_can_still_be_decided(self):
+		# spec 5.6: re-grouping takes effect from the next request; open requests are not touched
+		emp = self.cid
+		doc = frappe.new_doc("Leave Application")
+		doc.update(
+			{
+				"employee": emp,
+				"leave_type": "Casual Leave",
+				"from_date": "2019-05-20",
+				"to_date": "2019-05-20",
+				"total_leave_days": 1,
+				"company": seed.COMPANY,
+				"posting_date": "2019-05-01",
+				"status": "Open",
+			}
+		)
+		doc.set_new_name()
+		doc.db_insert()
+		self.addCleanup(frappe.db.delete, "Leave Application", {"name": doc.name})
+		# what a reject (status + submit) runs: the validate hook on the stored, unchanged request
+		saved = frappe.get_doc("Leave Application", doc.name)
+		saved.load_doc_before_save()
+		saved.status = "Rejected"
+		rules.validate_leave_application(saved)
+		# changing the type of an existing request is checked again
+		other = frappe.get_doc("Leave Application", doc.name)
+		other.load_doc_before_save()
+		other.leave_type = "Sick Leave"
+		with self.assertRaises(frappe.ValidationError):
+			policy.validate_consultant_leave(other)
 
 	def test_staff_cannot_apply_mco(self):
 		staff = self._employee("Staff")
@@ -210,10 +266,11 @@ class TestConsultantPolicy(IntegrationTestCase):
 
 	def test_saved_zero_paid_days_means_zero(self):
 		emp = self._employee("Consultant", joined=date(2019, 5, 10))
+		self._attend(emp, date(2019, 5, 10))
 		frappe.db.set_single_value(HR_SETTINGS, "consultant_leaves_per_month", 0)
 		balance = policy.mco_balance(emp, DAY)
 		self.assertEqual(balance["per_month"], 0)
-		self.assertEqual(balance["available"], -5)
+		self.assertEqual(balance["available"], -13)
 
 	def test_group_setting_must_be_a_group_option(self):
 		settings = frappe.get_single(HR_SETTINGS)

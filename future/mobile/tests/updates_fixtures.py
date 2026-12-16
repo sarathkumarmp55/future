@@ -3,11 +3,13 @@
     bench --site futuretest.local execute future.mobile.tests.updates_fixtures.dump \\
         --kwargs "{'out_dir': '<dir>'}"
 
-Writes home.staff / home.consultant (bootstrap), leave.types.staff / leave.types.consultant,
+Writes home.staff / home.staff.flags_off / home.consultant (bootstrap), leave.types.staff /
+leave.types.consultant (connect.leave.types, the endpoint the app calls),
 calendar.month (with its legend), compoff.availed, team.summary.team / team.summary.consultants,
 team.members.team / team.members.consultants, attendance.reasons, approvals.get.attendance.reason
-(a regularisation with a reason and a missed punch) and approvals.get.leave.mco (a Consultant Off
-request).
+(a regularisation with a reason and a missed punch), approvals.get.leave.mco (a Consultant Off
+request) and leave.preview.mco.this_month / leave.preview.mco.next_month (MCO previews with the days
+that fall in this month from today on, and the consultant's other open MCO days this month).
 
 It makes its own throwaway users, employees, departments, allocations, punches, leave and requests
 under a database savepoint, calls the real endpoints as them, and rolls everything back (settings
@@ -19,11 +21,12 @@ from datetime import datetime, timedelta
 from unittest import mock
 
 import frappe
-from frappe.utils import add_days, get_first_day, getdate, nowdate
+from frappe.utils import add_days, get_first_day, get_last_day, getdate, nowdate
 
 from future.hr.consultant.policy import consultant_group, mco_leave_type
 from future.mobile.api.v1 import approvals, attendance, leave
 from future.mobile.connect import calendar, compoff, home, team
+from future.mobile.connect import leave as connect_leave
 from future.mobile.connect.context import clear_settings_cache
 from future.mobile.tests import seed
 
@@ -327,7 +330,14 @@ def _build() -> dict:
 	written = {}
 	frappe.set_user(anjali_user)
 	written["home.staff"] = home.bootstrap()
-	written["leave.types.staff"] = leave.types()
+	# the same staff member with both dashboard flags off (comp-off leaves the balances too)
+	frappe.db.set_single_value(CONNECT, {"show_regularisation_balance": 0, "show_comp_off_on_dashboard": 0})
+	clear_settings_cache()
+	written["home.staff.flags_off"] = home.bootstrap()
+	frappe.db.set_single_value(CONNECT, {"show_regularisation_balance": 1, "show_comp_off_on_dashboard": 1})
+	clear_settings_cache()
+	# the endpoint the app calls (connect.leave.types), not api.v1's
+	written["leave.types.staff"] = connect_leave.types()
 	written["compoff.availed"] = compoff.availed()
 	written["attendance.reasons"] = attendance.reasons()
 	# a missed-punch request of Anjali's own, for the approver's detail below
@@ -338,11 +348,19 @@ def _build() -> dict:
 
 	frappe.set_user(vishnu_user)
 	written["home.consultant"] = home.bootstrap()
-	written["leave.types.consultant"] = leave.types()
+	written["leave.types.consultant"] = connect_leave.types()
+	# MCO previews: two working days later this month (more than the 1 available), and next month
+	later = _working_days(vishnu, add_days(today, 1), getdate(get_last_day(today)))
+	assert len(later) >= 2, "too few working days left this month for the MCO preview"
+	written["leave.preview.mco.this_month"] = leave.preview(mco, str(later[0]), str(later[1]))
+	next_first = getdate(add_days(get_last_day(today), 1))
 	off_day = next(
 		d for d in _working_days(vishnu, add_days(today, 2), add_days(today, 20)) if d.weekday() not in (4, 5)
 	)
 	mco_request = leave.apply(mco, str(off_day), str(off_day), reason="Family function")["name"]
+	written["leave.preview.mco.next_month"] = leave.preview(
+		mco, str(next_first), str(add_days(next_first, 2))
+	)
 
 	frappe.set_user(manager_user)
 	written["team.summary.team"] = team.summary("team")
@@ -372,5 +390,18 @@ def _check(written: dict) -> None:
 	assert (detail["regularisation_reason"], detail["missed_punch"]) == (MISSED_PUNCH, "IN"), detail
 	assert written["approvals.get.leave.mco"]["title"] == "Consultant Off", written["approvals.get.leave.mco"]
 	assert {t["leave_type"] for t in written["leave.types.consultant"]} >= {mco_leave_type()}
+	for t in written["leave.types.staff"] + written["leave.types.consultant"]:
+		assert {"code", "label", "is_lwp"} <= set(t) and t["code"] and t["label"], t
+	mco_row = next(t for t in written["leave.types.consultant"] if t["leave_type"] == mco_leave_type())
+	assert (mco_row["code"], mco_row["label"], mco_row["is_lwp"]) == ("MCO", "Consultant Off", False), mco_row
+	assert all(t["is_lwp"] for t in written["leave.types.consultant"] if t is not mco_row)
+	flags_off = written["home.staff.flags_off"]
+	assert "COFF" not in flags_off["balances"] and not flags_off["show_comp_off_on_dashboard"], flags_off
+	this_month, next_month = written["leave.preview.mco.this_month"], written["leave.preview.mco.next_month"]
+	assert this_month["balance"] == consultant["mco"]["available"], this_month
+	assert this_month["mco_days"] == 2 and this_month["mco_pending"] == 0, this_month
+	assert next_month["mco_days"] == 0, next_month
+	mco_detail = written["approvals.get.leave.mco"]
+	assert mco_detail["employee_balance"] == consultant["mco"]["available"], mco_detail
 	assert [r["reason"] for r in written["attendance.reasons"]][0] == MISSED_PUNCH
 	assert '"LV"' not in frappe.as_json(written)

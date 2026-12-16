@@ -46,22 +46,26 @@ def _carry_in(employee: str, month_start) -> float:
 def mco_balance(employee: str, day: date | None = None) -> dict:
 	"""MCO days left this month: carry_in + per_month - off_days (may be negative).
 
-	Days counted run from the later of the 1st and the joining date up to the day before `day`."""
+	Counted exactly as the Consultant Fee Run counts the month: from the 1st (not the joining date)
+	up to the day before `day`; with no submitted attendance in that range nothing is counted as
+	off (the fee run pays such a consultant in full)."""
 	day = getdate(day)
 	month_start = getdate(get_first_day(day))
-	joined = frappe.db.get_value("Employee", employee, "date_of_joining")
-	start = max(month_start, getdate(joined)) if joined else month_start
 	end = getdate(add_days(day, -1))
-	counted = max((end - start).days + 1, 0)
-	worked = 0.0
+	counted = max((end - month_start).days + 1, 0)
+	off_days = 0.0
 	if counted:
 		rows = frappe.get_all(
 			"Attendance",
-			filters={"employee": employee, "docstatus": 1, "attendance_date": ["between", [start, end]]},
+			filters={
+				"employee": employee,
+				"docstatus": 1,
+				"attendance_date": ["between", [month_start, end]],
+			},
 			fields=["status"],
 		)
-		worked = sum(WORKED.get(r.status, 0) for r in rows)
-	off_days = max(counted - worked, 0)
+		if rows:
+			off_days = max(counted - sum(WORKED.get(r.status, 0) for r in rows), 0)
 	carry_in = _carry_in(employee, month_start)
 	per_month = flt(hr_setting("consultant_leaves_per_month", DEFAULT_PER_MONTH))
 	return {
@@ -73,9 +77,13 @@ def mco_balance(employee: str, day: date | None = None) -> dict:
 
 
 def validate_consultant_leave(doc) -> None:
-	"""A consultant may apply only for MCO or an unpaid leave type; staff may not use MCO."""
+	"""A consultant may apply only for MCO or an unpaid leave type; staff may not use MCO.
+
+	Checked on a new request or when its employee or leave type changes."""
 	if not doc.leave_type:
 		return  # the mandatory check reports it
+	if not (doc.is_new() or doc.has_value_changed("leave_type") or doc.has_value_changed("employee")):
+		return  # spec 5.6: existing requests are not touched (approve/reject is a submit, so a validate)
 	mco = mco_leave_type()
 	if is_consultant(doc.employee):
 		if (mco and doc.leave_type == mco) or frappe.db.get_value("Leave Type", doc.leave_type, "is_lwp"):

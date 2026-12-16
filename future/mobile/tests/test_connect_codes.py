@@ -2,13 +2,15 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, getdate, nowdate
+from frappe.utils import add_days, flt, getdate, nowdate
 
 from future.hr.consultant import policy
 from future.mobile.api.v1 import leave
 from future.mobile.connect import calendar as cal
 from future.mobile.connect import codes, compoff, home
+from future.mobile.connect import leave as connect_leave
 from future.mobile.connect.context import clear_settings_cache
+from future.mobile.kinds import leave as leave_kind
 from future.mobile.kinds.leave import LeaveKind
 from future.mobile.notifications import render
 from future.mobile.tests import seed
@@ -315,3 +317,113 @@ class TestConnectCodes(seed.RestoreConnectSettings, IntegrationTestCase):
 			self.assertEqual(render.lock_screen(gone, "en")["title"], plain_title)
 			blank = {"hr_api_event": event, "reference_document_type": "Leave Application"}
 			self.assertEqual(render.in_app(blank, "en", {})["title"], plain_title)
+
+	# --- final fix wave
+
+	def test_connect_types_consultant_has_code_label_lwp(self):
+		self._as_consultant()
+		frappe.set_user(seed.EMPLOYEE_USER)
+		out = connect_leave.types()
+		mco = next(t for t in out if t["leave_type"] == MCO)
+		self.assertEqual((mco["code"], mco["label"], mco["is_lwp"]), ("MCO", "Consultant Off", False))
+		for t in out:
+			if t["leave_type"] != MCO:
+				self.assertTrue(t["is_lwp"], t)
+		self.assertEqual([t["leave_type"] for t in out], [t["leave_type"] for t in leave.types()])
+
+	def test_connect_types_staff_have_codes(self):
+		frappe.set_user(seed.EMPLOYEE_USER)
+		out = connect_leave.types()
+		self.assertTrue(out)
+		for t in out:
+			self.assertTrue(t["code"])
+			self.assertNotEqual(t["code"], "LV")
+			self.assertTrue(t["label"])
+			self.assertIn("is_lwp", t)
+			self.assertIn("role", t)
+
+	def _with_comp_off_balance(self, flag):
+		self._leave_type("Compensatory Off")
+		frappe.db.set_single_value(SETTINGS, "comp_off_leave_type", "Compensatory Off")
+		frappe.db.set_single_value(SETTINGS, "show_comp_off_on_dashboard", flag)
+		self._set_rows([("Compensatory Off", "COFF"), ("Casual Leave", "CL")])
+		rows = [
+			{"leave_type": "Casual Leave", "balance": 2.0},
+			{"leave_type": "Compensatory Off", "balance": 1.0},
+		]
+		with patch.object(home.leave, "balances", lambda: rows):
+			return home._balances()
+
+	def test_balances_hide_comp_off_when_flag_off(self):
+		out, labels = self._with_comp_off_balance(0)
+		self.assertEqual(out, {"CL": 2.0})
+		self.assertNotIn("COFF", labels)
+
+	def test_balances_show_comp_off_when_flag_on(self):
+		out, labels = self._with_comp_off_balance(1)
+		self.assertEqual(out, {"CL": 2.0, "COFF": 1.0})
+		self.assertIn("COFF", labels)
+
+	def test_preview_mco_shows_mco_available(self):
+		self._as_consultant()
+		frappe.set_user(seed.EMPLOYEE_USER)
+		day = add_days(nowdate(), 1)
+		fake = {"available": 2.5, "carry_in": 0, "per_month": 4, "off_days": 1.5}
+		with patch.object(policy, "mco_balance", lambda employee, day=None: fake):
+			out = leave.preview(MCO, day, day)
+		self.assertEqual(out["balance"], 2.5)
+		self.assertEqual(out["balance_after"], 2.5 - out["days"])
+
+	def test_approval_balance_mco_is_mco_available(self):
+		self._as_consultant()
+		name = self._mco_leave(MCO)
+		doc = frappe.get_doc("Leave Application", name)
+		fake = {"available": 3.0, "carry_in": 0, "per_month": 4, "off_days": 1}
+		with patch.object(policy, "mco_balance", lambda employee, day=None: fake):
+			self.assertEqual(leave_kind._employee_balance(doc), 3.0)
+
+	def test_preview_mco_counts_only_this_month_from_today(self):
+		from frappe.utils import add_months, get_first_day, get_last_day
+		from hrms.hr.doctype.leave_application.leave_application import get_number_of_leave_days
+
+		self._as_consultant()
+		today = getdate(nowdate())
+		month_end = getdate(get_last_day(today))
+		next_first = getdate(get_first_day(add_months(today, 1)))
+		frappe.db.delete("Leave Application", {"employee": self.employee, "leave_type": MCO})
+
+		def count(a, b):
+			return flt(get_number_of_leave_days(self.employee, MCO, a, b, 0, None))
+
+		frappe.set_user(seed.EMPLOYEE_USER)
+		# a request that runs into next month: only today..month end can use this month's MCO
+		out = leave.preview(MCO, str(today), str(add_days(next_first, 3)))
+		self.assertEqual(out["mco_days"], count(today, month_end))
+		self.assertEqual(out["mco_pending"], 0)
+		# next month only: nothing of this month
+		out = leave.preview(MCO, str(next_first), str(add_days(next_first, 2)))
+		self.assertEqual((out["mco_days"], out["mco_pending"]), (0, 0))
+		# backdated days are already counted as off in `available`
+		if today.day > 1:
+			out = leave.preview(MCO, str(get_first_day(today)), str(add_days(today, -1)))
+			self.assertEqual(out["mco_days"], 0)
+		# another open MCO request later this month is pending against the same balance
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc(
+			{
+				"doctype": "Leave Application",
+				"employee": self.employee,
+				"leave_type": MCO,
+				"from_date": today,
+				"to_date": month_end,
+				"status": "Open",
+				"docstatus": 0,
+				"company": seed.COMPANY,
+			}
+		)
+		doc.db_insert()
+		frappe.set_user(seed.EMPLOYEE_USER)
+		out = leave.preview(MCO, str(next_first), str(next_first))
+		self.assertEqual(out["mco_pending"], count(today, month_end))
+		# staff types carry no MCO figures
+		self.assertNotIn("mco_days", leave.preview("Leave Without Pay", str(today), str(today)))

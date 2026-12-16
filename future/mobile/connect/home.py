@@ -23,13 +23,6 @@ from future.mobile.connect.punch import punch_state
 
 SLIDER_MAX = 10
 UPDATES_PREVIEW_MAX = 3
-# used by connect.team for its leave balances
-BALANCE_CODES = {
-	"cl_leave_type": "CL",
-	"sl_leave_type": "SL",
-	"el_leave_type": "EL",
-	"comp_off_leave_type": "COFF",
-}
 
 
 @connect_api(methods=["GET"])
@@ -84,13 +77,18 @@ def _today_punch(employee: str, today) -> dict:
 
 
 def _balances() -> tuple[dict, dict]:
-	"""({code: balance}, {code: label}) for every allocated leave type."""
+	"""({code: balance}, {code: label}) for every allocated leave type. Comp-off is left out unless
+	show_comp_off_on_dashboard is on (client item 4: it has its own section)."""
 	mco = policy.mco_leave_type()
+	settings = get_settings()
+	comp_off = None if cint(settings.show_comp_off_on_dashboard) else settings.comp_off_leave_type
 	lwps = set(frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name"))
 	out, labels = {}, {}
 	for b in leave.balances():
 		if b["leave_type"] == mco or b["leave_type"] in lwps:
 			continue  # MCO is shown through `mco`; unpaid leave has no balance
+		if comp_off and b["leave_type"] == comp_off:
+			continue
 		code = codes.code_for(b["leave_type"], lwps)
 		out[code] = out.get(code, 0) + flt(b["balance"])
 		labels[code] = codes.label_for(b["leave_type"])

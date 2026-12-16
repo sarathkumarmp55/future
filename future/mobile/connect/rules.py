@@ -64,9 +64,7 @@ def _validate_dot_leave(doc, settings):
 	gender = frappe.db.get_value("Employee", doc.employee, "gender")
 	if settings.dot_allowed_gender and gender != settings.dot_allowed_gender:
 		frappe.throw(
-			_("DOT Leave is only available to {0} employees.").format(
-				_(settings.dot_allowed_gender).lower()
-			)
+			_("DOT Leave is only available to {0} employees.").format(_(settings.dot_allowed_gender).lower())
 		)
 
 	_validate_dot_monthly_cap(doc, settings)
@@ -88,7 +86,10 @@ def _days_in_slice(row, slice_from, slice_to):
 	if lo > hi:
 		return 0
 	half_day_date = getdate(row.half_day_date) if row.half_day and row.half_day_date else None
-	half = cint(row.half_day) and (lo == hi == getdate(row.from_date) == getdate(row.to_date) or (half_day_date and lo <= half_day_date <= hi))
+	half = cint(row.half_day) and (
+		lo == hi == getdate(row.from_date) == getdate(row.to_date)
+		or (half_day_date and lo <= half_day_date <= hi)
+	)
 	return _days(row.employee, row.leave_type, lo, hi, 1 if half else 0, half_day_date if half else None)
 
 
@@ -143,8 +144,14 @@ def validate_attendance_request(doc, method=None):
 		reason = _require_regularisation_reason(doc)
 	elif doc.get("custom_regularisation_reason"):
 		reason = frappe.db.get_value(
-			"Regularisation Reason", doc.custom_regularisation_reason, ["counts_toward_limit"], as_dict=True
+			"Regularisation Reason",
+			doc.custom_regularisation_reason,
+			["needs_punch_type", "counts_toward_limit"],
+			as_dict=True,
 		)
+	if reason and not reason.needs_punch_type and doc.get("custom_missed_punch"):
+		# Desk too: a reason without IN / OUT never keeps a stale missed punch for approvers to see
+		doc.custom_missed_punch = None
 	if not _counts_toward_cap(doc, reason):
 		return
 	cap = cint(get_settings().regularisation_max_per_month)

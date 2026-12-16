@@ -150,10 +150,7 @@ class TestAttendanceRequests(IntegrationTestCase):
 	# --- registry
 
 	def test_registry(self):
-		self.assertEqual(
-			list(KINDS),
-			["leave", "attendance", "compoff", "shift", "expense", "advance", "resignation"],
-		)
+		self.assertIn("attendance", KINDS)  # the full list is asserted once, in test_kinds
 		kind = get_kind("attendance")
 		self.assertEqual((kind.key, kind.doctype), ("attendance", DOCTYPE))
 		self.assertIs(kind.withdraw_removes, True)
@@ -163,7 +160,9 @@ class TestAttendanceRequests(IntegrationTestCase):
 	# --- create
 
 	def test_create_open_request_for_session_employee(self):
-		result = attendance.request_create(self._day(0), self._day(1), MEETING, explanation="  Client visit  ")
+		result = attendance.request_create(
+			self._day(0), self._day(1), MEETING, explanation="  Client visit  "
+		)
 		self.assertEqual(result["status"], "Open")
 		self.assertEqual(frappe.db.get_value(DOCTYPE, result["name"], "employee"), self.seed["employee"])
 		detail = requests.get("attendance", result["name"])
@@ -269,7 +268,9 @@ class TestAttendanceRequests(IntegrationTestCase):
 			attendance.request_create(str(self.friday), str(self.friday), MEETING)
 		frappe.local.lang = "en"
 		# Asking to include holidays makes the day count.
-		name = attendance.request_create(str(self.friday), str(self.friday), MEETING, include_holidays=1)["name"]
+		name = attendance.request_create(str(self.friday), str(self.friday), MEETING, include_holidays=1)[
+			"name"
+		]
 		self.assertIs(requests.get("attendance", name)["include_holidays"], True)
 
 	# --- list, status, timeline

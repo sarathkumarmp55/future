@@ -14,6 +14,7 @@ from frappe import _
 from frappe.utils import flt
 from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
 
+from future.hr.consultant import policy
 from future.mobile.connect import codes
 from future.mobile.connect.chain import LEVEL_FIELD, is_chain_approver
 from future.mobile.kinds.base import (
@@ -317,6 +318,10 @@ def _employee_balance(doc) -> float | None:
 	by User Permissions has none of them, and gets no actions either)."""
 	if frappe.db.get_value("Leave Type", doc.leave_type, "is_lwp"):
 		return None
+	mco = policy.mco_leave_type()
+	if mco and doc.leave_type == mco:
+		# MCO has no allocation: what the consultant has left this month, as the fee run counts it
+		return flt(policy.mco_balance(doc.employee)["available"])
 	try:
 		balance = get_leave_balance_on(
 			doc.employee,

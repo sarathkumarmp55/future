@@ -83,7 +83,9 @@ class TestRegularisationReasons(IntegrationTestCase):
 		rows = attendance.reasons()
 		self.assertEqual([r["reason"] for r in rows], ORDER)
 		self.assertEqual({r["name"] for r in rows}, set(ORDER))
-		self.assertEqual({r["reason"]: r["needs_punch_type"] for r in rows}, {**dict.fromkeys(ORDER, 0), MISSED: 1})
+		self.assertEqual(
+			{r["reason"]: r["needs_punch_type"] for r in rows}, {**dict.fromkeys(ORDER, 0), MISSED: 1}
+		)
 		counts = {
 			r.name: r.counts_toward_limit
 			for r in frappe.get_all("Regularisation Reason", fields=["name", "counts_toward_limit"])
@@ -130,7 +132,9 @@ class TestRegularisationReasons(IntegrationTestCase):
 
 	def test_missed_punch_needs_in_or_out(self):
 		for bad in ("", "BOTH", "in out"):
-			with self.assertRaisesRegex(frappe.ValidationError, "Say whether the missed punch was IN or OUT."):
+			with self.assertRaisesRegex(
+				frappe.ValidationError, "Say whether the missed punch was IN or OUT."
+			):
 				attendance.request_create(self._day(0), self._day(0), MISSED, missed_punch=bad)
 		self.assertFalse(frappe.db.exists(DOCTYPE, {"employee": self.seed["employee"]}))
 		name = self._create(0, MISSED, missed_punch="in")
@@ -154,6 +158,30 @@ class TestRegularisationReasons(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "Say whether the missed punch was IN or OUT."):
 			frappe.get_doc({**values, "custom_regularisation_reason": MISSED}).insert()
 
+	def test_desk_clears_missed_punch_when_reason_needs_none(self):
+		frappe.set_user("Administrator")
+		values = {
+			"doctype": DOCTYPE,
+			"employee": self.seed["employee"],
+			"company": frappe.db.get_value("Employee", self.seed["employee"], "company"),
+			"from_date": self._day(0),
+			"to_date": self._day(0),
+			"reason": "On Duty",
+		}
+		doc = frappe.get_doc(
+			{**values, "custom_regularisation_reason": BIOMETRIC, "custom_missed_punch": "OUT"}
+		)
+		doc.insert()
+		self.assertFalse(frappe.db.get_value(DOCTYPE, doc.name, "custom_missed_punch"))
+		# HR switching an existing request from Missed Punch to a reason without IN / OUT drops it too
+		doc = frappe.get_doc({**values, "from_date": self._day(1), "to_date": self._day(1)})
+		doc.update({"custom_regularisation_reason": MISSED, "custom_missed_punch": "IN"})
+		doc.insert()
+		self.assertEqual(frappe.db.get_value(DOCTYPE, doc.name, "custom_missed_punch"), "IN")
+		doc.custom_regularisation_reason = BRANCH
+		doc.save()
+		self.assertFalse(frappe.db.get_value(DOCTYPE, doc.name, "custom_missed_punch"))
+
 	# --- the cap
 
 	def test_cap_counts_only_flagged_reasons(self):
@@ -162,7 +190,9 @@ class TestRegularisationReasons(IntegrationTestCase):
 			self._create(offset, MEETING)
 		self._create(2, BIOMETRIC)
 		self._create(3, NETWORK)
-		with self.assertRaisesRegex(frappe.ValidationError, "Only 2 regularisation requests are allowed per month"):
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "Only 2 regularisation requests are allowed per month"
+		):
 			self._create(6, MISSED, missed_punch="IN")
 		self._create(6, FIELD)  # a reason that does not count still goes through at the cap
 
@@ -171,7 +201,9 @@ class TestRegularisationReasons(IntegrationTestCase):
 		self._legacy(0)
 		self._legacy(1)
 		self._legacy(2, reason="On Duty")  # an old On Duty request never counted
-		with self.assertRaisesRegex(frappe.ValidationError, "Only 2 regularisation requests are allowed per month"):
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "Only 2 regularisation requests are allowed per month"
+		):
 			self._create(3, NETWORK)
 		self._create(3, MEETING)
 
@@ -191,7 +223,12 @@ class TestRegularisationReasons(IntegrationTestCase):
 		plain = self._create(1, BIOMETRIC)
 		detail = requests.get("attendance", missed)
 		self.assertEqual(
-			(detail["title"], detail["regularisation_reason"], detail["missed_punch"], detail["attendance_reason"]),
+			(
+				detail["title"],
+				detail["regularisation_reason"],
+				detail["missed_punch"],
+				detail["attendance_reason"],
+			),
 			(MISSED, MISSED, "OUT", "On Duty"),
 		)
 		detail = requests.get("attendance", plain)
