@@ -60,8 +60,11 @@ class TestScoring(PerformanceTestCase):
 			self._template("Short Qual", rows=rows)
 		rows[2]["weight"] = 100
 		self.assertTrue(self._template("Fine", rows=rows).name)
-		# one section alone is fine too
-		self.assertTrue(self._template("Quant Only", rows=rows[:2], designations=()).name)
+		# a template needs both sections: the overall score weighs both
+		with self.assertRaisesRegex(frappe.ValidationError, "Qualitative.*both sections"):
+			self._template("Quant Only", rows=rows[:2], designations=())
+		with self.assertRaisesRegex(frappe.ValidationError, "Quantitative.*both sections"):
+			self._template("Qual Only", rows=rows[2:], designations=())
 
 	def test_designation_in_two_templates_refused(self):
 		first = self._template("First")
@@ -135,8 +138,27 @@ class TestScoring(PerformanceTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			self._appraisal(self.emp)
 
+	def _visible(self, user, names):
+		cond = permissions.query_conditions(user) or "1=1"
+		return set(
+			frappe.db.sql_list(
+				f"select name from `tabPerformance Appraisal` where name in %s and ({cond})", (tuple(names),)
+			)
+		)
+
+	def _can(self, user, name, ptype="read"):
+		return bool(frappe.has_permission("Performance Appraisal", ptype, doc=name, user=user))
+
+	def _move(self, doc, status):
+		doc.reload()
+		doc.flags.from_flow = True
+		doc.status = status
+		doc.save(ignore_permissions=True)
+
 	def test_permissions_employee_own_appraiser_hod_hr(self):
 		self._org()
+		# scope only here; the appraisee's own view before Completed is test_own_appraisal_hidden_until_completed
+		self.set_settings(appraisal_show_appraiser_before_completed=1)
 		mine = self._appraisal(self.emp, appraiser=self.rm_emp)
 		theirs = self._appraisal(self.other_emp)
 		self.assertEqual(mine.appraiser_user, self.rm_user)
@@ -237,3 +259,69 @@ class TestScoring(PerformanceTestCase):
 		settings.appraisal_quantitative_weight = 120
 		with self.assertRaisesRegex(frappe.ValidationError, "between 0 and 100"):
 			settings.save(ignore_permissions=True)
+
+	def test_own_appraisal_hidden_until_completed(self):
+		self._org()
+		self.set_settings(appraisal_show_appraiser_before_completed=0)
+		mine = self._appraisal(self.emp, appraiser=self.rm_emp)
+		names = [mine.name]
+		for status in ("Not Started", "Self Submitted", "Appraiser Submitted"):
+			if status != "Not Started":
+				self._move(mine, status)
+			self.assertEqual(self._visible(self.emp_user, names), set(), status)
+			self.assertFalse(self._can(self.emp_user, mine.name), status)
+			# the other readers are unchanged
+			for user in (self.rm_user, self.hod_user, self.hr_user, self.mgmt_user):
+				self.assertEqual(self._visible(user, names), {mine.name}, (status, user))
+				self.assertTrue(self._can(user, mine.name), (status, user))
+		self._move(mine, "Completed")
+		self.assertEqual(self._visible(self.emp_user, names), {mine.name})
+		self.assertTrue(self._can(self.emp_user, mine.name))
+		self.assertFalse(self._can(self.emp_user, mine.name, "write"))
+		# with the setting on, the appraisee opens it at any status
+		self.set_settings(appraisal_show_appraiser_before_completed=1)
+		for status in ("Not Started", "Self Submitted", "Appraiser Submitted"):
+			self._move(mine, status)
+			self.assertEqual(self._visible(self.emp_user, names), {mine.name}, status)
+			self.assertTrue(self._can(self.emp_user, mine.name), status)
+
+	def test_management_role_from_settings(self):
+		self._org()
+		mine = self._appraisal(self.emp, appraiser=self.rm_emp)
+		theirs = self._appraisal(self.other_emp)
+		names = [mine.name, theirs.name]
+		self.roles += ["Perftest Board", "Perftest Council"]
+		policy.ensure_role("Perftest Board")
+		board = self._user("Board", ("Perftest Board",))
+
+		def has_read(role):
+			return frappe.db.get_value(
+				"Custom DocPerm",
+				{"parent": "Performance Appraisal", "role": role, "permlevel": 0},
+				["read", "report", "print", "write"],
+				as_dict=True,
+			)
+
+		# not the management role yet: no rule, nothing visible
+		self.assertIsNone(has_read("Perftest Board"))
+		self.assertFalse(self._can(board, theirs.name))
+		# saving the settings with a new role gives that role read access
+		settings = frappe.get_single(SETTINGS)
+		settings.performance_management_role = "Perftest Board"
+		settings.save(ignore_permissions=True)
+		self.assertEqual(dict(has_read("Perftest Board")), {"read": 1, "report": 1, "print": 1, "write": 0})
+		self.assertTrue(policy.is_management(board))
+		self.assertEqual(self._visible(board, names), set(names))
+		self.assertTrue(self._can(board, mine.name))
+		self.assertTrue(self._can(board, theirs.name))
+		self.assertFalse(self._can(board, theirs.name, "write"))
+		# the standard rules were kept when the custom ones took over
+		self.assertTrue(self._can(self.hr_user, theirs.name, "write"))
+		self.assertTrue(self._can(self.rm_user, mine.name))
+		# after_migrate does the same for a role set without a save
+		self.set_settings(performance_management_role="Perftest Council")
+		policy.ensure_roles()
+		self.assertTrue(frappe.db.exists("Role", "Perftest Council"))
+		self.assertEqual(has_read("Perftest Council").read, 1)
+		self.assertFalse(policy.is_management(board))
+		self.assertFalse(self._can(board, theirs.name))

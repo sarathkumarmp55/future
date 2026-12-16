@@ -80,9 +80,8 @@ class PerformanceTestCase(IntegrationTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
-		self._singles_before = frappe.db.sql(
-			"select field, value from tabSingles where doctype=%s and field in %s", (SETTINGS, FIELDS)
-		)
+		# every stored value: a settings save (test_management_role_from_settings) rewrites them all
+		self._singles_before = frappe.db.sql("select field, value from tabSingles where doctype=%s", SETTINGS)
 		self._tat_before = frappe.db.sql(
 			f"select {', '.join(TAT_COLUMNS)} from `tabMRF TAT Rule` where parent=%s and parenttype=%s",
 			(SETTINGS, SETTINGS),
@@ -105,7 +104,7 @@ class PerformanceTestCase(IntegrationTestCase):
 		"""Put the stored values and the TAT rows back exactly: a field with no row before ends with none."""
 		frappe.set_user("Administrator")
 		frappe.db.rollback()
-		frappe.db.sql("delete from tabSingles where doctype=%s and field in %s", (SETTINGS, FIELDS))
+		frappe.db.sql("delete from tabSingles where doctype=%s", SETTINGS)
 		for field, value in self._singles_before:
 			frappe.db.sql(
 				"insert into `tabSingles` (doctype, field, value) values (%s, %s, %s)",
@@ -142,7 +141,10 @@ class PerformanceTestCase(IntegrationTestCase):
 		for user in self.users:
 			frappe.delete_doc("User", user, force=True, ignore_permissions=True)
 		for role in self.roles:
+			for name in frappe.get_all("Custom DocPerm", {"role": role}, pluck="name"):
+				frappe.delete_doc("Custom DocPerm", name, force=True, ignore_permissions=True)
 			frappe.delete_doc("Role", role, force=True, ignore_permissions=True)
+		frappe.clear_cache(doctype="Performance Appraisal")
 		for name in self.work_locations:
 			frappe.delete_doc("Work Location", name, force=True, ignore_permissions=True)
 

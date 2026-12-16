@@ -31,6 +31,12 @@ class FutureHRSettings(Document):
 		if self.tenure_enabled and not self.tenure_start_from:
 			self.tenure_start_from = today()
 
+	def on_update(self):
+		if self.has_value_changed("performance_management_role"):
+			from future.hr.performance.policy import ensure_management_access
+
+			ensure_management_access(self.performance_management_role)
+
 	def validate_appraisal_weight(self):
 		if not 0 <= flt(self.appraisal_quantitative_weight) <= 100:
 			frappe.throw(_("Quantitative Weight in Overall must be between 0 and 100."))

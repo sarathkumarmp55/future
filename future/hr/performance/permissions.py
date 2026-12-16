@@ -1,12 +1,15 @@
 """Who may see a Performance Appraisal: HR, System Managers and Management all; an employee their own;
-the appraiser, the reporting manager and the HOD (over the department subtree) theirs. Only HR writes
+the appraiser, the reporting manager and the HOD (over the department subtree) theirs. The appraisee
+opens their own only once Completed, unless appraisal_show_appraiser_before_completed is on. Only HR writes
 (Desk); the app's changes go through the flow with ignore_permissions."""
 
 import frappe
+from frappe.utils import cint
 
 from future.hr.performance import policy
 
 DOCTYPE = "Performance Appraisal"
+COMPLETED = "Completed"
 READ = (None, "read", "select", "print", "export", "report", "email")
 
 
@@ -32,13 +35,26 @@ def _hod_departments(own: list[str]) -> list[str]:
 	return sorted(names)
 
 
+def _hides_own() -> bool:
+	"""The appraisee does not open their own appraisal (appraiser ratings, scores, comments) before
+	Completed unless the setting shows them; the app serves its own filtered view instead."""
+	return not cint(policy.settings().appraisal_show_appraiser_before_completed)
+
+
 def query_conditions(user: str | None = None) -> str:
 	user = user or frappe.session.user
-	if _unrestricted(user) or policy.is_management(user):
+	if _unrestricted(user):
 		return ""
 	table = f"`tab{DOCTYPE}`"
 	quoted = frappe.db.escape(user)
 	mine = f"(select `name` from `tabEmployee` where `user_id` = {quoted})"
+	own_rule = (
+		f"({table}.`employee` not in {mine} or {table}.`status` = {frappe.db.escape(COMPLETED)})"
+		if _hides_own()
+		else ""
+	)
+	if policy.is_management(user):
+		return own_rule
 	parts = [
 		f"{table}.`employee` in {mine}",
 		f"{table}.`appraiser_user` = {quoted}",
@@ -48,7 +64,8 @@ def query_conditions(user: str | None = None) -> str:
 	departments = _hod_departments(_own(user))
 	if departments:
 		parts.append(f"{table}.`department` in ({', '.join(frappe.db.escape(d) for d in departments)})")
-	return "(" + " or ".join(parts) + ")"
+	scope = "(" + " or ".join(parts) + ")"
+	return f"({own_rule} and {scope})" if own_rule else scope
 
 
 def _in_scope(row, user: str) -> bool:
@@ -67,13 +84,15 @@ def has_permission(doc, ptype: str | None = None, user: str | None = None, **kwa
 		return True
 	if ptype not in READ:
 		return False
-	if policy.is_management(user):
-		return True
 	name = doc.get("name")
 	if not name or not frappe.db.exists(DOCTYPE, name):
 		return False
 	# read from the database: the doc handed in may have fields stripped
 	row = frappe.db.get_value(
-		DOCTYPE, name, ["employee", "appraiser", "appraiser_user", "department"], as_dict=True
+		DOCTYPE, name, ["employee", "appraiser", "appraiser_user", "department", "status"], as_dict=True
 	)
+	if row.status != COMPLETED and row.employee in _own(user) and _hides_own():
+		return False
+	if policy.is_management(user):
+		return True
 	return _in_scope(row, user)

@@ -20,6 +20,9 @@ OWNED = (
 )
 DEFAULT_TAT_RULES = (("Executive", 30), ("Associate Manager", 30), ("Managerial", 90))
 TEMPLATE = "Appraisal Scorecard Template"
+# the doctypes the management role reads (rule added for the role named in settings)
+MANAGED = ("Performance Appraisal",)
+MANAGEMENT_RIGHTS = ("read", "report", "print")
 
 
 def _typed(df, value):
@@ -107,13 +110,51 @@ def template_for(designation: str | None) -> str | None:
 
 
 def ensure_roles() -> None:
-	"""The management and MRF requester roles named in settings (defaults when unset)."""
+	"""The management and MRF requester roles named in settings (defaults when unset), and the
+	management role's read access to Performance Appraisal."""
 	conf = settings()
 	for role in (conf.performance_management_role, conf.mrf_requester_role):
-		if role and not frappe.db.exists("Role", role):
-			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(
-				ignore_permissions=True
-			)
+		ensure_role(role)
+	ensure_management_access(conf.performance_management_role)
+
+
+def ensure_role(role: str | None) -> None:
+	if role and not frappe.db.exists("Role", role):
+		frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(
+			ignore_permissions=True
+		)
+
+
+def ensure_management_access(role: str | None) -> None:
+	"""A Custom DocPerm (read, report, print; level 0) on each MANAGED doctype for the role named in
+	settings, so the management role is whatever HR names, not one fixed in the DocType. The first
+	custom rule copies the standard rules (Frappe then reads the custom ones only). A role named
+	earlier keeps its rule: it may be in use for something else."""
+	from frappe.permissions import setup_custom_perms
+
+	if not role:
+		return
+	ensure_role(role)
+	for doctype in MANAGED:
+		setup_custom_perms(doctype)
+		name = frappe.db.get_value(
+			"Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0, "if_owner": 0}
+		)
+		if name:
+			frappe.db.set_value("Custom DocPerm", name, {f: 1 for f in MANAGEMENT_RIGHTS})
+		else:
+			frappe.get_doc(
+				{
+					"doctype": "Custom DocPerm",
+					"parent": doctype,
+					"parenttype": "DocType",
+					"parentfield": "permissions",
+					"role": role,
+					"permlevel": 0,
+					**{f: 1 for f in MANAGEMENT_RIGHTS},
+				}
+			).insert(ignore_permissions=True)
+		frappe.clear_cache(doctype=doctype)
 
 
 def seed_work_locations() -> None:

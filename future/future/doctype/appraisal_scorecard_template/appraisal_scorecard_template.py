@@ -12,14 +12,16 @@ class AppraisalScorecardTemplate(Document):
 		self.validate_designations()
 
 	def validate_weights(self):
-		"""Each section present totals exactly 100."""
+		"""Both sections are present and each totals exactly 100 (the overall score weighs both)."""
 		totals = {}
 		for row in self.rows:
 			if flt(row.weight) <= 0:
 				frappe.throw(_("Row {0}: Weight must be more than 0.").format(row.idx))
 			totals[row.section] = totals.get(row.section, 0) + flt(row.weight)
 		for section in SECTIONS:
-			if section in totals and flt(totals[section], 2) != 100:
+			if section not in totals:
+				frappe.throw(_("Add the {0} indicators: a template needs both sections.").format(_(section)))
+			if flt(totals[section], 2) != 100:
 				frappe.throw(
 					_("The {0} weights total {1}; they must total exactly 100.").format(
 						_(section), flt(totals[section], 2)
