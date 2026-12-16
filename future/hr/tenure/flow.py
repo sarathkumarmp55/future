@@ -110,9 +110,8 @@ def hr_decide(name: str, decision: str, new_date=None, new_employment_type=None,
 			_("{0} is not a decision for a {1} review.").format(_(decision or ""), _(doc.review_type))
 		)
 	extending = decision == policy.EXTEND[doc.review_type]
-	if extending:
-		if not new_date or getdate(new_date) <= getdate(doc.milestone_date):
-			frappe.throw(
+	if extending and (not new_date or getdate(new_date) <= getdate(doc.milestone_date)):
+		frappe.throw(
 				_("The new date must be after {0}.").format(frappe.utils.formatdate(doc.milestone_date))
 			)
 	_apply_to_employee(doc, decision, new_date, new_employment_type)

@@ -38,7 +38,7 @@ class TestTenureFlow(TenureTestCase):
 		return self._emp(first, date_of_joining=add_months(milestone, -6), reports_to=self.rm_emp, **fields)
 
 	def _open(self, employee, review_type="Probation"):
-		milestone = [m for m in policy.milestones(employee) if m.review_type == review_type][0]
+		milestone = next(m for m in policy.milestones(employee) if m.review_type == review_type)
 		return daily.create_review(employee, review_type, milestone.milestone_date)
 
 	def _get(self, name):
