@@ -21,7 +21,15 @@ def run(today=None) -> dict:
 	cancelled counts every cancellation; replaced counts the reviews raised in place of one cancelled
 	for a changed milestone date (those are not counted in created)."""
 	counts = dict.fromkeys(COUNTS, 0)
-	if not cint(policy.settings().tenure_enabled):
+	conf = policy.settings()
+	if not cint(conf.tenure_enabled):
+		return counts
+	if not conf.tenure_start_from:
+		# never "no cut-off": that would raise every past milestone at once
+		frappe.log_error(
+			title="Tenure: Start Reviews From is empty, the daily job did nothing",
+			message="Set Start Reviews From in Future HR Settings.",
+		)
 		return counts
 	previous = frappe.session.user
 	frappe.set_user("Administrator")
@@ -79,7 +87,7 @@ def _process(employee: str, day, counts: dict) -> None:
 			replaced.add(review_type)
 	for name in _open_names(employee):
 		_refresh_recommenders(frappe.get_doc("Tenure Review", name), counts)
-	start_from = _start_from()
+	start_from = getdate(policy.settings().tenure_start_from)
 	for review_type, milestone in due.items():
 		if milestone < start_from or day < add_days(milestone, -policy.lead_days(review_type)):
 			continue
@@ -97,11 +105,6 @@ def _process(employee: str, day, counts: dict) -> None:
 		counts["replaced" if review_type in replaced else "created"] += 1
 	for name in _open_names(employee):
 		_remind(frappe.get_doc("Tenure Review", name), day, counts)
-
-
-def _start_from():
-	value = policy.settings().tenure_start_from
-	return getdate(value) if value else getdate("1900-01-01")
 
 
 def _open_names(employee: str) -> list[str]:
@@ -236,10 +239,19 @@ def _guarded_digest(day) -> None:
 		rows = frappe.get_all(
 			"Tenure Review",
 			{"status": ("in", OPEN), "milestone_date": ("<", day)},
-			["employee_name", "review_type", "milestone_date", "status"],
+			["name", "employee_name", "review_type", "milestone_date", "status"],
 			order_by="milestone_date, name",
 		)
-		notify.hr_digest([notify.digest_line(frappe._dict(r)) for r in rows], day)
+		overdue = {r.name for r in rows}
+		opened = frappe.get_all(
+			"Tenure Review",
+			{"due_on": day, "status": ("!=", "Cancelled")},
+			["name", "employee_name", "review_type", "milestone_date", "status"],
+			order_by="milestone_date, name",
+		)
+		lines = [notify.digest_line(frappe._dict(r)) for r in rows]
+		lines += [notify.new_line(frappe._dict(r)) for r in opened if r.name not in overdue]
+		notify.hr_digest(lines, day)
 		frappe.db.commit()
 	except Exception:  # noqa: BLE001 - the reviews are already saved; the digest is retried tomorrow
 		try:

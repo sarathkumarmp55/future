@@ -130,12 +130,14 @@ def milestones(employee: str) -> list[frappe._dict]:
 
 	doj = emp.date_of_joining and getdate(emp.date_of_joining)
 	if doj and emp.employment_type in conf.probation_types:
-		confirmed = emp.final_confirmation_date and getdate(emp.final_confirmation_date) <= getdate(today())
+		date = _extended_date(employee, "Probation") or add_months(doj, cint(conf.probation_months))
+		confirmed = emp.final_confirmation_date and (
+			getdate(emp.final_confirmation_date) <= max(getdate(today()), getdate(date))
+		)
+		# confirmed already, or confirmed for a date on or before the day probation would end (HR can
+		# decide early, e.g. complete training into a probation type)
 		if not confirmed:
-			add(
-				"Probation",
-				_extended_date(employee, "Probation") or add_months(doj, cint(conf.probation_months)),
-			)
+			add("Probation", date)
 	if doj and emp.employment_type in conf.trainee_types:
 		months = cint(emp.custom_trainee_period_months) or cint(conf.trainee_default_months)
 		add("Trainee", _extended_date(employee, "Trainee") or add_months(doj, months))

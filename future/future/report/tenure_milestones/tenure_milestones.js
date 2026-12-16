@@ -32,7 +32,7 @@ frappe.query_reports["Tenure Milestones"] = {
 		if (column.fieldname === "flags" && data.flags) {
 			value = `<span class="indicator-pill red">${value}</span>`;
 		}
-		if (column.fieldname === "review_status" && !data.review && frappe.user.has_role("HR Manager")) {
+		if (column.fieldname === "review_status" && !data.review && frappe.boot.tenure_enabled && frappe.user.has_role("HR Manager")) {
 			const esc = frappe.utils.escape_html;
 			value += ` <a class="tenure-start" href="#" onclick="return false" data-employee="${esc(
 				data.employee,

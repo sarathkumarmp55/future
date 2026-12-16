@@ -101,6 +101,7 @@ function confirm_group_change(frm, group) {
 // HR Manager: raise the Tenure Review of a milestone that applies now (also how the go-live backlog is worked through).
 function add_tenure_button(frm) {
     if (frm.is_new() || frm.doc.status !== "Active" || !frappe.user.has_role("HR Manager")) return;
+    if (!frappe.boot.tenure_enabled) return;
     const name = frm.doc.name;
     frm.add_custom_button(
         __("Start Tenure Review"),

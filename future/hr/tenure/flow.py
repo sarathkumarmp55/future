@@ -5,7 +5,7 @@ caller, saves with ignore_permissions and leaves a neutral timeline comment (no 
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, nowdate
+from frappe.utils import cint, getdate, nowdate
 
 from future.hr.tenure import daily, notify, policy
 
@@ -22,6 +22,11 @@ def _load(name: str):
 def _require_manager() -> None:
 	if not set(frappe.get_roles()) & {"HR Manager"}:
 		frappe.throw(_("Only an HR Manager can do this."), frappe.PermissionError)
+
+
+def require_enabled() -> None:
+	if not cint(policy.settings().tenure_enabled):
+		frappe.throw(_("Tenure Reviews is switched off in Future HR Settings."))
 
 
 def _require_status(doc, *statuses: str) -> None:
@@ -147,6 +152,7 @@ def start_review(employee: str, review_type: str) -> str:
 	"""Raise the review for the employee's current milestone of this type, even one before tenure_start_from
 	(this is how HR works through the go-live backlog)."""
 	_require_manager()
+	require_enabled()
 	if frappe.db.get_value("Employee", employee, "status") != "Active":
 		frappe.throw(_("The employee is not active."))
 	match = [m for m in policy.milestones(employee) if m.review_type == review_type]

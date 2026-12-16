@@ -137,6 +137,7 @@
    "fieldname": "tenure_start_from",
    "fieldtype": "Date",
    "label": "Start Reviews From",
+   "mandatory_depends_on": "eval:doc.tenure_enabled",
    "description": "Milestones before this date get no review (the go-live backlog)."
   },
   {

@@ -35,6 +35,10 @@ def digest_line(doc) -> str:
 	)
 
 
+def new_line(doc) -> str:
+	return f"New: {doc.employee_name}'s {doc.review_type} review, due {formatdate(doc.milestone_date)}"
+
+
 def hr_digest(lines: list[str], day=None) -> None:
 	"""One notification per HR Manager per day, however often the job runs."""
 	if not lines:

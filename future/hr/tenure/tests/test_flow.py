@@ -252,3 +252,36 @@ class TestTenureFlow(TenureTestCase):
 			flow.cancel(name, "again")
 		with self.assertRaises(frappe.ValidationError):
 			flow.hr_decide(name, "Confirm")
+
+	# I1: HR completes training early into a probation type: no probation review follows
+	def test_early_complete_training_raises_no_probation_review(self):
+		emp = self._emp(
+			"Early",
+			employment_type="Trainee",
+			date_of_joining=add_months(add_days(today(), 5), -6),
+			reports_to=self.rm_emp,
+		)
+		name = self._open(emp, "Trainee")
+		self._as_hr()
+		flow.hr_decide(name, "Complete training", new_employment_type="Employee")
+		self.assertEqual([m.review_type for m in policy.milestones(emp)], [])
+		frappe.set_user("Administrator")
+		daily.run()
+		self.assertEqual(frappe.get_all("Tenure Review", {"employee": emp, "review_type": "Probation"}), [])
+
+	def test_later_confirmation_date_still_means_probation_review(self):
+		emp = self._probation(
+			"Later", milestone=add_days(today(), 5), final_confirmation_date=add_days(today(), 40)
+		)
+		self.assertEqual([m.review_type for m in policy.milestones(emp)], ["Probation"])
+
+	# I2: start_review refuses while the feature is off
+	def test_start_review_refused_when_switched_off(self):
+		emp = self._probation("Off")
+		frappe.db.set_single_value("Future HR Settings", "tenure_enabled", 0)
+		frappe.clear_document_cache("Future HR Settings", "Future HR Settings")
+		self._as_hr()
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			flow.start_review(emp, "Probation")
+		self.assertIn("switched off", str(ctx.exception))
+		self.assertEqual(frappe.get_all("Tenure Review", {"employee": emp}), [])

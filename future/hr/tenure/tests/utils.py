@@ -14,6 +14,8 @@ DOMAIN = "@tenuretest.test"
 TYPES = ("Employee", "Faculty", "Trainee", "Director")
 TABLES = ("probation_employment_types", "trainee_employment_types")
 FIELDS = ("probation_months", "trainee_default_months", "tenure_")
+# the two values a leaking run leaves behind
+LEAKABLE = ("tenure_enabled", "tenure_start_from")
 
 
 class TenureTestCase(IntegrationTestCase):
@@ -21,6 +23,9 @@ class TenureTestCase(IntegrationTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		frappe.set_user("Administrator")
+		# registered first among ours so it runs before IntegrationTestCase's rollback cleanup, and
+		# commits: the daily job commits mid-test, so a plain rollback cannot undo what a class leaves
+		cls.addClassCleanup(cls._final_cleanup)
 		cls._singles_before = frappe.db.sql(
 			"select field, value from tabSingles where doctype=%s and (field like 'tenure%%' or field in "
 			"('probation_months','trainee_default_months','contract_review_lead_days'))",
@@ -32,6 +37,11 @@ class TenureTestCase(IntegrationTestCase):
 			(SETTINGS, SETTINGS),
 			as_dict=True,
 		)
+		# a clean start: a value leaked by an earlier broken run is not a "before" worth restoring
+		cls._singles_before = [r for r in cls._singles_before if r[0] not in LEAKABLE]
+		frappe.db.sql("delete from tabSingles where doctype=%s and field in %s", (SETTINGS, LEAKABLE))
+		frappe.db.commit()
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
 		cls._made_types = []
 		for name in TYPES:
 			if not frappe.db.exists("Employment Type", name):
@@ -39,19 +49,24 @@ class TenureTestCase(IntegrationTestCase):
 					ignore_permissions=True
 				)
 				cls._made_types.append(name)
-		if not frappe.db.exists("Designation", DESIGNATION):
+		cls._made_designation = not frappe.db.exists("Designation", DESIGNATION)
+		if cls._made_designation:
 			frappe.get_doc({"doctype": "Designation", "designation_name": DESIGNATION}).insert(
 				ignore_permissions=True
 			)
+		frappe.db.commit()  # so that a rollback inside a test cannot take the fixtures away
 
 	@classmethod
-	def tearDownClass(cls):
+	def _final_cleanup(cls):
+		"""Class cleanup (runs even when setUpClass or tearDownClass raised) and commits."""
 		frappe.set_user("Administrator")
+		frappe.db.rollback()
 		cls._restore_settings()
-		frappe.delete_doc("Designation", DESIGNATION, force=True, ignore_permissions=True)
-		for name in cls._made_types:
+		if getattr(cls, "_made_designation", False):
+			frappe.delete_doc("Designation", DESIGNATION, force=True, ignore_permissions=True)
+		for name in getattr(cls, "_made_types", []):
 			frappe.delete_doc("Employment Type", name, force=True, ignore_permissions=True)
-		super().tearDownClass()
+		frappe.db.commit()
 
 	@classmethod
 	def _restore_settings(cls):
@@ -77,6 +92,8 @@ class TenureTestCase(IntegrationTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		# first, so that it runs (and commits) even when setUp or tearDown raises
+		self.addCleanup(self._restore_and_commit)
 		self._patch_outside_world()
 		self.users = []
 		self.employees = []
@@ -108,9 +125,13 @@ class TenureTestCase(IntegrationTestCase):
 			p.start()
 			self.addCleanup(p.stop)
 
-	def tearDown(self):
+	def _restore_and_commit(self):
 		frappe.set_user("Administrator")
 		self._restore_settings()
+		frappe.db.commit()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
 		names = frappe.get_all("Tenure Review", {"employee": ("in", self.employees)}, pluck="name")
 		if names:
 			frappe.db.delete("PWA Notification", {"reference_document_name": ("in", names)})

@@ -1,6 +1,7 @@
 """Read helper for the Tenure Review Desk form: what the signed-in user may do and what the form shows."""
 
 import frappe
+from frappe.utils import cint
 
 from future.hr.tenure import flow, policy
 
@@ -59,13 +60,18 @@ def start_options(employee: str) -> list[str]:
 	"""The review types HR can start for this employee now (the milestones that apply)."""
 	if not _has_role("HR Manager"):
 		frappe.throw(frappe._("Only an HR Manager can do this."), frappe.PermissionError)
+	flow.require_enabled()
 	return [m.review_type for m in policy.milestones(employee)]
 
 
 def boot_session(bootinfo) -> None:
-	"""The Employee form shows Trainee Period (months) only for these employment types."""
+	"""The Employee form shows Trainee Period (months) only for these employment types, and the Start
+	review buttons only while Tenure Reviews is on."""
 	try:
-		bootinfo.tenure_trainee_types = policy.settings().trainee_types
+		conf = policy.settings()
+		bootinfo.tenure_trainee_types = conf.trainee_types
+		bootinfo.tenure_enabled = 1 if cint(conf.tenure_enabled) else 0
 	except Exception:  # noqa: BLE001 - never break the desk boot over a settings problem
 		frappe.log_error(title="Tenure: could not read trainee types for boot")
 		bootinfo.tenure_trainee_types = ["Trainee"]
+		bootinfo.tenure_enabled = 0

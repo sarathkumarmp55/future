@@ -84,7 +84,8 @@ class TestTenureDaily(TenureTestCase):
 		self.assertEqual(review.status, "Pending HR Decision")
 		self.assertEqual((review.rm_recommendation, review.hod_recommendation), ("Skipped", "Skipped"))
 		self.assertEqual(
-			self._notes(self.hr_manager), ["No manager could be reached for Nomgr Tenure's Probation review."]
+			self._notes(self.hr_manager, "No manager%"),
+			["No manager could be reached for Nomgr Tenure's Probation review."],
 		)
 
 	def test_rm_notified_on_create(self):
@@ -254,3 +255,50 @@ class TestTenureDaily(TenureTestCase):
 			counts = daily.run()
 		self.assertEqual(counts["cancelled"], 1)
 		self.assertEqual(frappe.db.get_value("Tenure Review", self._reviews(emp)[0], "status"), "Cancelled")
+
+	# C1: an empty "Start Reviews From" must never mean "no cut-off"
+
+	def test_enabling_without_start_date_stores_today(self):
+		self.set_types(["Employee"], ["Trainee"], tenure_enabled=1, tenure_start_from=None)
+		self.assertEqual(
+			getdate(frappe.db.get_single_value("Future HR Settings", "tenure_start_from")), getdate(today())
+		)
+
+	def test_start_date_is_mandatory_when_enabled(self):
+		fields = {f.fieldname: f for f in frappe.get_meta("Future HR Settings").fields}
+		self.assertEqual(fields["tenure_start_from"].mandatory_depends_on, "eval:doc.tenure_enabled")
+
+	def test_no_start_date_means_nothing_happens(self):
+		emp = self._joined("Flood", add_days(today(), -90))
+		old = self._joined("Soon", add_days(today(), 5))
+		# bypass validate: the field is empty although the feature is on
+		frappe.db.set_single_value("Future HR Settings", "tenure_start_from", None)
+		frappe.clear_document_cache("Future HR Settings", "Future HR Settings")
+		self.assertEqual(daily.run(), dict.fromkeys(daily.COUNTS, 0))
+		self.assertEqual(self._reviews(emp) + self._reviews(old), [])
+
+	# I3: the digest also lists the reviews opened in the run
+
+	def test_digest_has_one_line_per_opened_review(self):
+		a = self._joined("Opena", add_days(today(), 5))
+		b = self._joined("Openb", add_days(today(), 6))
+		daily.run()
+		notes = self._notes(self.hr_manager, "Tenure reviews:%")
+		self.assertEqual(len(notes), 1)
+		lines = notes[0].split("\n")
+		self.assertIn("2 need attention", lines[0])
+		self.assertEqual(len([line for line in lines if line.startswith("New:")]), 2)
+		self.assertTrue(any("Opena" in line for line in lines))
+		self.assertTrue(any("Openb" in line for line in lines))
+		self.assertEqual(len(self._reviews(a)) + len(self._reviews(b)), 2)
+
+	def test_no_digest_when_nothing_to_report(self):
+		self._joined("Quiet", add_days(today(), 100))
+		daily.run()
+		self.assertEqual(self._notes(self.hr_manager, "Tenure reviews:%"), [])
+
+	def test_digest_lists_a_review_once_when_new_and_overdue(self):
+		emp = self._joined("Both", add_days(today(), -1))
+		daily.run()
+		lines = self._notes(self.hr_manager, "Tenure reviews:%")[0].split("\n")
+		self.assertEqual(len([line for line in lines if "Both" in line]), 1)

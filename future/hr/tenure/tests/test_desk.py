@@ -167,3 +167,23 @@ class TestTenureDesk(TenureTestCase):
 		message = report.execute({})[2]
 		self.assertIn("probation", message.lower())
 		self.assertIn("trainee", message.lower())
+
+	# I2: the boot carries the on/off flag the start buttons use
+	def test_boot_carries_tenure_enabled_flag(self):
+		boot = frappe._dict()
+		frappe.db.set_single_value("Future HR Settings", "tenure_enabled", 0)
+		frappe.clear_document_cache("Future HR Settings", "Future HR Settings")
+		desk.boot_session(boot)
+		self.assertEqual(boot.tenure_enabled, 0)
+		frappe.db.set_single_value("Future HR Settings", "tenure_enabled", 1)
+		frappe.clear_document_cache("Future HR Settings", "Future HR Settings")
+		desk.boot_session(boot)
+		self.assertEqual(boot.tenure_enabled, 1)
+
+	def test_start_options_refused_when_switched_off(self):
+		emp = self._backlog("Offopt")
+		frappe.db.set_single_value("Future HR Settings", "tenure_enabled", 0)
+		frappe.clear_document_cache("Future HR Settings", "Future HR Settings")
+		frappe.set_user(self.hr_manager)
+		with self.assertRaises(frappe.ValidationError):
+			desk.start_options(emp)
