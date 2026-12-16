@@ -92,6 +92,8 @@ class TestConnectPunch(seed.RestoreConnectSettings, IntegrationTestCase):
 	def test_one_query_for_all_employees(self):
 		names = [_emp(f"PunchQ{i}") for i in range(10)]
 		punch.punch_state(names, DAY, LATER)  # warm the meta caches
+		# 8 = shift assignments, default shifts, shift types, check-ins, plus the framework's own
+		# per-call lookups; it must not grow with the number of employees
 		with self.assertQueryCount(8):
 			punch.punch_state(names, DAY, LATER)
 
@@ -105,3 +107,14 @@ class TestConnectPunch(seed.RestoreConnectSettings, IntegrationTestCase):
 		out = home._today_punch(e, DAY)
 		self.assertEqual(out["status"], "In")
 		self.assertEqual(out["in"], "2025-03-10 09:00:00")
+		self.assertIsNone(out["out"])
+		self.assertIsNone(out["hours"])
+
+	def test_home_finished_day_keeps_out_and_hours(self):
+		e = _emp("PunchG")
+		_punch(e, "2025-03-10 09:00:00", "IN")
+		_punch(e, "2025-03-10 17:30:00", "OUT")
+		self.assertEqual(
+			home._today_punch(e, DAY),
+			{"in": "2025-03-10 09:00:00", "out": "2025-03-10 17:30:00", "hours": 8.5, "status": "Out"},
+		)

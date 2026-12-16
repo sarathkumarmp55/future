@@ -448,6 +448,18 @@ class TestConnectTeamToday(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual(sum(only["today"].values()), 1)
 		self.assertEqual((both["in_now"], both["out_now"]), (before["in_now"], before["out_now"]))
 
+	def test_blank_consultant_group_means_no_consultants(self):
+		from unittest.mock import patch
+
+		self._team_emp("Anyone")
+		frappe.set_user(self.mgr_user)
+		with patch("future.mobile.connect.team.consultant_group", return_value=""):
+			self.assertEqual(team.members(group="consultants", page_length=100), [])
+			self.assertEqual(team.summary(group="consultants")["total"], 0)
+			self.assertTrue(team.members(page_length=100))
+			self.assertEqual(team.summary()["total"], len(team.team_of(self.mgr_user)))
+			self.assertIs(team.summary()["has_consultants"], False)
+
 	def test_members_page_is_capped(self):
 		for i in range(105):
 			self._team_emp(f"Cap{i}")

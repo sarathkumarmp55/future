@@ -68,7 +68,9 @@ def bootstrap() -> dict:
 
 def _today_punch(employee: str, today) -> dict:
 	punch = punch_state([employee], today)[employee]
-	first, last = punch["first_in"], punch["last_out"]
+	first = punch["first_in"]
+	# back in after a break: the day is not over, so there is no OUT or hours yet
+	last = None if punch["state"] == "in" else punch["last_out"]
 	hours = None
 	if first and last and last > first:
 		hours = round((get_datetime(last) - get_datetime(first)).total_seconds() / 3600, 2)

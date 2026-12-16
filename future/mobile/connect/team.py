@@ -193,11 +193,20 @@ def today_status(employees: list[str], day: date) -> dict[str, str]:
 GROUPS = ("team", "consultants")
 
 
-def _group_filter(group: str) -> tuple:
-	"""The Employee.custom_payroll_group filter of a group: consultants are exactly the consultant group."""
+def _group_filter(group: str) -> tuple | None:
+	"""The Employee.custom_payroll_group filter of a group: consultants are exactly the consultant group.
+	None means no filter (team, with no consultant group set); consultants with none set is empty, which
+	callers check with _no_consultants."""
 	if group not in GROUPS:
 		frappe.throw(_("Group must be team or consultants."))
-	return ("=" if group == "consultants" else "!=", consultant_group())
+	name = consultant_group()
+	if not name:
+		return None
+	return ("=" if group == "consultants" else "!=", name)
+
+
+def _no_consultants(group: str) -> bool:
+	return group == "consultants" and not consultant_group()
 
 
 @connect_api(methods=["GET"])
@@ -217,9 +226,10 @@ def summary(group: str = "team") -> dict:
 		else []
 	)
 	consultant = consultant_group()
-	is_consultant = {row.name: row.custom_payroll_group == consultant for row in rows}
+	is_consultant = {row.name: bool(consultant) and row.custom_payroll_group == consultant for row in rows}
 	chosen = [name for name in members if is_consultant.get(name) == (group == "consultants")]
-	by_department = Counter(row.department or "" for row in rows if row.name in set(chosen))
+	in_group = set(chosen)
+	by_department = Counter(row.department or "" for row in rows if row.name in in_group)
 	statuses = Counter(today_status(chosen, day).values())
 	punches = Counter(state["state"] for state in punch_state(chosen, day).values())
 	return {
@@ -251,9 +261,11 @@ def members(
 	team = team_of(frappe.session.user)
 	start = max(cint(start), 0)
 	page_length = min(max(cint(page_length), 1), MAX_PAGE_LENGTH)
-	if not team:
+	if not team or _no_consultants(group):
 		return []
-	filters: dict = {"name": ("in", team), "custom_payroll_group": group_filter}
+	filters: dict = {"name": ("in", team)}
+	if group_filter:
+		filters["custom_payroll_group"] = group_filter
 	if department:
 		filters["department"] = department
 	or_filters = None
