@@ -111,9 +111,7 @@ def hr_decide(name: str, decision: str, new_date=None, new_employment_type=None,
 		)
 	extending = decision == policy.EXTEND[doc.review_type]
 	if extending and (not new_date or getdate(new_date) <= getdate(doc.milestone_date)):
-		frappe.throw(
-				_("The new date must be after {0}.").format(frappe.utils.formatdate(doc.milestone_date))
-			)
+		frappe.throw(_("The new date must be after {0}.").format(frappe.utils.formatdate(doc.milestone_date)))
 	_apply_to_employee(doc, decision, new_date, new_employment_type)
 	for step in ("rm", "hod"):
 		if doc.get(f"{step}_recommendation") == "Pending":
