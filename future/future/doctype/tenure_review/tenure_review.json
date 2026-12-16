@@ -91,7 +91,9 @@
   {
    "fieldname": "due_on",
    "fieldtype": "Date",
-   "label": "Due On"
+   "label": "Opened On",
+   "description": "The date the review was opened.",
+   "read_only": 1
   },
   {
    "fieldname": "status",

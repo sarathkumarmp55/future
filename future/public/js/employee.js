@@ -12,6 +12,7 @@ frappe.ui.form.on("Employee", {
         frm._saved_group = frm.is_new() ? null : frm.doc[GROUP];
         frm._id_confirmed = false;
         show_id_preview(frm);
+        add_tenure_button(frm);
     },
 
     custom_payroll_group(frm) {
@@ -95,4 +96,49 @@ function confirm_group_change(frm, group) {
             revert,
         );
     });
+}
+
+// HR Manager: raise the Tenure Review of a milestone that applies now (also how the go-live backlog is worked through).
+function add_tenure_button(frm) {
+    if (frm.is_new() || !frappe.user.has_role("HR Manager")) return;
+    const name = frm.doc.name;
+    frm.add_custom_button(
+        __("Start Tenure Review"),
+        () => {
+            frappe.xcall("future.hr.tenure.desk.start_options", { employee: name }).then((types) => {
+                if (!types.length) {
+                    frappe.msgprint(__("No tenure milestone applies to this employee."));
+                    return;
+                }
+                const d = new frappe.ui.Dialog({
+                    title: __("Start Tenure Review"),
+                    fields: [
+                        {
+                            fieldname: "review_type",
+                            label: __("Review Type"),
+                            fieldtype: "Select",
+                            options: types.map((t) => ({ value: t, label: __(t) })),
+                            default: types[0],
+                            reqd: 1,
+                        },
+                    ],
+                    primary_action_label: __("Start"),
+                    primary_action(v) {
+                        frappe
+                            .call({
+                                method: "future.hr.tenure.flow.start_review",
+                                args: { employee: name, review_type: v.review_type },
+                                freeze: true,
+                            })
+                            .then((r) => {
+                                d.hide();
+                                frappe.set_route("Form", "Tenure Review", r.message);
+                            });
+                    },
+                });
+                d.show();
+            });
+        },
+        __("Actions"),
+    );
 }
