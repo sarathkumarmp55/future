@@ -88,10 +88,7 @@ def _days_in_slice(row, slice_from, slice_to):
 	if lo > hi:
 		return 0
 	half_day_date = getdate(row.half_day_date) if row.half_day and row.half_day_date else None
-	half = cint(row.half_day) and (
-		lo == hi == getdate(row.from_date) == getdate(row.to_date)
-		or (half_day_date and lo <= half_day_date <= hi)
-	)
+	half = cint(row.half_day) and (lo == hi == getdate(row.from_date) == getdate(row.to_date) or (half_day_date and lo <= half_day_date <= hi))
 	return _days(row.employee, row.leave_type, lo, hi, 1 if half else 0, half_day_date if half else None)
 
 

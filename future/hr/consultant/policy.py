@@ -74,9 +74,11 @@ def mco_balance(employee: str, day: date | None = None) -> dict:
 
 def validate_consultant_leave(doc) -> None:
 	"""A consultant may apply only for MCO or an unpaid leave type; staff may not use MCO."""
+	if not doc.leave_type:
+		return  # the mandatory check reports it
 	mco = mco_leave_type()
 	if is_consultant(doc.employee):
-		if doc.leave_type == mco or frappe.db.get_value("Leave Type", doc.leave_type, "is_lwp"):
+		if (mco and doc.leave_type == mco) or frappe.db.get_value("Leave Type", doc.leave_type, "is_lwp"):
 			return
 		frappe.throw(_("A consultant can apply only for Consultant Off or Leave Without Pay."))
 	elif mco and doc.leave_type == mco:

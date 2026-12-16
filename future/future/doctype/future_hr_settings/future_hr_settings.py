@@ -8,8 +8,21 @@ from frappe.utils import today
 
 class FutureHRSettings(Document):
 	def validate(self):
+		self.validate_consultant_group()
 		self.validate_employee_id_series()
 		self.default_tenure_start()
+
+	def validate_consultant_group(self):
+		"""Employee Group is a Select: any other value would match nobody, empty the fee run and block MCO."""
+		options = [
+			o
+			for o in (frappe.get_meta("Employee").get_field("custom_payroll_group").options or "").split("\n")
+			if o
+		]
+		if self.consultant_payroll_group and self.consultant_payroll_group not in options:
+			frappe.throw(
+				_("Consultant Group must be one of the Employee Groups: {0}.").format(", ".join(options))
+			)
 
 	def default_tenure_start(self):
 		"""Turning Tenure Reviews on without a start date means "from today": an empty date must never

@@ -75,7 +75,9 @@ class TestConsultantPolicy(IntegrationTestCase):
 				"date_of_joining": joined,
 				"company": seed.COMPANY,
 				"status": "Active",
-				"custom_payroll_group": group if group in ("Staff", "Consultant", "Apprentice") else "Consultant",
+				"custom_payroll_group": group
+				if group in ("Staff", "Consultant", "Apprentice")
+				else "Consultant",
 				**fields,
 			}
 		).insert(ignore_permissions=True)
@@ -193,12 +195,58 @@ class TestConsultantPolicy(IntegrationTestCase):
 		leave_type = frappe.get_doc("Leave Type", "Monthly Consultant Off")
 		self.assertEqual((leave_type.allow_negative, leave_type.is_lwp), (1, 0))
 
+	def test_latest_of_several_submitted_runs_wins(self):
+		emp = self.cid
+		self._run(date(2019, 2, 1), closing_off=0, opening=0, submitted=True)  # closing 4
+		self._run(date(2019, 3, 1), closing_off=2.5, opening=0, submitted=True)  # closing 1.5
+		self._run(date(2019, 1, 1), closing_off=0, opening=5, submitted=True)  # closing 9, older
+		self.assertEqual(policy.mco_balance(emp, DAY)["carry_in"], 1.5)
+
+	def test_submitted_run_of_current_month_is_excluded(self):
+		emp = self.cid
+		self._run(date(2019, 4, 1), closing_off=2.5, opening=0, submitted=True)  # closing 1.5
+		self._run(date(2019, 5, 1), closing_off=0, opening=5, submitted=True)  # this month
+		self.assertEqual(policy.mco_balance(emp, DAY)["carry_in"], 1.5)
+
+	def test_saved_zero_paid_days_means_zero(self):
+		emp = self._employee("Consultant", joined=date(2019, 5, 10))
+		frappe.db.set_single_value(HR_SETTINGS, "consultant_leaves_per_month", 0)
+		balance = policy.mco_balance(emp, DAY)
+		self.assertEqual(balance["per_month"], 0)
+		self.assertEqual(balance["available"], -5)
+
+	def test_group_setting_must_be_a_group_option(self):
+		settings = frappe.get_single(HR_SETTINGS)
+		settings.consultant_payroll_group = "Consultent"
+		with self.assertRaises(frappe.ValidationError):
+			settings.save(ignore_permissions=True)
+		settings = frappe.get_doc(HR_SETTINGS)
+		settings.consultant_payroll_group = "Consultant"
+		settings.save(ignore_permissions=True)
+
+	def test_consultant_with_mco_unset_still_limited(self):
+		frappe.db.set_single_value(CONNECT_SETTINGS, "mco_leave_type", "")
+		emp = self.cid
+		doc = frappe.new_doc("Leave Application")
+		doc.update({"employee": emp, "leave_type": "Casual Leave"})
+		with self.assertRaises(frappe.ValidationError):
+			policy.validate_consultant_leave(doc)
+		doc.leave_type = None  # the mandatory check reports a blank type
+		policy.validate_consultant_leave(doc)
+		staff = frappe.new_doc("Leave Application")
+		staff.update({"employee": self._employee("Staff"), "leave_type": None})
+		policy.validate_consultant_leave(staff)
+
 	def test_fee_run_reads_consultant_group(self):
 		frappe.db.set_single_value(HR_SETTINGS, "consultant_payroll_group", "CST")
 		emp = self._employee("CST", custom_monthly_gross=1000)
 		run = frappe.get_doc({"doctype": "Consultant Fee Run", "fee_month": MONTH, "company": seed.COMPANY})
 		ConsultantFeeRun.get_consultants(run)
 		self.assertIn(emp, [row.employee for row in run.items])
+		# an employee of the old group name is no longer listed under the new setting
+		plain = self._employee("Consultant", custom_monthly_gross=1000)
+		ConsultantFeeRun.get_consultants(run)
+		self.assertNotIn(plain, [row.employee for row in run.items])
 
 
 class TestConsultantTenure(TenureTestCase):
@@ -213,3 +261,7 @@ class TestConsultantTenure(TenureTestCase):
 		self.assertEqual(kinds(consultant), ["Contract"])
 		self.assertEqual(kinds(trainee), [])
 		self.assertEqual(kinds(staff), ["Probation"])
+
+	def test_consultant_of_a_probation_type_gets_no_probation(self):
+		consultant = self._emp("Cons3", custom_payroll_group="Consultant", employment_type="Faculty")
+		self.assertEqual(milestones(consultant), [])

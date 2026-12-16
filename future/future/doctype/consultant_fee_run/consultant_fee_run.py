@@ -46,7 +46,10 @@ class ConsultantFeeRun(Document):
 		self.set("items", [])
 		for e in frappe.get_all(
 			"Employee",
-			filters={"custom_payroll_group": consultant_group(), "date_of_joining": ["<=", get_last_day(self.fee_month)]},
+			filters={
+				"custom_payroll_group": consultant_group(),
+				"date_of_joining": ["<=", get_last_day(self.fee_month)],
+			},
 			or_filters={"status": "Active", "relieving_date": [">=", self.fee_month]},
 			fields=["name", "custom_monthly_gross", "custom_supplier"],
 			order_by="name",
