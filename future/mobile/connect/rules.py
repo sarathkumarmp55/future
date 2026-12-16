@@ -193,8 +193,13 @@ def regularisations_used(employee: str, first, last, exclude: str | None = None)
 
 
 def _require_regularisation_reason(doc):
-	"""The enabled Regularisation Reason a new request names, or a clear error."""
+	"""The enabled Regularisation Reason a new request names, or a clear error. Without one, a
+	request is accepted the legacy way (HRMS reason only) while the reason is not required."""
 	if not doc.get("custom_regularisation_reason"):
+		from future.mobile.api.v1.attendance import reason_required
+
+		if not reason_required():
+			return None
 		frappe.throw(_("Choose a reason for the regularisation."))
 	reason = frappe.db.get_value(
 		"Regularisation Reason",

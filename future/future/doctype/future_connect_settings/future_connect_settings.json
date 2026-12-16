@@ -22,6 +22,7 @@
   "dot_max_per_month",
   "dot_allowed_gender",
   "regularisation_max_per_month",
+  "require_regularisation_reason",
   "comp_off_valid_days",
   "joiner_cutoff_day",
   "section_2",
@@ -148,6 +149,13 @@
    "default": "5"
   },
   {
+   "fieldname": "require_regularisation_reason",
+   "fieldtype": "Check",
+   "label": "Regularisation Reason Required",
+   "default": "0",
+   "description": "When ticked, every new regularisation must name a Regularisation Reason. Leave unticked while staff still use app 1.0.2 (it sends Work From Home / On Duty without a reason); tick it once everyone is on 1.0.3 and min_app_version is raised."
+  },
+  {
    "fieldname": "comp_off_valid_days",
    "fieldtype": "Int",
    "label": "Comp-off Validity (Days)",
@@ -181,7 +189,7 @@
    "fieldname": "post_image_hint",
    "fieldtype": "Data",
    "label": "Post Image Guidance",
-   "default": "1200 \u00d7 675 px (16:9)"
+   "default": "1200 × 675 px (16:9)"
   },
   {
    "fieldname": "post_image_max_mb",

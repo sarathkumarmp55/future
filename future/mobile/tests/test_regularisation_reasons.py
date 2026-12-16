@@ -31,6 +31,7 @@ class TestRegularisationReasons(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		self._clean()
 		self._set_cap(5)
+		self._set_required(1)
 		frappe.set_user(EMPLOYEE_USER)
 
 	def tearDown(self):
@@ -51,6 +52,18 @@ class TestRegularisationReasons(IntegrationTestCase):
 
 		self.addCleanup(restore)
 		frappe.db.set_single_value(SETTINGS, "regularisation_max_per_month", value)
+		clear_settings_cache()
+
+	def _set_required(self, value):
+		before = frappe.db.get_single_value(SETTINGS, "require_regularisation_reason")
+
+		def restore():
+			frappe.db.set_single_value(SETTINGS, "require_regularisation_reason", before)
+			frappe.db.commit()
+			clear_settings_cache()
+
+		self.addCleanup(restore)
+		frappe.db.set_single_value(SETTINGS, "require_regularisation_reason", value)
 		clear_settings_cache()
 
 	def _day(self, offset=0) -> str:
@@ -240,3 +253,45 @@ class TestRegularisationReasons(IntegrationTestCase):
 		self.assertEqual(
 			{r["name"]: r["title"] for r in requests.mine(kind="attendance")}[legacy], "Work From Home"
 		)
+
+	# --- "Regularisation Reason Required" switch (app 1.0.2 compatibility)
+
+	def test_legacy_request_accepted_while_not_required(self):
+		self._set_required(0)
+		frappe.set_user(EMPLOYEE_USER)
+		result = attendance.request_create(self._day(0), self._day(0), reason="Work From Home")
+		values = frappe.db.get_value(
+			DOCTYPE, result["name"], ["reason", "custom_regularisation_reason"], as_dict=True
+		)
+		self.assertEqual((values.reason, values.custom_regularisation_reason), ("Work From Home", None))
+		# 1.0.3 still sends a Regularisation Reason and it is still checked
+		name = self._create(1, MISSED, missed_punch="OUT")
+		self.assertEqual(frappe.db.get_value(DOCTYPE, name, "custom_regularisation_reason"), MISSED)
+		with self.assertRaisesRegex(frappe.ValidationError, "Say whether the missed punch was IN or OUT."):
+			attendance.request_create(self._day(2), self._day(2), MISSED)
+		# no reason of either kind is still refused
+		with self.assertRaisesRegex(frappe.ValidationError, "Choose a reason for the regularisation."):
+			attendance.request_create(self._day(3), self._day(3))
+		with self.assertRaisesRegex(frappe.ValidationError, "Choose a reason for the regularisation."):
+			attendance.request_create(self._day(3), self._day(3), reason="Sick")
+
+	def test_legacy_request_refused_when_required(self):
+		frappe.set_user(EMPLOYEE_USER)
+		with self.assertRaisesRegex(frappe.ValidationError, "Choose a reason for the regularisation."):
+			attendance.request_create(self._day(0), self._day(0), reason="On Duty")
+		self.assertFalse(frappe.db.exists(DOCTYPE, {"employee": self.seed["employee"]}))
+
+	def test_desk_insert_without_reason_allowed_while_not_required(self):
+		self._set_required(0)
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc(
+			{
+				"doctype": DOCTYPE,
+				"employee": self.seed["employee"],
+				"company": frappe.db.get_value("Employee", self.seed["employee"], "company"),
+				"from_date": self._day(0),
+				"to_date": self._day(0),
+				"reason": "On Duty",
+			}
+		).insert()
+		self.assertFalse(doc.custom_regularisation_reason)

@@ -19,6 +19,8 @@ MONTH_RE = re.compile(r"[0-9]{4}-[0-9]{2}")
 # What HRMS's own Attendance Request.reason holds for every request made here; the employee's
 # reason is the Regularisation Reason.
 HRMS_REASON = "On Duty"
+# The HRMS reasons app 1.0.2 sends instead of a Regularisation Reason.
+LEGACY_REASONS = ("Work From Home", "On Duty")
 MAX_EXPLANATION_LENGTH = 1000
 # Attendance.status -> the key used in `days[].status` and `counts`
 STATUS_KEYS = {
@@ -106,6 +108,13 @@ def _holidays(employee: str, first, last) -> dict:
 	return out
 
 
+def reason_required() -> bool:
+	"""Future Connect Settings "Regularisation Reason Required" (off until every phone is on 1.0.3)."""
+	from future.mobile.connect.context import get_settings
+
+	return bool(cint(get_settings().get("require_regularisation_reason")))
+
+
 @frappe.whitelist()
 def reasons() -> list[dict]:
 	"""The Regularisation Reasons a new request may name, in HR's order."""
@@ -127,22 +136,30 @@ def request_create(
 	half_day: int = 0,
 	half_day_date: str | None = None,
 	include_holidays: int = 0,
+	reason: str = "",
 ) -> dict:
 	"""Create an Open Attendance Request for the session employee.
+
+	`reason` is what app 1.0.2 sends (Work From Home / On Duty, no Regularisation Reason); it is
+	accepted only while Future Connect Settings "Regularisation Reason Required" is off.
 
 	The insert runs with the caller's own permissions; HRMS validates the dates (future dates are
 	allowed; not before joining or after relieving), the shift, the half-day date and overlap with
 	the employee's other requests, drafts included."""
 	employee = get_session_employee()
-	if not reason_id:
-		frappe.throw(_("Choose a reason for the regularisation."))
-	reason = frappe.db.get_value(
-		"Regularisation Reason", reason_id, ["enabled", "needs_punch_type"], as_dict=True
-	)
-	if not reason or not reason.enabled:
-		frappe.throw(_("Choose a reason for the regularisation."))
+	hrms_reason = HRMS_REASON
+	if not reason_id and reason in LEGACY_REASONS and not reason_required():
+		hrms_reason, rule = reason, None  # app 1.0.2
+	else:
+		if not reason_id:
+			frappe.throw(_("Choose a reason for the regularisation."))
+		rule = frappe.db.get_value(
+			"Regularisation Reason", reason_id, ["enabled", "needs_punch_type"], as_dict=True
+		)
+		if not rule or not rule.enabled:
+			frappe.throw(_("Choose a reason for the regularisation."))
 	missed_punch = (missed_punch or "").strip().upper()
-	if reason.needs_punch_type:
+	if rule and rule.needs_punch_type:
 		if missed_punch not in ("IN", "OUT"):
 			frappe.throw(_("Say whether the missed punch was IN or OUT."))
 	else:
@@ -171,8 +188,8 @@ def request_create(
 		"to_date": to_date,
 		"half_day": half_day,
 		"half_day_date": half_day_date,
-		"reason": HRMS_REASON,
-		"custom_regularisation_reason": reason_id,
+		"reason": hrms_reason,
+		"custom_regularisation_reason": reason_id or None,
 		"custom_missed_punch": missed_punch,
 		"explanation": explanation,
 		"include_holidays": 1 if cint(include_holidays) else 0,

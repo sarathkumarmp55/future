@@ -20,6 +20,7 @@ CONNECT_SETTINGS_FIELDS = (
 	"dot_max_per_month",
 	"dot_allowed_gender",
 	"regularisation_max_per_month",
+	"require_regularisation_reason",
 	"comp_off_valid_days",
 	"joiner_cutoff_day",
 	"policy_gate",
