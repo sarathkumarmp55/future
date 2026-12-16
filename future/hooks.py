@@ -100,6 +100,8 @@ doc_events = {
         "on_update_after_submit": "future.hr.resignation.exit.sync_fnf",
     },
     "Leave Allocation": {"validate": "future.mobile.connect.allocations.set_comp_off_expiry"},
+    # Performance: the cycle going In Progress creates the scorecards (future/hr/performance/flow.py).
+    "Appraisal Cycle": {"on_update": "future.hr.performance.flow.on_cycle_update"},
     "Version": {"before_insert": "future.hr.resignation.permissions.strip_private_changes"},
     "Program Enrollment": {
         "validate": "future.admissions.enrollment_validate",
@@ -302,6 +304,7 @@ scheduler_events = {
         "future.mobile.push.devices.prune_devices",
         "future.hr.resignation.exit.daily",
         "future.hr.tenure.daily.run",
+        "future.hr.performance.daily.run",
     ],
 }
 
@@ -457,6 +460,8 @@ doctype_js = {
     "Attendance Request" : "public/js/connect_chain.js",
     "Compensatory Leave Request" : "public/js/connect_chain.js",
     "Expense Claim" : "public/js/connect_chain.js",
+    # Performance: "Create Scorecards" on the HRMS Appraisal Cycle.
+    "Appraisal Cycle" : "public/js/appraisal_cycle.js",
     
 }
 
