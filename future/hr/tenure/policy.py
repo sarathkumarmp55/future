@@ -3,6 +3,8 @@
 import frappe
 from frappe.utils import add_months, cint, getdate, today
 
+from future.hr.consultant.policy import is_consultant
+
 SETTINGS = "Future HR Settings"
 # the settings fields of this feature that do not start with tenure_
 NONZERO = ("probation_months", "tenure_review_lead_days", "contract_review_lead_days")
@@ -129,7 +131,9 @@ def milestones(employee: str) -> list[frappe._dict]:
 			found.append(frappe._dict(review_type=review_type, milestone_date=getdate(date)))
 
 	doj = emp.date_of_joining and getdate(emp.date_of_joining)
-	if doj and emp.employment_type in conf.probation_types:
+	# a consultant has a contract, not a probation or training period
+	consultant = is_consultant(employee)
+	if doj and not consultant and emp.employment_type in conf.probation_types:
 		date = _extended_date(employee, "Probation") or add_months(doj, cint(conf.probation_months))
 		confirmed = emp.final_confirmation_date and (
 			getdate(emp.final_confirmation_date) <= max(getdate(today()), getdate(date))
@@ -138,7 +142,7 @@ def milestones(employee: str) -> list[frappe._dict]:
 		# decide early, e.g. complete training into a probation type)
 		if not confirmed:
 			add("Probation", date)
-	if doj and emp.employment_type in conf.trainee_types:
+	if doj and not consultant and emp.employment_type in conf.trainee_types:
 		months = cint(emp.custom_trainee_period_months) or cint(conf.trainee_default_months)
 		add("Trainee", _extended_date(employee, "Trainee") or add_months(doj, months))
 	if emp.contract_end_date:

@@ -6,6 +6,7 @@ from frappe.utils import add_days, cint, flt, get_first_day, get_last_day, getda
 from hrms.hr.doctype.leave_application.leave_application import get_number_of_leave_days
 from hrms.utils.holiday_list import get_holiday_list_for_employee
 
+from future.hr.consultant.policy import validate_consultant_leave
 from future.mobile.connect.context import get_settings
 
 IGNORED_STATUSES = ("Rejected", "Cancelled")
@@ -26,6 +27,7 @@ def split_by_month(from_date, to_date, half_day_date=None) -> list[tuple]:
 
 
 def validate_leave_application(doc, method=None):
+	validate_consultant_leave(doc)
 	settings = get_settings()
 	if doc.leave_type == settings.el_leave_type:
 		_validate_earned_leave(doc, settings)
@@ -86,7 +88,10 @@ def _days_in_slice(row, slice_from, slice_to):
 	if lo > hi:
 		return 0
 	half_day_date = getdate(row.half_day_date) if row.half_day and row.half_day_date else None
-	half = cint(row.half_day) and (lo == hi == getdate(row.from_date) == getdate(row.to_date) or (half_day_date and lo <= half_day_date <= hi))
+	half = cint(row.half_day) and (
+		lo == hi == getdate(row.from_date) == getdate(row.to_date)
+		or (half_day_date and lo <= half_day_date <= hi)
+	)
 	return _days(row.employee, row.leave_type, lo, hi, 1 if half else 0, half_day_date if half else None)
 
 

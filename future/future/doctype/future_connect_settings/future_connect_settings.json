@@ -13,6 +13,7 @@
   "el_leave_type",
   "dot_leave_type",
   "comp_off_leave_type",
+  "mco_leave_type",
   "section_1",
   "cl_days_per_month",
   "sl_days_per_month",
@@ -87,6 +88,12 @@
    "label": "Comp-off Leave Type",
    "options": "Leave Type",
    "default": "Compensatory Off"
+  },
+  {
+   "fieldname": "mco_leave_type",
+   "fieldtype": "Link",
+   "label": "Consultant Off (MCO) Leave Type",
+   "options": "Leave Type"
   },
   {
    "fieldname": "section_1",

@@ -40,11 +40,13 @@ class ConsultantFeeRun(Document):
 	@frappe.whitelist()
 	def get_consultants(self):
 		"""List every active consultant with a monthly fee and read their attendance."""
+		from future.hr.consultant.policy import consultant_group
+
 		self.validate_dates()
 		self.set("items", [])
 		for e in frappe.get_all(
 			"Employee",
-			filters={"custom_payroll_group": "Consultant", "date_of_joining": ["<=", get_last_day(self.fee_month)]},
+			filters={"custom_payroll_group": consultant_group(), "date_of_joining": ["<=", get_last_day(self.fee_month)]},
 			or_filters={"status": "Active", "relieving_date": [">=", self.fee_month]},
 			fields=["name", "custom_monthly_gross", "custom_supplier"],
 			order_by="name",

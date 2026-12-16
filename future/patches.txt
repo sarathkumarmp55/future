@@ -28,3 +28,4 @@ future.patches.mobile.connect_leave_setup
 future.patches.employee_id_series
 future.patches.mobile.connect_team_defaults
 future.patches.lead_created_by_backfill
+future.patches.mobile.connect_consultant_setup

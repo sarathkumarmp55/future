@@ -33,6 +33,13 @@
    "label": "Consultants (paid through Purchase)"
   },
   {
+   "fieldname": "consultant_payroll_group",
+   "fieldtype": "Data",
+   "label": "Consultant Group",
+   "default": "Consultant",
+   "description": "Employees whose Group (Payroll Group) is exactly this are treated as consultants."
+  },
+  {
    "fieldname": "consultant_leaves_per_month",
    "fieldtype": "Float",
    "label": "Paid Days Off per Month",
@@ -202,6 +209,7 @@
   "section_attendance",
   "attendance_cutoff_day",
   "section_consultant",
+  "consultant_payroll_group",
   "consultant_leaves_per_month",
   "consultant_fee_item",
   "column_break_c",
