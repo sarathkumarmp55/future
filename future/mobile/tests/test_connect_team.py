@@ -3,10 +3,14 @@ from datetime import date
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from future.hr.consultant.policy import consultant_group
 from future.mobile.connect import team
 from future.mobile.connect.context import clear_settings_cache
 from future.mobile.tests import seed
 
+# a Select option no site Employee has; set with db.set_value, which skips the option check
+GROUP = "Team Test Consultants"
+GROUP_B = "Team Test Consultants B"
 HR_MGR_USER = "team.hrmanager@future.test"
 LEAVE_APPROVER_USER = "team.leaveappr@future.test"
 
@@ -329,7 +333,14 @@ class TestConnectTeamToday(seed.RestoreConnectSettings, IntegrationTestCase):
 		with self.patch_today():
 			frappe.set_user(self.mgr_user)
 			out = team.summary()
-		members = team.team_of(self.mgr_user)
+		# the summary counts the team group only: consultants of the site are left out
+		everyone = team.team_of(self.mgr_user)
+		consultants = frappe.get_all(
+			"Employee",
+			{"name": ("in", everyone), "custom_payroll_group": consultant_group()},
+			pluck="name",
+		)
+		members = [name for name in everyone if name not in consultants]
 		self.assertEqual(out["total"], len(members))
 		# earlier tests leave their employees in the team (rolled back per class), so compare with
 		# the per-employee statuses, which test_status_order pins down
@@ -372,6 +383,70 @@ class TestConnectTeamToday(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual([m["employee"] for m in page], [everyone[1]["employee"]])
 		for key in ("employee", "name", "code", "designation", "department", "image_url", "today_status"):
 			self.assertIn(key, everyone[0])
+
+	def _consultants(self, group=GROUP):
+		saved = frappe.db.sql(
+			"select value from tabSingles where doctype='Future HR Settings' and field='consultant_payroll_group'"
+		)
+		frappe.db.set_single_value("Future HR Settings", "consultant_payroll_group", group)
+
+		def restore():
+			frappe.db.set_single_value(
+				"Future HR Settings", "consultant_payroll_group", saved[0][0] if saved else None
+			)
+			frappe.db.commit()
+
+		self.addCleanup(restore)
+
+	def test_members_search_designation(self):
+		if not frappe.db.exists("Designation", "Team Zookeeper"):
+			frappe.get_doc({"doctype": "Designation", "designation_name": "Team Zookeeper"}).insert()
+		a = self._team_emp("Desig", designation="Team Zookeeper")
+		self._team_emp("Other")
+		frappe.set_user(self.mgr_user)
+		self.assertEqual([m["employee"] for m in team.members(search="Zookeeper")], [a])
+
+	def test_members_groups_split_consultants(self):
+		self._consultants()
+		staff = self._team_emp("Staffer")
+		nogroup = self._team_emp("Ungrouped")
+		frappe.db.set_value("Employee", nogroup, "custom_payroll_group", None)
+		consultant = self._team_emp("Consul")
+		frappe.db.set_value("Employee", consultant, "custom_payroll_group", GROUP)
+		_checkin(consultant, date.today())
+		frappe.set_user(self.mgr_user)
+		listed = [m["employee"] for m in team.members(page_length=100)]
+		self.assertIn(staff, listed)
+		self.assertIn(nogroup, listed)
+		self.assertNotIn(consultant, listed)
+		consultants = team.members(group="consultants", page_length=100)
+		self.assertEqual([m["employee"] for m in consultants], [consultant])
+		self.assertEqual(consultants[0]["punch"]["state"], "in")
+		self.assertTrue(consultants[0]["punch"]["time"])
+		self.assertEqual(
+			[m["punch"] for m in team.members(search="Staffer")], [{"state": None, "time": None}]
+		)
+		self.assertEqual(team.members(group="consultants", search="Staffer"), [])
+
+	def test_summary_counts_group_only_and_has_consultants(self):
+		self._consultants(GROUP_B)
+		self._team_emp("Plain")
+		frappe.set_user(self.mgr_user)
+		before = team.summary()
+		self.assertIs(before["has_consultants"], False)
+		frappe.set_user("Administrator")
+		consultant = self._team_emp("Consul2")
+		frappe.db.set_value("Employee", consultant, "custom_payroll_group", GROUP_B)
+		_checkin(consultant, date.today())
+		frappe.set_user(self.mgr_user)
+		both = team.summary()
+		self.assertIs(both["has_consultants"], True)
+		self.assertEqual(both["total"], before["total"])
+		only = team.summary(group="consultants")
+		self.assertEqual(only["total"], 1)
+		self.assertEqual((only["in_now"], only["out_now"]), (1, 0))
+		self.assertEqual(sum(only["today"].values()), 1)
+		self.assertEqual((both["in_now"], both["out_now"]), (before["in_now"], before["out_now"]))
 
 	def test_members_page_is_capped(self):
 		for i in range(105):

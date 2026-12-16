@@ -2,9 +2,9 @@
 
 import frappe
 from frappe.utils import (
-	add_days,
 	cint,
 	flt,
+	get_datetime,
 	get_first_day,
 	get_last_day,
 	getdate,
@@ -18,6 +18,7 @@ from future.hr.consultant import policy
 from future.mobile.connect import codes, community, social
 from future.mobile.connect.context import connect_api, current_employee, get_settings
 from future.mobile.connect.gate import pending_policies
+from future.mobile.connect.punch import punch_state
 
 SLIDER_MAX = 10
 UPDATES_PREVIEW_MAX = 3
@@ -66,27 +67,16 @@ def bootstrap() -> dict:
 
 
 def _today_punch(employee: str, today) -> dict:
-	rows = frappe.get_all(
-		"Employee Checkin",
-		filters={"employee": employee, "time": ["between", [today, add_days(today, 1)]]},
-		fields=["time", "log_type"],
-		order_by="time asc",
-	)
-	rows = [r for r in rows if getdate(r.time) == today]
-	if not rows:
-		return {"in": None, "out": None, "hours": None, "status": "Not punched"}
-	ins = [r.time for r in rows if r.log_type == "IN"]
-	outs = [r.time for r in rows if r.log_type == "OUT"]
-	first = ins[0] if ins else rows[0].time
-	last = outs[-1] if outs else (rows[-1].time if len(rows) > 1 else None)
-	if last is not None and last <= first:
-		last = None
-	hours = round((last - first).total_seconds() / 3600, 2) if last else None
+	punch = punch_state([employee], today)[employee]
+	first, last = punch["first_in"], punch["last_out"]
+	hours = None
+	if first and last and last > first:
+		hours = round((get_datetime(last) - get_datetime(first)).total_seconds() / 3600, 2)
 	return {
-		"in": str(first),
-		"out": str(last) if last else None,
+		"in": first,
+		"out": last,
 		"hours": hours,
-		"status": "Out" if last else "In",
+		"status": {"in": "In", "out": "Out"}.get(punch["state"], "Not punched"),
 	}
 
 

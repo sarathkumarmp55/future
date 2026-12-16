@@ -25,10 +25,12 @@ from hrms.utils.holiday_list import (
 	resolve_holiday_list_assignment,
 )
 
+from future.hr.consultant.policy import consultant_group
 from future.mobile.api.v1.attendance import calendar_for
 from future.mobile.connect import community
 from future.mobile.connect.context import connect_api, get_settings
 from future.mobile.connect.home import BALANCE_CODES
+from future.mobile.connect.punch import punch_state
 
 
 def _today() -> date:
@@ -188,20 +190,41 @@ def today_status(employees: list[str], day: date) -> dict[str, str]:
 	return out
 
 
+GROUPS = ("team", "consultants")
+
+
+def _group_filter(group: str) -> tuple:
+	"""The Employee.custom_payroll_group filter of a group: consultants are exactly the consultant group."""
+	if group not in GROUPS:
+		frappe.throw(_("Group must be team or consultants."))
+	return ("=" if group == "consultants" else "!=", consultant_group())
+
+
 @connect_api(methods=["GET"])
-def summary() -> dict:
-	"""Team size, headcount per department and today's status counts."""
+def summary(group: str = "team") -> dict:
+	"""Headcount per department, today's status counts and who is in / out now, for one group of the
+	team ("team" = non-consultants, "consultants"); has_consultants says whether the team has any."""
+	_group_filter(group)
 	members = team_of(frappe.session.user)
 	day = _today()
 	rows = (
-		frappe.get_all("Employee", filters={"name": ("in", members)}, fields=["name", "department"])
+		frappe.get_all(
+			"Employee",
+			filters={"name": ("in", members)},
+			fields=["name", "department", "custom_payroll_group"],
+		)
 		if members
 		else []
 	)
-	by_department = Counter(row.department or "" for row in rows)
-	statuses = Counter(today_status(members, day).values())
+	consultant = consultant_group()
+	is_consultant = {row.name: row.custom_payroll_group == consultant for row in rows}
+	chosen = [name for name in members if is_consultant.get(name) == (group == "consultants")]
+	by_department = Counter(row.department or "" for row in rows if row.name in set(chosen))
+	statuses = Counter(today_status(chosen, day).values())
+	punches = Counter(state["state"] for state in punch_state(chosen, day).values())
 	return {
-		"total": len(members),
+		"total": len(chosen),
+		"has_consultants": any(is_consultant.values()),
 		"by_department": [
 			{"department": name, "count": count}
 			for name, count in sorted(by_department.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -213,24 +236,34 @@ def summary() -> dict:
 			"not_punched": statuses["not_punched"],
 			"off": sum(statuses[k] for k in OFF_STATUSES),
 		},
+		"in_now": punches["in"],
+		"out_now": punches["out"],
 	}
 
 
 @connect_api(methods=["GET"])
-def members(search: str = "", department: str = "", start: int = 0, page_length: int = 30) -> list[dict]:
-	"""A page of the user's team, by employee name, optionally filtered by name/code and department."""
+def members(
+	search: str = "", department: str = "", group: str = "team", start: int = 0, page_length: int = 30
+) -> list[dict]:
+	"""A page of one group of the user's team ("team" = non-consultants, "consultants"), by employee
+	name, optionally filtered by name, code or designation and by department."""
+	group_filter = _group_filter(group)
 	team = team_of(frappe.session.user)
 	start = max(cint(start), 0)
 	page_length = min(max(cint(page_length), 1), MAX_PAGE_LENGTH)
 	if not team:
 		return []
-	filters: dict = {"name": ("in", team)}
+	filters: dict = {"name": ("in", team), "custom_payroll_group": group_filter}
 	if department:
 		filters["department"] = department
 	or_filters = None
 	if search:
 		like = f"%{search}%"
-		or_filters = {"employee_name": ("like", like), "name": ("like", like)}
+		or_filters = {
+			"employee_name": ("like", like),
+			"name": ("like", like),
+			"designation": ("like", like),
+		}
 	rows = frappe.get_all(
 		"Employee",
 		filters=filters,
@@ -240,7 +273,9 @@ def members(search: str = "", department: str = "", start: int = 0, page_length:
 		offset=start,
 		limit=page_length,
 	)
-	statuses = today_status([row.name for row in rows], _today())
+	names = [row.name for row in rows]
+	statuses = today_status(names, _today())
+	punches = punch_state(names, _today())
 	return [
 		{
 			"employee": row.name,
@@ -250,6 +285,7 @@ def members(search: str = "", department: str = "", start: int = 0, page_length:
 			"department": row.department,
 			"image_url": community.image_url(row.name, row.image),
 			"today_status": statuses[row.name],
+			"punch": {"state": punches[row.name]["state"], "time": punches[row.name]["last_time"]},
 		}
 		for row in rows
 	]
