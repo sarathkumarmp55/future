@@ -161,7 +161,7 @@ class TestApprovalsResignation(ResignationTestCase):
 		"""A kind that does not set decide_ptype is decided by submitting, as before: a leave act
 		without submit permission is still refused, and offered no actions."""
 		for key, kind in KINDS.items():
-			if key != "resignation":
+			if key not in ("resignation", "tenure"):
 				self.assertEqual(kind.decide_ptype, "submit", key)
 		leave = get_kind("leave")
 		asked = []

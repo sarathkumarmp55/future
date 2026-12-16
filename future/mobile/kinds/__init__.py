@@ -11,6 +11,7 @@ from future.mobile.kinds.expense import ExpenseKind
 from future.mobile.kinds.leave import LeaveKind
 from future.mobile.kinds.resignation import ResignationKind
 from future.mobile.kinds.shift import ShiftKind
+from future.mobile.kinds.tenure import TenureKind
 
 KINDS: dict[str, Kind] = {
 	kind.key: kind
@@ -22,6 +23,7 @@ KINDS: dict[str, Kind] = {
 		ExpenseKind(),
 		AdvanceKind(),
 		ResignationKind(),
+		TenureKind(),
 	)
 }
 
