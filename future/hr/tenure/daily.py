@@ -93,7 +93,7 @@ def _process(employee: str, day, counts: dict) -> None:
 			},
 		):
 			continue
-		create_review(employee, review_type, milestone)
+		create_review(employee, review_type, milestone, day)
 		counts["replaced" if review_type in replaced else "created"] += 1
 	for name in _open_names(employee):
 		_remind(frappe.get_doc("Tenure Review", name), day, counts)
@@ -120,7 +120,7 @@ def _open_rows(employee: str) -> list:
 # creating
 
 
-def create_review(employee: str, review_type: str, milestone_date) -> str:
+def create_review(employee: str, review_type: str, milestone_date, day=None) -> str:
 	"""Raise a review for a milestone and tell the first recommender (or HR when nobody can recommend)."""
 	rm_user, hod_user, reasons = resignation_policy.recommenders(employee)
 	emp = frappe.db.get_value(
@@ -136,7 +136,7 @@ def create_review(employee: str, review_type: str, milestone_date) -> str:
 			"employment_type": emp.employment_type,
 			"review_type": review_type,
 			"milestone_date": getdate(milestone_date),
-			"due_on": getdate(milestone_date),
+			"due_on": getdate(day or nowdate()),
 			"status": "Open",
 			"rm_user": rm_user,
 			"rm_recommendation": "Pending" if rm_user else "Skipped",
@@ -191,9 +191,10 @@ def _refresh_recommenders(doc, counts: dict) -> None:
 		counts["reopened"] += 1
 	if doc.status == "Pending HR Decision" and not was_hr:
 		notify.hr_managers(doc, notify.no_manager_message(doc))
-	for user, old_user in ((doc.rm_user, before[0]), (doc.hod_user, before[1])):
-		if user and user != old_user and doc.status == "Open":
-			notify.recommender(doc, user, notify.due_message(doc))
+	# only the recommender whose turn it is, and only when they are new to this review
+	turn = _pending_user(doc)
+	if turn and doc.status == "Open" and turn not in (before[0], before[1]):
+		notify.recommender(doc, turn, notify.due_message(doc))
 
 
 def _pending_user(doc) -> str | None:
@@ -208,7 +209,13 @@ def _pending_user(doc) -> str | None:
 
 
 def _remind(doc, day, counts: dict) -> None:
-	if doc.status != "Open" or doc.reminded_on or getdate(doc.milestone_date) > day:
+	# a review opened today was just announced: its reminder is for a later day
+	if (
+		doc.status != "Open"
+		or doc.reminded_on
+		or getdate(doc.milestone_date) > day
+		or getdate(doc.due_on) >= day
+	):
 		return
 	user = _pending_user(doc)
 	if not user:
@@ -232,7 +239,7 @@ def _guarded_digest(day) -> None:
 			["employee_name", "review_type", "milestone_date", "status"],
 			order_by="milestone_date, name",
 		)
-		notify.hr_digest([notify.digest_line(frappe._dict(r)) for r in rows])
+		notify.hr_digest([notify.digest_line(frappe._dict(r)) for r in rows], day)
 		frappe.db.commit()
 	except Exception:  # noqa: BLE001 - the reviews are already saved; the digest is retried tomorrow
 		try:

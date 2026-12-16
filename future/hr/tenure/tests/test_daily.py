@@ -22,6 +22,7 @@ class TestTenureDaily(TenureTestCase):
 		)
 		self._org()
 		# the site's own employees are not part of these tests
+		self._real_employees = daily._employees
 		patch = mock.patch.object(daily, "_employees", lambda: list(self.employees))
 		patch.start()
 		self.addCleanup(patch.stop)
@@ -67,9 +68,10 @@ class TestTenureDaily(TenureTestCase):
 
 	def test_daily_is_idempotent(self):
 		emp = self._joined("Late", add_days(today(), -1))
+		daily.create_review(emp, "Probation", add_days(today(), -1), day=add_days(today(), -1))
 		first = daily.run()
 		second = daily.run()
-		self.assertEqual((first["created"], first["reminded"]), (1, 1))
+		self.assertEqual((first["created"], first["reminded"]), (0, 1))
 		self.assertEqual(second, dict.fromkeys(second, 0))
 		self.assertEqual(len(self._reviews(emp)), 1)
 		self.assertEqual(len(self._notes(self.rm_user, "Reminder:%")), 1)
@@ -162,6 +164,8 @@ class TestTenureDaily(TenureTestCase):
 	def test_reminder_once_on_milestone_date(self):
 		early = self._joined("Early", add_days(today(), 5))
 		due = self._joined("Due", today())
+		daily.create_review(early, "Probation", add_days(today(), 5), day=add_days(today(), -1))
+		daily.create_review(due, "Probation", today(), day=add_days(today(), -1))
 		first = daily.run()
 		self.assertEqual(first["reminded"], 1)
 		self.assertIsNone(frappe.db.get_value("Tenure Review", self._reviews(early)[0], "reminded_on"))
@@ -193,3 +197,60 @@ class TestTenureDaily(TenureTestCase):
 		self.assertEqual(self._reviews(bad), [])
 		self.assertEqual(len(self._reviews(good)), 1)
 		self.assertTrue(frappe.db.exists("Error Log", {"method": ("like", f"%{bad}%")}))
+
+	def test_due_on_is_the_day_the_review_opened(self):
+		emp = self._joined("Dueon", add_days(today(), 5))
+		daily.run()
+		self.assertEqual(
+			frappe.db.get_value("Tenure Review", self._reviews(emp)[0], "due_on"), getdate(today())
+		)
+		past = self._joined("Past", add_days(today(), -3))
+		name = daily.create_review(past, "Probation", add_days(today(), -3))
+		self.assertEqual(frappe.db.get_value("Tenure Review", name, "due_on"), getdate(today()))
+		tomorrow = add_days(today(), 1)
+		later = self._joined("Later", add_days(today(), 16))
+		daily.run(today=tomorrow)
+		self.assertEqual(
+			frappe.db.get_value("Tenure Review", self._reviews(later)[0], "due_on"), getdate(tomorrow)
+		)
+
+	def test_no_reminder_in_the_run_that_creates_the_review(self):
+		emp = self._joined("Fresh", add_days(today(), -1))
+		counts = daily.run()
+		self.assertEqual((counts["created"], counts["reminded"]), (1, 0))
+		self.assertEqual(self._notes(self.rm_user, "Reminder:%"), [])
+		self.assertEqual(daily.run(today=add_days(today(), 1))["reminded"], 1)
+		self.assertEqual(len(self._reviews(emp)), 1)
+
+	def test_refresh_notifies_only_the_recommender_whose_turn_it_is(self):
+		self.hod_user2 = self._user("Hodtwo")
+		hod2 = self._emp("Hodtwo", self.hod_user2)
+		dept = self._dept("Late", hod=None)
+		emp = self._emp("Both", date_of_joining=add_months(add_days(today(), 5), -6), department=dept)
+		daily.run()
+		name = self._reviews(emp)[0]
+		self.assertEqual(frappe.db.get_value("Tenure Review", name, "status"), "Pending HR Decision")
+		frappe.db.set_value("Employee", emp, "reports_to", self.rm_emp)
+		frappe.db.set_value("Department", dept, "custom_hod", hod2)
+		daily.run()
+		self.assertEqual(len(self._notes(self.rm_user)), 1)
+		self.assertEqual(self._notes(self.hod_user2), [])
+
+	def test_left_employee_found_by_real_discovery(self):
+		emp = self._joined("Gone", add_days(today(), 5))
+		daily.run()
+		frappe.db.set_value("Employee", emp, "status", "Left")
+		real_get_all = frappe.get_all
+
+		def only_mine(doctype, *args, **kwargs):
+			if doctype == "Employee":  # the active query: keep the site's other employees out
+				return [e for e in real_get_all(doctype, *args, **kwargs) if e in self.employees]
+			return real_get_all(doctype, *args, **kwargs)
+
+		with (
+			mock.patch.object(daily, "_employees", self._real_employees),
+			mock.patch("future.hr.tenure.daily.frappe.get_all", only_mine),
+		):
+			counts = daily.run()
+		self.assertEqual(counts["cancelled"], 1)
+		self.assertEqual(frappe.db.get_value("Tenure Review", self._reviews(emp)[0], "status"), "Cancelled")

@@ -35,13 +35,13 @@ def digest_line(doc) -> str:
 	)
 
 
-def hr_digest(lines: list[str]) -> None:
+def hr_digest(lines: list[str], day=None) -> None:
 	"""One notification per HR Manager per day, however often the job runs."""
 	if not lines:
 		return
 	title = f"{DIGEST_PREFIX} {len(lines)} need attention"
 	message = "\n".join([title, *lines[:DIGEST_MAX_LINES]])
-	day_start = get_datetime(getdate(nowdate()))
+	day_start = get_datetime(getdate(day or nowdate()))
 	stub = frappe._dict(doctype="Tenure Review", name=None)
 	for user in resignation_notify.hr_users(managers_only=True):
 		if frappe.db.exists(
