@@ -63,3 +63,12 @@ class TestLeadCreatedBy(IntegrationTestCase):
 		lead_created_by_backfill.execute()
 		self.assertEqual(frappe.db.get_value("Lead", lead.name, "custom_created_by"), UPLOADER)
 		self.assertEqual(frappe.db.get_value("Lead", kept.name, "custom_created_by"), OTHER)
+
+	def test_after_migrate_fills_blanks(self):
+		"""Custom fields sync after patches, so the first migrate's patch sees no column; after_migrate fills."""
+		from future.setup.install import after_migrate
+
+		lead = _lead("After Migrate")
+		frappe.db.set_value("Lead", lead.name, {"custom_created_by": None, "owner": UPLOADER})
+		after_migrate()
+		self.assertEqual(frappe.db.get_value("Lead", lead.name, "custom_created_by"), UPLOADER)
