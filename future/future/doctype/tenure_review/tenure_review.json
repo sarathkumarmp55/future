@@ -1,0 +1,286 @@
+{
+ "actions": [],
+ "creation": "2026-12-16 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "TR-.YYYY.-.#####",
+ "naming_rule": "Expression (old style)",
+ "track_changes": 1,
+ "title_field": "employee_name",
+ "name": "Tenure Review",
+ "fields": [
+  {
+   "fieldname": "section_employee",
+   "fieldtype": "Section Break",
+   "label": "Employee"
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "options": "Employee",
+   "ignore_user_permissions": 1,
+   "reqd": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Employee Name",
+   "fetch_from": "employee.employee_name",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Department",
+   "ignore_user_permissions": 1,
+   "fetch_from": "employee.department",
+   "read_only": 1
+  },
+  {
+   "fieldname": "designation",
+   "fieldtype": "Link",
+   "label": "Designation",
+   "options": "Designation",
+   "ignore_user_permissions": 1,
+   "fetch_from": "employee.designation",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_emp",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "employment_type",
+   "fieldtype": "Link",
+   "label": "Employment Type",
+   "options": "Employment Type",
+   "ignore_user_permissions": 1,
+   "fetch_from": "employee.employment_type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "review_type",
+   "fieldtype": "Select",
+   "label": "Review Type",
+   "options": "Probation\nTrainee\nContract",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "milestone_date",
+   "fieldtype": "Date",
+   "label": "Milestone Date",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "due_on",
+   "fieldtype": "Date",
+   "label": "Due On"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Open\nPending HR Decision\nClosed\nCancelled",
+   "default": "Open",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "section_recommend",
+   "fieldtype": "Section Break",
+   "label": "Recommendations"
+  },
+  {
+   "fieldname": "rm_user",
+   "fieldtype": "Link",
+   "label": "Reporting Manager User",
+   "options": "User",
+   "ignore_user_permissions": 1,
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "rm_recommendation",
+   "fieldtype": "Select",
+   "label": "RM Recommendation",
+   "options": "Pending\nRecommended\nNot Recommended\nSkipped",
+   "default": "Pending",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "rm_remark",
+   "fieldtype": "Small Text",
+   "label": "RM Remark",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "column_break_rec",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "hod_user",
+   "fieldtype": "Link",
+   "label": "HOD User",
+   "options": "User",
+   "ignore_user_permissions": 1,
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "hod_recommendation",
+   "fieldtype": "Select",
+   "label": "HOD Recommendation",
+   "options": "Pending\nRecommended\nNot Recommended\nSkipped",
+   "default": "Pending",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "hod_remark",
+   "fieldtype": "Small Text",
+   "label": "HOD Remark",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "section_decision",
+   "fieldtype": "Section Break",
+   "label": "Decision"
+  },
+  {
+   "fieldname": "decision",
+   "fieldtype": "Select",
+   "label": "Decision",
+   "options": "\nConfirm\nExtend probation\nNot confirmed\nComplete training\nExtend training\nNot continued\nRenew\nDo not renew",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "decision_date",
+   "fieldtype": "Date",
+   "label": "Decision Date",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "new_date",
+   "fieldtype": "Date",
+   "label": "New Date",
+   "description": "The extended or renewed milestone date.",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_dec",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "new_employment_type",
+   "fieldtype": "Link",
+   "label": "New Employment Type",
+   "options": "Employment Type",
+   "ignore_user_permissions": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "hr_remark",
+   "fieldtype": "Small Text",
+   "label": "HR Remark",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "cancel_reason",
+   "fieldtype": "Small Text",
+   "label": "Cancel Reason",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "reminded_on",
+   "fieldtype": "Date",
+   "label": "Reminded On",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "field_order": [
+  "section_employee",
+  "employee",
+  "employee_name",
+  "department",
+  "designation",
+  "column_break_emp",
+  "employment_type",
+  "review_type",
+  "milestone_date",
+  "due_on",
+  "status",
+  "section_recommend",
+  "rm_user",
+  "rm_recommendation",
+  "rm_remark",
+  "column_break_rec",
+  "hod_user",
+  "hod_recommendation",
+  "hod_remark",
+  "section_decision",
+  "decision",
+  "decision_date",
+  "new_date",
+  "column_break_dec",
+  "new_employment_type",
+  "hr_remark",
+  "cancel_reason",
+  "reminded_on"
+ ],
+ "permissions": [
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "HR User",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Employee",
+   "read": 1
+  },
+  {
+   "role": "HR Manager",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "HR User",
+   "permlevel": 1,
+   "read": 1
+  }
+ ]
+}

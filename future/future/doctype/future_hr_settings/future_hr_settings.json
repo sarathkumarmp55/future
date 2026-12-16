@@ -120,6 +120,67 @@
    "options": "Resignation Notice Rule",
    "label": "Notice Days by Designation",
    "description": "A designation listed here overrides the default notice days. Heads of Department use their own notice days."
+  },
+  {
+   "fieldname": "section_tenure",
+   "fieldtype": "Section Break",
+   "label": "Tenure Reviews"
+  },
+  {
+   "fieldname": "tenure_enabled",
+   "fieldtype": "Check",
+   "label": "Enable Tenure Reviews",
+   "default": "0",
+   "description": "Raise probation, trainee and contract reviews automatically."
+  },
+  {
+   "fieldname": "tenure_start_from",
+   "fieldtype": "Date",
+   "label": "Start Reviews From",
+   "description": "Milestones before this date get no review (the go-live backlog)."
+  },
+  {
+   "fieldname": "probation_months",
+   "fieldtype": "Int",
+   "label": "Probation Months",
+   "default": "6"
+  },
+  {
+   "fieldname": "probation_employment_types",
+   "fieldtype": "Table MultiSelect",
+   "label": "Probation Employment Types",
+   "options": "Tenure Employment Type"
+  },
+  {
+   "fieldname": "column_break_tenure",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "trainee_employment_types",
+   "fieldtype": "Table MultiSelect",
+   "label": "Trainee Employment Types",
+   "options": "Tenure Employment Type"
+  },
+  {
+   "fieldname": "trainee_default_months",
+   "fieldtype": "Select",
+   "label": "Trainee Default Months",
+   "options": "3\n6",
+   "default": "6",
+   "description": "Used when the employee has no Trainee Period set."
+  },
+  {
+   "fieldname": "tenure_review_lead_days",
+   "fieldtype": "Int",
+   "label": "Review Lead Days",
+   "default": "15",
+   "description": "Probation and trainee reviews open this many days before the milestone."
+  },
+  {
+   "fieldname": "contract_review_lead_days",
+   "fieldtype": "Int",
+   "label": "Contract Review Lead Days",
+   "default": "30"
   }
  ],
  "permissions": [
@@ -154,6 +215,16 @@
   "column_break_res",
   "resignation_separation_template",
   "resignation_clearance_days_before_lwd",
-  "resignation_notice_rules"
+  "resignation_notice_rules",
+  "section_tenure",
+  "tenure_enabled",
+  "tenure_start_from",
+  "probation_months",
+  "probation_employment_types",
+  "column_break_tenure",
+  "trainee_employment_types",
+  "trainee_default_months",
+  "tenure_review_lead_days",
+  "contract_review_lead_days"
  ]
 }

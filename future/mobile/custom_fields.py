@@ -36,6 +36,18 @@ CUSTOM_FIELDS = {
 			"insert_after": "explanation",
 		},
 	],
+	# Tenure Reviews: the trainee's period, shown only for the trainee employment types. The boot value
+	# is set by the Tenure Review desk code; until then only "Trainee" shows it.
+	"Employee": [
+		{
+			"fieldname": "custom_trainee_period_months",
+			"label": "Trainee Period (months)",
+			"fieldtype": "Select",
+			"options": "\n3\n6",
+			"depends_on": 'eval:(frappe.boot.tenure_trainee_types||["Trainee"]).includes(doc.employment_type)',
+			"insert_after": "employment_type",
+		},
+	],
 	# Me > Documents in Future Connect lists only Employee files HR ticks (default hidden).
 	"File": [
 		{

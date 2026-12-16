@@ -260,6 +260,7 @@ permission_query_conditions = {
     "Salary Slip Loan": _SLIP_CHILD_CONDITIONS,
     "PWA Notification": "future.mobile.notifications.permissions.pwa_notification_query",
     "Resignation": "future.hr.resignation.permissions.query_conditions",
+    "Tenure Review": "future.hr.tenure.permissions.query_conditions",
 }
 
 has_permission = {
@@ -277,6 +278,7 @@ has_permission = {
     "PWA Notification": "future.mobile.notifications.permissions.pwa_notification_has_permission",
     "HR Policy": "future.future.doctype.hr_policy.hr_policy.has_permission",
     "Resignation": "future.hr.resignation.permissions.has_permission",
+    "Tenure Review": "future.hr.tenure.permissions.has_permission",
 }
 
 scheduler_events = {
@@ -362,6 +364,8 @@ _MOBILE_SETUP = [
     "future.mobile.utils.approvers.ensure_leave_approver_index",
     "future.mobile.custom_fields.ensure_custom_fields",
     "future.mobile.custom_fields.ensure_property_setters",
+    # Tenure Reviews: default probation and trainee employment types, into empty tables only.
+    "future.hr.tenure.policy.seed_default_types",
     # After future.setup.install (salary privacy's role): Salary Viewer is a payslip admin role.
     "future.mobile.utils.payslip_access.ensure_salary_viewer_payslip_admin",
     # Future Connect approval chain: Employee level approvers, request level and trail.

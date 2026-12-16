@@ -6,6 +6,7 @@ import json
 import frappe
 from frappe.utils import cint
 
+PRIVATE_VERSION_DOCTYPES = ("Resignation", "Tenure Review")
 UNRESTRICTED = ("HR Manager", "HR User", "System Manager")
 
 
@@ -39,17 +40,17 @@ def has_permission(doc, ptype: str | None = None, user: str | None = None, **kwa
 
 
 def strip_private_changes(doc, method=None) -> None:
-	"""Doc event of Version (before_insert): a Resignation's Version is read by everyone who can read
-	the resignation (the form's timeline, get_docinfo), so it never records a permlevel 1+ field (the
-	reporting manager's and HOD's recommendation and remark). Read from the meta: a new such field is
-	covered too. status is permlevel 0 and stays: the app's stages read it from the Versions."""
-	if doc.ref_doctype != "Resignation" or not doc.data:
+	"""Doc event of Version (before_insert): the Version of a Resignation or Tenure Review is read by
+	everyone who can read the document (the form's timeline, get_docinfo), so it never records a
+	permlevel 1+ field (the reporting manager's and HOD's recommendation and remark). Read from the
+	meta: a new such field is covered too. status is permlevel 0 and stays: the app's stages read it from the Versions."""
+	if doc.ref_doctype not in PRIVATE_VERSION_DOCTYPES or not doc.data:
 		return
 	try:
 		data = json.loads(doc.data)
 	except ValueError:
 		return
-	meta = frappe.get_meta("Resignation")
+	meta = frappe.get_meta(doc.ref_doctype)
 	private = {f.fieldname for f in meta.fields if cint(f.permlevel) >= 1}
 	private_tables = {f.fieldname for f in meta.get_table_fields() if f.fieldname in private}
 	if data.get("changed"):

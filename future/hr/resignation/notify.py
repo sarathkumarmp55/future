@@ -1,4 +1,4 @@
-"""PWA Notifications for the resignation flow. Messages are short and never carry an RM/HOD remark."""
+"""PWA Notifications for the resignation and tenure flows. Messages are short and never carry an RM/HOD remark."""
 
 import frappe
 
@@ -41,7 +41,7 @@ def notify(users: list[str], subject: str, doc) -> None:
 					"from_user": frappe.session.user,
 					"to_user": user,
 					"message": subject,
-					"reference_document_type": "Resignation",
+					"reference_document_type": doc.doctype,
 					"reference_document_name": doc.name,
 				}
 			).insert(ignore_permissions=True)
@@ -49,7 +49,7 @@ def notify(users: list[str], subject: str, doc) -> None:
 			# a notification that cannot be made never fails the transition; a database error does
 			frappe.db.rollback(save_point=SAVEPOINT)
 			frappe.log_error(
-				title=f"Resignation: could not notify {user} of {doc.name}",
-				reference_doctype="Resignation",
+				title=f"{doc.doctype}: could not notify {user} of {doc.name}",
+				reference_doctype=doc.doctype,
 				reference_name=doc.name,
 			)
