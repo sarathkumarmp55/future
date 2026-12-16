@@ -16,8 +16,9 @@ from future.mobile.utils.session import get_session_employee, run_locked
 # ASCII digits only (\d also matches Arabic-Indic digits) and nothing after: fullmatch, not
 # match with $, which accepts a trailing newline.
 MONTH_RE = re.compile(r"[0-9]{4}-[0-9]{2}")
-# Attendance Request.reason options (HRMS)
-ATTENDANCE_REASONS = ("Work From Home", "On Duty")
+# What HRMS's own Attendance Request.reason holds for every request made here; the employee's
+# reason is the Regularisation Reason.
+HRMS_REASON = "On Duty"
 MAX_EXPLANATION_LENGTH = 1000
 # Attendance.status -> the key used in `days[].status` and `counts`
 STATUS_KEYS = {
@@ -105,11 +106,23 @@ def _holidays(employee: str, first, last) -> dict:
 	return out
 
 
+@frappe.whitelist()
+def reasons() -> list[dict]:
+	"""The Regularisation Reasons a new request may name, in HR's order."""
+	return frappe.get_all(
+		"Regularisation Reason",
+		filters={"enabled": 1},
+		fields=["name", "reason", "needs_punch_type"],
+		order_by="sort_order asc, name asc",
+	)
+
+
 @frappe.whitelist(methods=["POST"])
 def request_create(
 	from_date: str,
 	to_date: str,
-	reason: str,
+	reason_id: str = "",
+	missed_punch: str = "",
 	explanation: str = "",
 	half_day: int = 0,
 	half_day_date: str | None = None,
@@ -121,8 +134,19 @@ def request_create(
 	allowed; not before joining or after relieving), the shift, the half-day date and overlap with
 	the employee's other requests, drafts included."""
 	employee = get_session_employee()
-	if reason not in ATTENDANCE_REASONS:
-		frappe.throw(_("Choose Work From Home or On Duty."))
+	if not reason_id:
+		frappe.throw(_("Choose a reason for the regularisation."))
+	reason = frappe.db.get_value(
+		"Regularisation Reason", reason_id, ["enabled", "needs_punch_type"], as_dict=True
+	)
+	if not reason or not reason.enabled:
+		frappe.throw(_("Choose a reason for the regularisation."))
+	missed_punch = (missed_punch or "").strip().upper()
+	if reason.needs_punch_type:
+		if missed_punch not in ("IN", "OUT"):
+			frappe.throw(_("Say whether the missed punch was IN or OUT."))
+	else:
+		missed_punch = ""
 	if not from_date or not to_date:
 		frappe.throw(_("From date and to date are required."))
 	from_date, to_date = parse_date(from_date), parse_date(to_date)
@@ -147,7 +171,9 @@ def request_create(
 		"to_date": to_date,
 		"half_day": half_day,
 		"half_day_date": half_day_date,
-		"reason": reason,
+		"reason": HRMS_REASON,
+		"custom_regularisation_reason": reason_id,
+		"custom_missed_punch": missed_punch,
 		"explanation": explanation,
 		"include_holidays": 1 if cint(include_holidays) else 0,
 	}

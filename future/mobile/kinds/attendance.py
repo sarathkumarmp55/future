@@ -51,6 +51,8 @@ QUEUE_FIELDS = (
 	"employee",
 	"employee_name",
 	"reason",
+	"custom_regularisation_reason",
+	"custom_missed_punch",
 	"explanation",
 	"from_date",
 	"to_date",
@@ -72,6 +74,8 @@ class AttendanceKind(Kind):
 		"employee",
 		"employee_name",
 		"reason",
+		"custom_regularisation_reason",
+		"custom_missed_punch",
 		"explanation",
 		"from_date",
 		"to_date",
@@ -86,7 +90,16 @@ class AttendanceKind(Kind):
 		chain.LEVEL_FIELD,
 		chain.CURRENT_APPROVER_FIELD,
 	)
-	summary_fields = ("name", "reason", "from_date", "to_date", "docstatus", REJECTED_FIELD, "creation")
+	summary_fields = (
+		"name",
+		"reason",
+		"custom_regularisation_reason",
+		"from_date",
+		"to_date",
+		"docstatus",
+		REJECTED_FIELD,
+		"creation",
+	)
 	summary_order_by = "creation desc"
 
 	# --- reading
@@ -137,7 +150,7 @@ class AttendanceKind(Kind):
 		return {
 			"name": row.name,
 			"kind": self.key,
-			"title": row.reason,
+			"title": row.get("custom_regularisation_reason") or row.reason,
 			"from_date": date_str(row.from_date),
 			"to_date": date_str(row.to_date),
 			"days": None,
@@ -149,10 +162,12 @@ class AttendanceKind(Kind):
 		return {
 			"name": doc.name,
 			"kind": self.key,
-			"title": doc.reason,
+			"title": doc.get("custom_regularisation_reason") or doc.reason,
 			"employee": doc.employee,
 			"employee_name": doc.employee_name,
 			"attendance_reason": doc.reason,
+			"regularisation_reason": doc.get("custom_regularisation_reason") or "",
+			"missed_punch": doc.get("custom_missed_punch") or "",
 			"from_date": date_str(doc.from_date),
 			"to_date": date_str(doc.to_date),
 			"half_day": bool(doc.half_day),
@@ -270,9 +285,11 @@ class AttendanceKind(Kind):
 		return {
 			"name": row.name,
 			"kind": self.key,
-			"title": row.reason,
+			"title": row.get("custom_regularisation_reason") or row.reason,
 			"employee_name": row.employee_name,
 			"attendance_reason": row.reason,
+			"regularisation_reason": row.get("custom_regularisation_reason") or "",
+			"missed_punch": row.get("custom_missed_punch") or "",
 			"from_date": date_str(row.from_date),
 			"to_date": date_str(row.to_date),
 			"days": None,

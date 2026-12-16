@@ -11,6 +11,7 @@ from frappe.utils import add_days, cint, get_last_day, getdate, nowdate
 from future.mobile.api.v1.attendance import _holidays, _parse_month
 from future.mobile.connect import codes
 from future.mobile.connect.context import connect_api, current_employee, get_settings
+from future.mobile.connect.rules import counting_reasons
 
 LOP = codes.LOP
 ATTENDANCE_CODES = {"Present": "PR", "Absent": "AB", "Work From Home": "PR"}
@@ -82,6 +83,7 @@ def month(month: str | None = None) -> dict:
 			pending.update(_dates(first, last, r.from_date, r.to_date))
 
 	regularised = {}
+	counting = set(counting_reasons())
 	for r in frappe.get_all(
 		"Attendance Request",
 		filters={
@@ -90,11 +92,22 @@ def month(month: str | None = None) -> dict:
 			"from_date": ["<=", last],
 			"to_date": [">=", first],
 		},
-		fields=["reason", "from_date", "to_date", "docstatus", "hr_api_rejected"],
+		fields=[
+			"reason",
+			"custom_regularisation_reason",
+			"from_date",
+			"to_date",
+			"docstatus",
+			"hr_api_rejected",
+		],
 		order_by="creation asc",
 	):
 		if r.docstatus == 1:
-			code = "OD" if r.reason == "On Duty" else "RG"
+			# RG is a request that counts toward the monthly limit (see rules.regularisations_used)
+			if r.custom_regularisation_reason:
+				code = "RG" if r.custom_regularisation_reason in counting else "OD"
+			else:
+				code = "OD" if r.reason == "On Duty" else "RG"
 			for day in _dates(first, last, r.from_date, r.to_date):
 				if regularised.get(day) != "OD":
 					regularised[day] = code

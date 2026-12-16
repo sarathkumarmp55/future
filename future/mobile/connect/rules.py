@@ -135,16 +135,74 @@ def _off_days(employee, day):
 
 
 def validate_attendance_request(doc, method=None):
+	"""A new request names a Regularisation Reason (and IN / OUT when the reason needs it); requests
+	saved before that stay as they are. The monthly cap counts the requests whose reason counts
+	toward it, and legacy ones (no reason) the old way, by an HRMS reason other than On Duty."""
+	reason = None
+	if doc.is_new():
+		reason = _require_regularisation_reason(doc)
+	elif doc.get("custom_regularisation_reason"):
+		reason = frappe.db.get_value(
+			"Regularisation Reason", doc.custom_regularisation_reason, ["counts_toward_limit"], as_dict=True
+		)
+	if not _counts_toward_cap(doc, reason):
+		return
 	cap = cint(get_settings().regularisation_max_per_month)
-	start = getdate(get_first_day(doc.from_date))
+	used = regularisations_used(
+		doc.employee, getdate(get_first_day(doc.from_date)), getdate(get_last_day(doc.from_date)), doc.name
+	)
+	if used + 1 > cap:
+		frappe.throw(_("Only {0} regularisation requests are allowed per month.").format(cap))
+
+
+def counting_reasons() -> list[str]:
+	"""The Regularisation Reasons whose requests count toward the monthly limit (disabled ones too:
+	requests made with them still count)."""
+	return frappe.get_all("Regularisation Reason", {"counts_toward_limit": 1}, pluck="name")
+
+
+def regularisations_used(employee: str, first, last, exclude: str | None = None) -> int:
+	"""The employee's requests starting from `first` to `last` that count toward the monthly limit:
+	not cancelled or rejected, with a reason that counts, or legacy ones (no reason) the old way,
+	by an HRMS reason other than On Duty."""
 	filters = {
-		"employee": doc.employee,
+		"employee": employee,
 		"docstatus": ("<", 2),
 		"hr_api_rejected": 0,
-		"reason": ("!=", "On Duty"),
-		"from_date": ("between", [start, getdate(get_last_day(doc.from_date))]),
+		"from_date": ("between", [first, last]),
 	}
-	if doc.name:
-		filters["name"] = ("!=", doc.name)
-	if frappe.db.count("Attendance Request", filters) + 1 > cap:
-		frappe.throw(_("Only {0} regularisation requests are allowed per month.").format(cap))
+	if exclude:
+		filters["name"] = ("!=", exclude)
+	used = frappe.db.count(
+		"Attendance Request",
+		{**filters, "custom_regularisation_reason": ("is", "not set"), "reason": ("!=", "On Duty")},
+	)
+	counting = counting_reasons()
+	if counting:
+		used += frappe.db.count(
+			"Attendance Request", {**filters, "custom_regularisation_reason": ("in", counting)}
+		)
+	return used
+
+
+def _require_regularisation_reason(doc):
+	"""The enabled Regularisation Reason a new request names, or a clear error."""
+	if not doc.get("custom_regularisation_reason"):
+		frappe.throw(_("Choose a reason for the regularisation."))
+	reason = frappe.db.get_value(
+		"Regularisation Reason",
+		doc.custom_regularisation_reason,
+		["enabled", "needs_punch_type", "counts_toward_limit"],
+		as_dict=True,
+	)
+	if not reason or not reason.enabled:
+		frappe.throw(_("{0} is not an available reason.").format(doc.custom_regularisation_reason))
+	if reason.needs_punch_type and doc.get("custom_missed_punch") not in ("IN", "OUT"):
+		frappe.throw(_("Say whether the missed punch was IN or OUT."))
+	return reason
+
+
+def _counts_toward_cap(doc, reason) -> bool:
+	if reason:
+		return bool(reason.counts_toward_limit)
+	return doc.get("reason") != "On Duty"  # legacy: no reason chosen

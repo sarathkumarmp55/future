@@ -1,0 +1,31 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "field:reason",
+ "creation": "2026-12-16 14:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["reason", "enabled", "sort_order", "needs_punch_type", "counts_toward_limit"],
+ "fields": [
+  {"fieldname": "reason", "fieldtype": "Data", "in_list_view": 1, "label": "Reason", "reqd": 1, "unique": 1},
+  {"fieldname": "enabled", "fieldtype": "Check", "default": "1", "in_list_view": 1, "label": "Enabled"},
+  {"fieldname": "sort_order", "fieldtype": "Int", "in_list_view": 1, "label": "Sort Order"},
+  {"fieldname": "needs_punch_type", "fieldtype": "Check", "in_list_view": 1, "label": "Needs Punch Type", "description": "The employee must say whether the missed punch was IN or OUT."},
+  {"fieldname": "counts_toward_limit", "fieldtype": "Check", "in_list_view": 1, "label": "Counts Toward Monthly Limit", "description": "Requests with this reason count toward the regularisation limit per month."}
+ ],
+ "links": [],
+ "modified": "2026-12-16 14:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "name": "Regularisation Reason",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "export": 1, "report": 1},
+  {"role": "HR Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "export": 1, "report": 1},
+  {"role": "Employee", "read": 1}
+ ],
+ "sort_field": "sort_order",
+ "sort_order": "ASC",
+ "states": []
+}

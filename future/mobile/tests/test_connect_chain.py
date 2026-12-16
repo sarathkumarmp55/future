@@ -431,7 +431,9 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 
 	def _attendance(self):
 		frappe.set_user(EMPLOYEE_USER)
-		name = attendance.request_create(str(self.monday), str(self.monday), "Work From Home")["name"]
+		name = attendance.request_create(str(self.monday), str(self.monday), "Official Meeting / Client Visit")[
+			"name"
+		]
 		frappe.set_user("Administrator")
 		return name
 

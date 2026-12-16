@@ -35,6 +35,37 @@ CUSTOM_FIELDS = {
 			"no_copy": 1,
 			"insert_after": "explanation",
 		},
+		# Connect Required Updates: why the day needs regularising. Mandatory for new requests (checked
+		# in connect.rules.validate_attendance_request, so older requests stay editable); the IN / OUT
+		# is asked only when the reason needs it.
+		{
+			"fieldname": "custom_regularisation_reason",
+			"label": "Regularisation Reason",
+			"fieldtype": "Link",
+			"options": "Regularisation Reason",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"insert_after": "reason",
+		},
+		{
+			"fieldname": "custom_reason_needs_punch",
+			"label": "Reason Needs Punch Type",
+			"fieldtype": "Check",
+			"fetch_from": "custom_regularisation_reason.needs_punch_type",
+			"read_only": 1,
+			"hidden": 1,
+			"no_copy": 1,
+			"insert_after": "custom_regularisation_reason",
+		},
+		{
+			"fieldname": "custom_missed_punch",
+			"label": "Missed Punch",
+			"fieldtype": "Select",
+			"options": "\nIN\nOUT",
+			"depends_on": "custom_reason_needs_punch",
+			"mandatory_depends_on": "custom_reason_needs_punch",
+			"insert_after": "custom_reason_needs_punch",
+		},
 	],
 	# Tenure Reviews: the trainee's period, shown only for the trainee employment types. The boot value
 	# is set by the Tenure Review desk code; until then only "Trainee" shows it.

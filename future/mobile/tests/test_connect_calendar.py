@@ -92,7 +92,7 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 			}
 		).db_insert()
 
-	def _request(self, frm, to, reason="On Duty", docstatus=1, rejected=0):
+	def _request(self, frm, to, reason="On Duty", docstatus=1, rejected=0, why=None):
 		frappe.get_doc(
 			{
 				"doctype": "Attendance Request",
@@ -102,6 +102,7 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 				"reason": reason,
 				"docstatus": docstatus,
 				"hr_api_rejected": rejected,
+				"custom_regularisation_reason": why,
 				"company": seed.COMPANY,
 			}
 		).db_insert()
@@ -217,6 +218,14 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 			s,
 			{"present": 1.5, "absent": 1, "leave": 2.5, "od": 1, "lop": 0, "week_off": 1, "holiday": 1},
 		)
+
+	def test_regularisation_reason_decides_rg_and_od_and_the_balance(self):
+		"""A request with a reason is RG and counts toward the limit when its reason does, else OD."""
+		self._request(d(2), d(2), why="Missed Punch (IN / OUT)")
+		self._request(d(3), d(3), why="Inter-Branch Visit")
+		_, by = self._days()
+		self.assertEqual([by[d(2)]["code"], by[d(3)]["code"]], ["RG", "OD"])
+		self.assertEqual(home.bootstrap()["regularisations_left"], 2)
 
 	def test_bootstrap_shape(self):
 		out = home.bootstrap()

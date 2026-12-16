@@ -949,9 +949,9 @@ class TestRequestEmployeeGuard(ShiftTestCase):
 		frappe.set_user(EMPLOYEE_USER)
 		return {
 			"Leave Application": leave.apply(LWP, self._day(0), self._day(0))["name"],
-			"Attendance Request": attendance.request_create(self._day(1), self._day(1), "Work From Home")[
-				"name"
-			],
+			"Attendance Request": attendance.request_create(
+				self._day(1), self._day(1), "Official Meeting / Client Visit"
+			)["name"],
 			DOCTYPE: self._create(2),
 		}
 

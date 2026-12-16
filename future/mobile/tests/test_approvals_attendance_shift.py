@@ -21,7 +21,7 @@ from future.mobile.tests.test_shift_requests import clean_shift_requests
 
 ATTENDANCE = "Attendance Request"
 SHIFT = "Shift Request"
-WFH = "Work From Home"
+MEETING = "Official Meeting / Client Visit"  # a Regularisation Reason (not counted toward the limit)
 NON_APPROVER = "khalid.t6@alnoor.test"  # Employee + Leave Approver, nobody's shift approver
 OWN = "You cannot decide your own request."
 OWN_AR = "لا يمكنك البت في طلبك."
@@ -108,13 +108,13 @@ class ApprovalTestCase(IntegrationTestCase):
 		return offset
 
 	def _attendance_request(self, offset=0, until=None, user=EMPLOYEE_USER) -> str:
-		"""A Work From Home request from a working day (checked: a holiday first day would make the
+		"""An attendance request from a working day (checked: a holiday first day would make the
 		request about something else)."""
 		employee = frappe.db.get_value("Employee", {"user_id": user}, "name")
 		self.assertFalse(is_holiday(employee, self._day(offset), raise_exception=False), self._day(offset))
 		frappe.set_user(user)
 		to = offset if until is None else until
-		return attendance.request_create(self._day(offset), self._day(to), WFH)["name"]
+		return attendance.request_create(self._day(offset), self._day(to), MEETING)["name"]
 
 	def _restrict_hr_to_own_employee(self):
 		"""ERPNext's default for an employee's user: an Employee User Permission on all doctypes."""
@@ -173,13 +173,15 @@ class TestAttendanceApprovals(ApprovalTestCase):
 		frappe.set_user(HR_USER)
 		rows = approvals.list(kind="attendance")
 		self.assertEqual([r["name"] for r in rows], [name])
-		self.assertEqual(set(rows[0]), QUEUE_KEYS | {"attendance_reason"})
+		self.assertEqual(
+			set(rows[0]), QUEUE_KEYS | {"attendance_reason", "regularisation_reason", "missed_punch"}
+		)
 		self.assertEqual(
 			{k: rows[0][k] for k in ("kind", "title", "attendance_reason", "employee_name", "days")},
 			{
 				"kind": "attendance",
-				"title": WFH,
-				"attendance_reason": WFH,
+				"title": MEETING,
+				"attendance_reason": "On Duty",
 				"employee_name": "Fatma Al-Balushi",
 				"days": None,
 			},
@@ -207,8 +209,8 @@ class TestAttendanceApprovals(ApprovalTestCase):
 	def test_get_offers_decisions_and_day_notes(self):
 		"""day_notes say what approving does on the days it would not simply mark."""
 		name = self._attendance_request(0, until=4)  # Monday to Friday
-		self._mark(1, "Present")  # Tuesday: overwritten as Work From Home
-		self._mark(2, WFH)  # Wednesday: already that status
+		self._mark(1, "Absent")  # Tuesday: overwritten as Present
+		self._mark(2, "Present")  # Wednesday: already that status
 		frappe.set_user(HR_USER)
 		detail = approvals.get("attendance", name)
 		self.assertEqual(detail["actions"], ["approve", "reject"])
@@ -236,7 +238,7 @@ class TestAttendanceApprovals(ApprovalTestCase):
 			"Attendance", {"attendance_request": name}, ["status", "docstatus", "attendance_date"]
 		)
 		self.assertEqual(
-			[(r.status, r.docstatus, str(r.attendance_date)) for r in rows], [(WFH, 1, self._day(0))]
+			[(r.status, r.docstatus, str(r.attendance_date)) for r in rows], [("Present", 1, self._day(0))]
 		)
 		frappe.set_user(EMPLOYEE_USER)
 		self.assertEqual(requests.get("attendance", name)["status"], "Approved")
@@ -299,7 +301,7 @@ class TestAttendanceApprovals(ApprovalTestCase):
 
 	def test_approve_when_nothing_to_create(self):
 		name = self._attendance_request(0)
-		self._mark(0, WFH)  # marked after the request was made
+		self._mark(0, "Present")  # marked after the request was made
 		frappe.set_user(HR_USER)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			approvals.act("attendance", name, "approve")
@@ -828,7 +830,7 @@ class TestApprovalWorkflows(ApprovalTestCase):
 	def test_workflow_attendance_nothing_to_approve(self):
 		self._attendance_workflow()
 		name = self._attendance_request(0)
-		self._mark(0, WFH)
+		self._mark(0, "Present")
 		frappe.set_user(HR_USER)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			approvals.act("attendance", name, "Approve")
@@ -839,7 +841,7 @@ class TestApprovalWorkflows(ApprovalTestCase):
 		"""D2: a rejection never fails on HRMS's "nothing to mark" validation (it marks nothing)."""
 		self._attendance_workflow()
 		name = self._attendance_request(0)
-		self._mark(0, WFH)  # approving would now mark nothing
+		self._mark(0, "Present")  # approving would now mark nothing
 		frappe.set_user(HR_USER)
 		self.assertEqual(
 			approvals.act("attendance", name, "Reject", reason="Already marked"),
@@ -891,7 +893,7 @@ class TestApprovalWorkflows(ApprovalTestCase):
 		self._attendance_workflow()
 		frappe.set_user(EMPLOYEE_USER)
 		day = self._day(self._working_offset(0))
-		result = attendance.request_create(day, day, WFH)
+		result = attendance.request_create(day, day, MEETING)
 		self.assertEqual(result["status"], "Pending")
 		self.assertEqual(requests.get("attendance", result["name"])["status"], "Pending")
 

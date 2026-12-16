@@ -176,7 +176,7 @@ def scenarios() -> dict[str, list[dict]]:
 	)
 	attendance_request = (
 		"future.mobile.api.v1.attendance.request_create",
-		{"from_date": day, "to_date": day, "reason": "Work From Home"},
+		{"from_date": day, "to_date": day, "reason_id": "Official Meeting / Client Visit"},
 	)
 	shift_request = (
 		"future.mobile.api.v1.shift.request_create",

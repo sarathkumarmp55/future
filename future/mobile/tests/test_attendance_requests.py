@@ -15,7 +15,8 @@ from future.mobile.tests.test_approvals import _ensure_user
 from future.mobile.tests.test_leave import _free_week
 
 DOCTYPE = "Attendance Request"
-WFH, ON_DUTY = "Work From Home", "On Duty"
+ON_DUTY = "On Duty"  # what HRMS holds as the reason of every request made in the app
+MEETING = "Official Meeting / Client Visit"  # a reason that does not count toward the monthly limit
 GUARD = "Only HR can reject attendance requests."
 SYSTEM_MANAGER = "sysmgr.t4@alnoor.test"
 NOTHING = "Nothing to request: every day in this range is a holiday, on leave or already marked that way."
@@ -37,6 +38,8 @@ DETAIL_KEYS = {
 	"employee",
 	"employee_name",
 	"attendance_reason",
+	"regularisation_reason",
+	"missed_punch",
 	"from_date",
 	"to_date",
 	"half_day",
@@ -120,7 +123,7 @@ class TestAttendanceRequests(IntegrationTestCase):
 	def _day(self, offset=0) -> str:
 		return str(add_days(self.monday, offset))
 
-	def _create(self, offset=0, until=None, reason=WFH, **kwargs) -> str:
+	def _create(self, offset=0, until=None, reason=MEETING, **kwargs) -> str:
 		frappe.set_user(EMPLOYEE_USER)
 		to = offset if until is None else until
 		return attendance.request_create(self._day(offset), self._day(to), reason, **kwargs)["name"]
@@ -160,14 +163,15 @@ class TestAttendanceRequests(IntegrationTestCase):
 	# --- create
 
 	def test_create_open_request_for_session_employee(self):
-		result = attendance.request_create(self._day(0), self._day(1), WFH, explanation="  Client visit  ")
+		result = attendance.request_create(self._day(0), self._day(1), MEETING, explanation="  Client visit  ")
 		self.assertEqual(result["status"], "Open")
 		self.assertEqual(frappe.db.get_value(DOCTYPE, result["name"], "employee"), self.seed["employee"])
 		detail = requests.get("attendance", result["name"])
 		self.assertEqual(set(detail), DETAIL_KEYS)
 		self.assertEqual(detail["status"], "Open")
-		self.assertEqual((detail["kind"], detail["title"]), ("attendance", WFH))
-		self.assertEqual(detail["attendance_reason"], WFH)
+		self.assertEqual((detail["kind"], detail["title"]), ("attendance", MEETING))
+		self.assertEqual(detail["attendance_reason"], ON_DUTY)
+		self.assertEqual((detail["regularisation_reason"], detail["missed_punch"]), (MEETING, ""))
 		self.assertEqual(detail["reason"], "Client visit")
 		self.assertIsNone(detail["approver"])
 		self.assertIsNone(detail["days"])
@@ -178,27 +182,24 @@ class TestAttendanceRequests(IntegrationTestCase):
 		self.assertEqual([e["action"] for e in detail["timeline"]], ["Request created"])
 
 	def test_create_rejects_unknown_reason(self):
-		for reason in ("Sick", "", "work from home"):
-			with self.assertRaisesRegex(frappe.ValidationError, "Choose Work From Home or On Duty."):
+		for reason in ("Sick", "", "Work From Home"):
+			with self.assertRaisesRegex(frappe.ValidationError, "Choose a reason for the regularisation."):
 				attendance.request_create(self._day(0), self._day(0), reason)
-		frappe.local.lang = "ar"
-		with self.assertRaisesRegex(frappe.ValidationError, "اختر العمل من المنزل أو مهمة عمل."):
-			attendance.request_create(self._day(0), self._day(0), "Sick")
 		self.assertFalse(frappe.db.exists(DOCTYPE, {"employee": self.seed["employee"]}))
 
 	def test_create_input_checks(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "From date and to date are required."):
-			attendance.request_create("", self._day(0), ON_DUTY)
+			attendance.request_create("", self._day(0), MEETING)
 		for bad in ("0000-00-00", "0001-01-01", "bad"):
 			with self.assertRaisesRegex(frappe.ValidationError, "^Invalid date.$"):
-				attendance.request_create(bad, self._day(0), ON_DUTY)
+				attendance.request_create(bad, self._day(0), MEETING)
 		with self.assertRaisesRegex(frappe.ValidationError, "Explanation is too long."):
-			attendance.request_create(self._day(0), self._day(0), ON_DUTY, explanation="x" * 1001)
+			attendance.request_create(self._day(0), self._day(0), MEETING, explanation="x" * 1001)
 		# Any other type (a JSON body can carry one) is refused by frappe's own argument type check
 		# on whitelisted methods, a 417 like a ValidationError, before this code runs.
 		for bad in (5, ["note"], {"text": "note"}):
 			with self.assertRaises(frappe.FrappeTypeError):
-				attendance.request_create(self._day(0), self._day(0), ON_DUTY, explanation=bad)
+				attendance.request_create(self._day(0), self._day(0), MEETING, explanation=bad)
 		with self.assertRaises(frappe.FrappeTypeError):
 			attendance.request_create(self._day(0), self._day(0), 5)
 		joining = frappe.db.get_value("Employee", self.seed["employee"], "date_of_joining")
@@ -206,19 +207,19 @@ class TestAttendanceRequests(IntegrationTestCase):
 		with self.assertRaisesRegex(
 			frappe.ValidationError, "From date can not be less than employee's joining date"
 		):
-			attendance.request_create(before_joining, before_joining, ON_DUTY)
+			attendance.request_create(before_joining, before_joining, MEETING)
 		with self.assertRaisesRegex(frappe.ValidationError, "To date can not be less than from date"):
-			attendance.request_create(self._day(1), self._day(0), ON_DUTY)
+			attendance.request_create(self._day(1), self._day(0), MEETING)
 		frappe.local.lang = "ar"
 		with self.assertRaisesRegex(frappe.ValidationError, "تاريخ النهاية لا يمكن أن يسبق تاريخ البداية"):
-			attendance.request_create(self._day(1), self._day(0), ON_DUTY)
+			attendance.request_create(self._day(1), self._day(0), MEETING)
 		with self.assertRaisesRegex(
 			frappe.ValidationError, "لا يمكن أن يسبق تاريخ البداية تاريخ انضمام الموظف"
 		):
-			attendance.request_create(before_joining, before_joining, ON_DUTY)
+			attendance.request_create(before_joining, before_joining, MEETING)
 		frappe.local.lang = "en"
 		self.assertFalse(frappe.db.exists(DOCTYPE, {"employee": self.seed["employee"]}))
-		name = attendance.request_create(self._day(0), self._day(0), ON_DUTY, explanation="x" * 1000)["name"]
+		name = attendance.request_create(self._day(0), self._day(0), MEETING, explanation="x" * 1000)["name"]
 		self.assertEqual(frappe.db.get_value(DOCTYPE, name, "reason"), ON_DUTY)
 
 	def test_create_future_date_allowed(self):
@@ -253,22 +254,22 @@ class TestAttendanceRequests(IntegrationTestCase):
 			self._create(1, until=2)
 		frappe.local.lang = "ar"
 		with self.assertRaisesRegex(OverlappingAttendanceRequestError, "يتداخل مع هذه الفترة"):
-			self._create(1, until=2, reason=ON_DUTY)
+			self._create(1, until=2, reason=MEETING)
 
 	def test_create_all_days_skipped(self):
 		"""A lone Friday (a weekly off) marks nothing: one plain sentence, never HRMS's HTML table."""
 		frappe.clear_messages()
 		with self.assertRaises(frappe.ValidationError) as ctx:
-			attendance.request_create(str(self.friday), str(self.friday), WFH)
+			attendance.request_create(str(self.friday), str(self.friday), MEETING)
 		self.assertEqual(str(ctx.exception), NOTHING)
 		self.assertNotIn("<", str(frappe.local.message_log))
 		self.assertFalse(frappe.db.exists(DOCTYPE, {"employee": self.seed["employee"]}))
 		frappe.local.lang = "ar"
 		with self.assertRaisesRegex(frappe.ValidationError, "لا يوجد ما يُطلب"):
-			attendance.request_create(str(self.friday), str(self.friday), WFH)
+			attendance.request_create(str(self.friday), str(self.friday), MEETING)
 		frappe.local.lang = "en"
 		# Asking to include holidays makes the day count.
-		name = attendance.request_create(str(self.friday), str(self.friday), WFH, include_holidays=1)["name"]
+		name = attendance.request_create(str(self.friday), str(self.friday), MEETING, include_holidays=1)["name"]
 		self.assertIs(requests.get("attendance", name)["include_holidays"], True)
 
 	# --- list, status, timeline
@@ -281,7 +282,7 @@ class TestAttendanceRequests(IntegrationTestCase):
 		self.assertEqual(set(rows[0]), SUMMARY_KEYS)
 		self.assertEqual(
 			(rows[0]["kind"], rows[0]["title"], rows[0]["days"], rows[0]["posting_date"]),
-			("attendance", WFH, None, _created_on(approved)),
+			("attendance", MEETING, None, _created_on(approved)),
 		)
 
 		self._submit(approved)
@@ -291,7 +292,7 @@ class TestAttendanceRequests(IntegrationTestCase):
 		self._cancel(approved)
 		rejected = self._create(1)
 		self._reject_as_admin(rejected)
-		still_open = self._create(2, reason=ON_DUTY)
+		still_open = self._create(2, reason=MEETING)
 
 		frappe.set_user(EMPLOYEE_USER)
 		statuses = {r["name"]: r["status"] for r in requests.mine(kind="attendance")}
@@ -414,7 +415,7 @@ class TestAttendanceRequests(IntegrationTestCase):
 		"""HRMS gives the Employee role delete with no if_owner: outside HR, a delete is a withdrawal
 		of one's own draft, on every path (REST DELETE runs frappe.delete_doc like this)."""
 		frappe.set_user(MANAGER_USER)
-		salims = attendance.request_create(self._day(0), self._day(0), WFH)["name"]
+		salims = attendance.request_create(self._day(0), self._day(0), MEETING)["name"]
 		frappe.set_user(EMPLOYEE_USER)
 		# ignore_permissions: as on a site without Employee User Permissions, where frappe's own
 		# check lets any employee delete any draft; the guard still refuses.
@@ -510,7 +511,8 @@ class TestAttendanceRequests(IntegrationTestCase):
 				"company": self.seed["company"],
 				"from_date": self._day(2),
 				"to_date": self._day(2),
-				"reason": WFH,
+				"reason": ON_DUTY,
+				"custom_regularisation_reason": MEETING,
 				"hr_api_rejected": 1,
 			}
 		)

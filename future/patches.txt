@@ -30,3 +30,4 @@ future.patches.mobile.connect_team_defaults
 future.patches.lead_created_by_backfill
 future.patches.mobile.connect_consultant_setup
 future.patches.mobile.connect_leave_codes
+future.patches.mobile.regularisation_reasons

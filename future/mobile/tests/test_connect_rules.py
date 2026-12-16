@@ -181,7 +181,8 @@ class TestConnectRules(seed.RestoreConnectSettings, IntegrationTestCase):
 		cancelled.db_insert()
 		new = frappe.get_doc(
 			{"doctype": "Attendance Request", "employee": self.female, "from_date": self.monday + timedelta(days=9),
-			 "to_date": self.monday + timedelta(days=9), "reason": "Work From Home", "company": seed.COMPANY}
+			 "to_date": self.monday + timedelta(days=9), "reason": "On Duty",
+			 "custom_regularisation_reason": "Biometric Device Malfunction", "company": seed.COMPANY}
 		)
 		with self.assertRaisesRegex(frappe.ValidationError, "Only 5 regularisation requests are allowed per month"):
 			rules.validate_attendance_request(new)
@@ -199,7 +200,8 @@ class TestConnectRules(seed.RestoreConnectSettings, IntegrationTestCase):
 			doc.db_insert()
 		new = frappe.get_doc(
 			{"doctype": "Attendance Request", "employee": self.female, "from_date": self.monday + timedelta(days=9),
-			 "to_date": self.monday + timedelta(days=9), "reason": "Work From Home", "company": seed.COMPANY}
+			 "to_date": self.monday + timedelta(days=9), "reason": "On Duty",
+			 "custom_regularisation_reason": "Biometric Device Malfunction", "company": seed.COMPANY}
 		)
 		rules.validate_attendance_request(new)
 
@@ -214,7 +216,8 @@ class TestConnectRules(seed.RestoreConnectSettings, IntegrationTestCase):
 			doc.db_insert()
 		new = frappe.get_doc(
 			{"doctype": "Attendance Request", "employee": self.female, "from_date": self.monday + timedelta(days=9),
-			 "to_date": self.monday + timedelta(days=9), "reason": "Work From Home", "company": seed.COMPANY}
+			 "to_date": self.monday + timedelta(days=9), "reason": "On Duty",
+			 "custom_regularisation_reason": "Biometric Device Malfunction", "company": seed.COMPANY}
 		)
 		rules.validate_attendance_request(new)
 

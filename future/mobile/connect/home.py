@@ -18,6 +18,7 @@ from future.hr.consultant import policy
 from future.mobile.connect import codes, community, social
 from future.mobile.connect.context import connect_api, current_employee, get_settings
 from future.mobile.connect.gate import pending_policies
+from future.mobile.connect.rules import regularisations_used
 from future.mobile.connect.punch import punch_state
 
 SLIDER_MAX = 10
@@ -121,14 +122,5 @@ def _comp_off_expiry(employee: str, settings, today) -> str | None:
 
 
 def _regularisations_left(employee: str, settings, today) -> int:
-	used = frappe.db.count(
-		"Attendance Request",
-		{
-			"employee": employee,
-			"docstatus": ["<", 2],
-			"hr_api_rejected": 0,
-			"reason": ["!=", "On Duty"],
-			"from_date": ["between", [get_first_day(today), get_last_day(today)]],
-		},
-	)
+	used = regularisations_used(employee, get_first_day(today), get_last_day(today))
 	return max(0, cint(settings.regularisation_max_per_month) - used)

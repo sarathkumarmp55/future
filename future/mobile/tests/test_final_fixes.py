@@ -17,7 +17,7 @@ from future.mobile.api.v1 import approvals, attendance, leave, requests, shift
 from future.mobile.kinds import attendance as attendance_kind
 from future.mobile.kinds import get_kind
 from future.mobile.tests.seed import EMPLOYEE_USER, EVENING_SHIFT, HR_USER, MANAGER_USER
-from future.mobile.tests.test_approvals_attendance_shift import ATTENDANCE, SHIFT, WFH, ApprovalTestCase
+from future.mobile.tests.test_approvals_attendance_shift import ATTENDANCE, MEETING, SHIFT, ApprovalTestCase
 from future.mobile.utils import approvers
 
 LEAVE = "Leave Application"
@@ -219,7 +219,7 @@ class TestAttendanceRequestShift(ApprovalTestCase):
 	def test_create_returns_the_kinds_status(self):
 		frappe.set_user(EMPLOYEE_USER)
 		day = self._day(self._working_offset(0))
-		result = attendance.request_create(day, day, WFH)
+		result = attendance.request_create(day, day, MEETING)
 		self.assertEqual(result["status"], requests.get("attendance", result["name"])["status"])
 		self.assertEqual(result["status"], "Open")
 
