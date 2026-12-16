@@ -299,6 +299,7 @@ scheduler_events = {
         "future.mobile.auth.purge_revoked_mobile_tokens",
         "future.mobile.push.devices.prune_devices",
         "future.hr.resignation.exit.daily",
+        "future.hr.tenure.daily.run",
     ],
 }
 
