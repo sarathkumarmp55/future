@@ -14,6 +14,7 @@ from frappe import _
 from frappe.utils import flt
 from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
 
+from future.mobile.connect import codes
 from future.mobile.connect.chain import LEVEL_FIELD, is_chain_approver
 from future.mobile.kinds.base import (
 	DECISION_STATUSES,
@@ -97,7 +98,7 @@ class LeaveKind(Kind):
 		return {
 			"name": row.name,
 			"kind": self.key,
-			"title": row.leave_type,
+			"title": codes.label_for(row.leave_type),
 			"from_date": date_str(row.from_date),
 			"to_date": date_str(row.to_date),
 			"days": flt(row.total_leave_days),
@@ -109,7 +110,7 @@ class LeaveKind(Kind):
 		return {
 			"name": doc.name,
 			"kind": self.key,
-			"title": doc.leave_type,
+			"title": codes.label_for(doc.leave_type),
 			"employee": doc.employee,
 			"employee_name": doc.employee_name,
 			"leave_type": doc.leave_type,
@@ -181,7 +182,7 @@ class LeaveKind(Kind):
 		return {
 			"name": row.name,
 			"kind": self.key,
-			"title": row.leave_type,
+			"title": codes.label_for(row.leave_type),
 			"employee_name": row.employee_name,
 			"leave_type": row.leave_type,
 			"from_date": date_str(row.from_date),

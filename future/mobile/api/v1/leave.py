@@ -10,7 +10,9 @@ from hrms.hr.doctype.leave_application.leave_application import (
 	get_number_of_leave_days,
 )
 
+from future.hr.consultant import policy
 from future.mobile.kinds import get_kind
+from future.mobile.connect import codes
 from future.mobile.connect.chain import first_approver
 from future.mobile.connect.context import get_settings
 from future.mobile.connect.rules import split_by_month
@@ -38,13 +40,25 @@ def balances() -> list[dict]:
 
 @frappe.whitelist(methods=["GET"])
 def types() -> list[dict]:
-	"""Leave types the employee can apply for: the allocated ones plus leave without pay."""
+	"""Leave types the employee can apply for: the allocated ones plus leave without pay. A
+	consultant gets only Consultant Off (MCO) and leave without pay; staff never get MCO."""
 	employee = get_session_employee()
 	details = get_leave_details(employee, nowdate())
 	lwps = set(details["lwps"])
+	mco = policy.mco_leave_type()
+	names = set(details["leave_allocation"]) | lwps
+	if policy.is_consultant(employee):
+		names = ({mco} if mco else set()) | lwps
+	else:
+		names.discard(mco)
 	return [
-		{"leave_type": name, "is_lwp": name in lwps}
-		for name in sorted(set(details["leave_allocation"]) | lwps)
+		{
+			"leave_type": name,
+			"is_lwp": name in lwps,
+			"code": codes.code_for(name, lwps),
+			"label": codes.label_for(name),
+		}
+		for name in sorted(names)
 	]
 
 
@@ -90,9 +104,7 @@ def preview(
 					employee, leave_type, p_from, p_to, consider_all_leaves_in_the_allocation_period=True
 				)
 			)
-		rows.append(
-			{"from_date": str(p_from), "to_date": str(p_to), "days": p_days, "balance": p_balance}
-		)
+		rows.append({"from_date": str(p_from), "to_date": str(p_to), "days": p_days, "balance": p_balance})
 	days = sum(r["days"] for r in rows)
 	# A split request is checked against each month's own allocation: the first part's balance is shown.
 	balance = rows[0]["balance"]

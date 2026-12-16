@@ -14,13 +14,20 @@ from hrms.api import get_unread_notifications_count
 
 from future.mobile.api.v1 import approvals, leave
 from future.mobile.api.v1.bootstrap import _employee
-from future.mobile.connect import community, social
+from future.hr.consultant import policy
+from future.mobile.connect import codes, community, social
 from future.mobile.connect.context import connect_api, current_employee, get_settings
 from future.mobile.connect.gate import pending_policies
 
 SLIDER_MAX = 10
 UPDATES_PREVIEW_MAX = 3
-BALANCE_CODES = {"cl_leave_type": "CL", "sl_leave_type": "SL", "el_leave_type": "EL", "comp_off_leave_type": "COFF"}
+# used by connect.team for its leave balances
+BALANCE_CODES = {
+	"cl_leave_type": "CL",
+	"sl_leave_type": "SL",
+	"el_leave_type": "EL",
+	"comp_off_leave_type": "COFF",
+}
 
 
 @connect_api(methods=["GET"])
@@ -31,10 +38,17 @@ def bootstrap() -> dict:
 	today = getdate(nowdate())
 	settings = get_settings()
 	celebrations = community._compute(today)
+	consultant = policy.is_consultant(employee.name)
+	balances, balance_labels = ({}, {}) if consultant else _balances()
 	return {
 		"employee": _employee(),
 		"today_punch": _today_punch(employee.name, today),
-		"balances": _balances(settings),
+		"balances": balances,
+		"balance_labels": balance_labels,
+		"is_consultant": consultant,
+		"mco": _mco(employee.name, today) if consultant else None,
+		"show_regularisation_balance": bool(cint(settings.show_regularisation_balance)),
+		"show_comp_off_on_dashboard": bool(cint(settings.show_comp_off_on_dashboard)),
 		"comp_off_expiry": _comp_off_expiry(employee.name, settings, today),
 		"regularisations_left": _regularisations_left(employee.name, settings, today),
 		"slider": social.slider()[:SLIDER_MAX],
@@ -76,13 +90,23 @@ def _today_punch(employee: str, today) -> dict:
 	}
 
 
-def _balances(settings) -> dict:
-	out = dict.fromkeys(BALANCE_CODES.values(), 0)
-	by_type = {b["leave_type"]: flt(b["balance"]) for b in leave.balances()}
-	for field, code in BALANCE_CODES.items():
-		if settings.get(field):
-			out[code] = by_type.get(settings.get(field), 0)
-	return out
+def _balances() -> tuple[dict, dict]:
+	"""({code: balance}, {code: label}) for every allocated leave type."""
+	mco = policy.mco_leave_type()
+	lwps = set(frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name"))
+	out, labels = {}, {}
+	for b in leave.balances():
+		if b["leave_type"] == mco:
+			continue  # MCO is for consultants and shown through `mco`
+		code = codes.code_for(b["leave_type"], lwps)
+		out[code] = flt(b["balance"])
+		labels[code] = codes.label_for(b["leave_type"])
+	return out, labels
+
+
+def _mco(employee: str, today) -> dict:
+	m = policy.mco_balance(employee, today)
+	return {k: m[k] for k in ("available", "carry_in", "per_month", "off_days")}
 
 
 def _comp_off_expiry(employee: str, settings, today) -> str | None:

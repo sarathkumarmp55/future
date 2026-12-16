@@ -9,31 +9,16 @@ import frappe
 from frappe.utils import add_days, cint, get_last_day, getdate, nowdate
 
 from future.mobile.api.v1.attendance import _holidays, _parse_month
+from future.mobile.connect import codes
 from future.mobile.connect.context import connect_api, current_employee, get_settings
 
-LEAVE_CODES = ("CL", "SL", "EL", "DOT", "COFF", "LV")
-OTHER_LEAVE = "LV"
-LOP = "LOP"
-# Settings field -> code
-SETTING_CODES = {
-	"cl_leave_type": "CL",
-	"sl_leave_type": "SL",
-	"el_leave_type": "EL",
-	"dot_leave_type": "DOT",
-	"comp_off_leave_type": "COFF",
-}
+LOP = codes.LOP
 ATTENDANCE_CODES = {"Present": "PR", "Absent": "AB", "Work From Home": "PR"}
 
 
 def leave_code(leave_type: str | None, lwps: set, settings=None) -> str:
-	"""The calendar code of a leave type: the mapped settings types, LOP for leave without pay, else LV."""
-	settings = settings or get_settings()
-	if leave_type and (leave_type in lwps or leave_type == "Leave Without Pay"):
-		return LOP
-	for field, code in SETTING_CODES.items():
-		if leave_type and settings.get(field) == leave_type:
-			return code
-	return OTHER_LEAVE
+	"""The calendar code of a leave type: LOP for leave without pay, else its code (connect.codes)."""
+	return codes.code_for(leave_type, lwps)
 
 
 def _dates(first, last, start, end):
@@ -134,8 +119,10 @@ def month(month: str | None = None) -> dict:
 			elif att and att.status in ATTENDANCE_CODES:
 				code = ATTENDANCE_CODES[att.status]
 			elif att and att.status in ("On Leave", "Half Day"):
-				code = leave_code(att.leave_type, lwps, settings) if att.leave_type else (
-					"AB" if att.status == "Half Day" else OTHER_LEAVE
+				code = (
+					leave_code(att.leave_type, lwps, settings)
+					if att.leave_type
+					else ("AB" if att.status == "Half Day" else None)
 				)
 				half_code = "PR" if att.status == "Half Day" else None
 			elif day in regularised:
@@ -146,6 +133,7 @@ def month(month: str | None = None) -> dict:
 	return {
 		"month": first.strftime("%Y-%m"),
 		"days": days,
+		"legend": codes.legend(),
 		"summary": {k: (int(v) if v == int(v) else v) for k, v in summary.items()},
 	}
 
@@ -168,5 +156,5 @@ def _count(summary: dict, code: str | None, half_code: str | None) -> None:
 		summary["week_off"] += weight
 	elif code == "H":
 		summary["holiday"] += weight
-	elif code in LEAVE_CODES:
+	else:  # any leave code
 		summary["leave"] += weight

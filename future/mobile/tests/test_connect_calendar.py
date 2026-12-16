@@ -4,8 +4,10 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from future.hr.consultant import policy
+from future.mobile.api.v1 import leave
 from future.mobile.connect import calendar as cal
-from future.mobile.connect import home
+from future.mobile.connect import codes, home
 from future.mobile.connect.context import clear_settings_cache
 from future.mobile.tests import seed
 
@@ -33,10 +35,17 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 			"Employee", self.employee, ["date_of_joining", "relieving_date"], as_dict=True
 		)
 		frappe.db.set_single_value(
-			SETTINGS, {"cl_leave_type": "Annual Leave", "sl_leave_type": "Sick Leave", "regularisation_max_per_month": 3}
+			SETTINGS,
+			{
+				"cl_leave_type": "Annual Leave",
+				"sl_leave_type": "Sick Leave",
+				"regularisation_max_per_month": 3,
+			},
 		)
 		clear_settings_cache()
-		frappe.db.set_value("Employee", self.employee, {"date_of_joining": "2020-05-05", "relieving_date": None})
+		frappe.db.set_value(
+			"Employee", self.employee, {"date_of_joining": "2020-05-05", "relieving_date": None}
+		)
 		self._clean()
 		self.holidays = {}
 		self.patcher = patch.object(cal, "_holidays", lambda *a: self.holidays)
@@ -60,7 +69,9 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 		for dt in ("Attendance", "Leave Application", "Attendance Request", "Employee Checkin"):
 			frappe.db.delete(dt, {"employee": self.employee})
 
-	def _leave(self, frm, to, leave_type="Annual Leave", status="Approved", docstatus=1, half=0, half_date=None):
+	def _leave(
+		self, frm, to, leave_type="Annual Leave", status="Approved", docstatus=1, half=0, half_date=None
+	):
 		doc = frappe.get_doc(
 			{
 				"doctype": "Leave Application",
@@ -112,7 +123,7 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 		self._att(d(2), "Absent")
 		self._leave(d(2), d(2))
 		_, by = self._days()
-		self.assertEqual(by[d(2)]["code"], "CL")
+		self.assertEqual(by[d(2)]["code"], "AL")
 
 	def test_holiday_beats_absent(self):
 		self._att(d(3), "Absent")
@@ -131,9 +142,7 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 		self._request(d(6), d(6), "Work From Home")
 		self._request(d(1), d(1), "On Duty")  # attendance beats it
 		_, by = self._days()
-		self.assertEqual(
-			[by[d(i)]["code"] for i in range(1, 7)], ["PR", "AB", "PR", "SL", "OD", "RG"]
-		)
+		self.assertEqual([by[d(i)]["code"] for i in range(1, 7)], ["PR", "AB", "PR", "SL", "OD", "RG"])
 		self.assertIsNone(by[d(20)]["code"])
 
 	def test_half_day_split(self):
@@ -141,7 +150,7 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 		self._leave(d(3), d(3), half=1, half_date=d(3))
 		_, by = self._days()
 		self.assertEqual((by[d(2)]["code"], by[d(2)]["half_code"]), ("SL", "PR"))
-		self.assertEqual((by[d(3)]["code"], by[d(3)]["half_code"]), ("CL", "PR"))
+		self.assertEqual((by[d(3)]["code"], by[d(3)]["half_code"]), ("AL", "PR"))
 
 	def test_pending_marked_not_coded(self):
 		self._att(d(2), "Absent")
@@ -164,13 +173,18 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertIsNone(by[d(9)]["code"])
 		self.assertEqual(by[d(4)]["code"], "PR")
 
+	def test_month_has_legend(self):
+		out, _ = self._days()
+		self.assertEqual(out["legend"], codes.legend())
+		self.assertTrue(out["legend"])
+
 	def test_lwp_and_other_types(self):
 		frappe.db.set_value("Leave Type", "Sick Leave", "is_lwp", 1)
 		try:
 			self._leave(d(2), d(2), "Sick Leave")
 			_, by = self._days()
 			self.assertEqual(by[d(2)]["code"], "LOP")
-			self.assertEqual(cal.leave_code("Other", set()), "LV")
+			self.assertNotEqual(cal.leave_code("Other", set()), "LV")
 		finally:
 			frappe.db.set_value("Leave Type", "Sick Leave", "is_lwp", 0)
 
@@ -185,7 +199,7 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 			self.assertEqual((out["summary"]["leave"], out["summary"]["week_off"]), (6, 1))
 			frappe.db.set_value("Leave Type", "Annual Leave", "include_holiday", 1)
 			out, by = self._days()
-			self.assertEqual(by[d(13)]["code"], "CL")
+			self.assertEqual(by[d(13)]["code"], "AL")
 			self.assertEqual((out["summary"]["leave"], out["summary"]["week_off"]), (7, 0))
 		finally:
 			frappe.db.set_value("Leave Type", "Annual Leave", "include_holiday", original)
@@ -214,16 +228,77 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 	def test_bootstrap_shape(self):
 		out = home.bootstrap()
 		for key in (
-			"employee", "today_punch", "balances", "comp_off_expiry", "regularisations_left", "slider",
-			"celebrations_counts", "updates_preview", "unread_notifications", "approvals_pending",
+			"employee",
+			"today_punch",
+			"balances",
+			"comp_off_expiry",
+			"regularisations_left",
+			"slider",
+			"celebrations_counts",
+			"updates_preview",
+			"unread_notifications",
+			"approvals_pending",
 			"pending_policies",
 		):
 			self.assertIn(key, out)
-		self.assertEqual(out["today_punch"], {"in": None, "out": None, "hours": None, "status": "Not punched"})
-		self.assertEqual(set(out["balances"]), {"CL", "SL", "EL", "COFF"})
+		self.assertEqual(
+			out["today_punch"], {"in": None, "out": None, "hours": None, "status": "Not punched"}
+		)
+		allocated = {b["leave_type"] for b in leave.balances()}
+		self.assertTrue(allocated)
+		self.assertEqual(set(out["balances"]), {codes.code_for(t, set()) for t in allocated})
+		self.assertEqual(set(out["balance_labels"]), set(out["balances"]))
+		self.assertNotIn("LV", out["balances"])
 		self.assertEqual(out["regularisations_left"], 3)
 		self.assertEqual(set(out["celebrations_counts"]), {"birthdays", "anniversaries", "new_joiners"})
 		self.assertIsNone(out["comp_off_expiry"])
+
+	def _as_consultant(self):
+		before = frappe.db.get_value("Employee", self.employee, "custom_payroll_group")
+		frappe.db.set_single_value("Future HR Settings", "consultant_payroll_group", "Consultant")
+		frappe.db.set_value("Employee", self.employee, "custom_payroll_group", "Consultant")
+		self.addCleanup(frappe.db.set_value, "Employee", self.employee, "custom_payroll_group", before)
+
+	def test_bootstrap_staff_balances_by_code(self):
+		out = home.bootstrap()
+		self.assertFalse(out["is_consultant"])
+		self.assertIsNone(out["mco"])
+		code = codes.code_for("Annual Leave", set())
+		self.assertEqual(code, "AL")
+		allocated = {b["leave_type"]: b["balance"] for b in leave.balances()}
+		self.assertIn("Annual Leave", allocated)
+		self.assertEqual(out["balances"][code], allocated["Annual Leave"])
+		self.assertEqual(out["balance_labels"][code], "Annual Leave")
+
+	def test_bootstrap_consultant_has_mco_no_balances(self):
+		self._as_consultant()
+		out = home.bootstrap()
+		self.assertTrue(out["is_consultant"])
+		self.assertEqual(out["balances"], {})
+		self.assertEqual(set(out["mco"]), {"available", "carry_in", "per_month", "off_days"})
+		expected = policy.mco_balance(self.employee, TODAY)
+		self.assertEqual(out["mco"]["available"], expected["available"])
+
+	def _forget_singles(self, fields):
+		for field in fields:
+			frappe.db.delete("Singles", {"doctype": SETTINGS, "field": field})
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
+		clear_settings_cache()
+
+	def test_bootstrap_dashboard_flags_default_off(self):
+		fields = ("show_regularisation_balance", "show_comp_off_on_dashboard")
+		self.addCleanup(self._forget_singles, fields)
+		self._forget_singles(fields)  # as on a site that never set them: the doctype default applies
+		out = home.bootstrap()
+		self.assertIs(out["show_regularisation_balance"], False)
+		self.assertIs(out["show_comp_off_on_dashboard"], False)
+		frappe.db.set_single_value(
+			SETTINGS, {"show_regularisation_balance": 1, "show_comp_off_on_dashboard": 1}
+		)
+		clear_settings_cache()
+		out = home.bootstrap()
+		self.assertIs(out["show_regularisation_balance"], True)
+		self.assertIs(out["show_comp_off_on_dashboard"], True)
 
 	def _punch(self, time, log_type=None):
 		frappe.get_doc(

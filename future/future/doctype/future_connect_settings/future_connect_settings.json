@@ -46,7 +46,11 @@
   "section_5",
   "team_hr_sees_all",
   "notify_applicant_on_next_level",
-  "team_leave_lookahead_days"
+  "team_leave_lookahead_days",
+  "section_6",
+  "leave_codes",
+  "show_regularisation_balance",
+  "show_comp_off_on_dashboard"
  ],
  "fields": [
   {
@@ -277,9 +281,33 @@
    "fieldtype": "Int",
    "label": "Team Leave Look-ahead (days)",
    "default": "7"
+  },
+  {
+   "fieldname": "section_6",
+   "fieldtype": "Section Break",
+   "label": "Leave codes and dashboard"
+  },
+  {
+   "fieldname": "leave_codes",
+   "fieldtype": "Table",
+   "label": "Leave Codes",
+   "options": "Connect Leave Code",
+   "description": "The short code, label and colour the app shows for each leave type."
+  },
+  {
+   "fieldname": "show_regularisation_balance",
+   "fieldtype": "Check",
+   "label": "Show Regularisations Left on Dashboard",
+   "default": "0"
+  },
+  {
+   "fieldname": "show_comp_off_on_dashboard",
+   "fieldtype": "Check",
+   "label": "Show Comp-off on Dashboard",
+   "default": "0"
   }
  ],
- "modified": "2026-12-13 13:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "permissions": [
