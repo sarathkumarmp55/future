@@ -17,6 +17,15 @@ def _has_role(*roles: str) -> bool:
 	return bool(set(frappe.get_roles()) & set(roles))
 
 
+def _visible_steps(doc, is_hr: bool) -> tuple[str, ...]:
+	"""HR sees both steps; the HOD only the RM's; the RM neither (the recommendations are permlevel 1)."""
+	if is_hr:
+		return ("rm", "hod")
+	if frappe.session.user == doc.hod_user:
+		return ("rm",)
+	return ()
+
+
 @frappe.whitelist()
 def form_state(name: str) -> dict:
 	doc = frappe.get_doc("Tenure Review", name)
@@ -26,7 +35,7 @@ def form_state(name: str) -> dict:
 	see_remarks = _has_role(*HR_ROLES) and not is_own
 	labels = LABELS.get(doc.review_type, {})
 	recommendations = []
-	for step in ("rm", "hod"):
+	for step in _visible_steps(doc, see_remarks):
 		value = doc.get(f"{step}_recommendation") or "Pending"
 		recommendations.append(
 			{
@@ -58,4 +67,5 @@ def boot_session(bootinfo) -> None:
 	try:
 		bootinfo.tenure_trainee_types = policy.settings().trainee_types
 	except Exception:  # noqa: BLE001 - never break the desk boot over a settings problem
+		frappe.log_error(title="Tenure: could not read trainee types for boot")
 		bootinfo.tenure_trainee_types = ["Trainee"]

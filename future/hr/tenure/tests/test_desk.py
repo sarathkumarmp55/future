@@ -84,11 +84,27 @@ class TestTenureDesk(TenureTestCase):
 		frappe.set_user(self.rm_user)
 		state = desk.form_state(doc.name)
 		self.assertFalse(state["can_decide"])
-		self.assertEqual([r["remark"] for r in state["recommendations"]], ["", ""])
+		self.assertEqual(state["recommendations"], [])
 		self.assertNotIn("secret", frappe.as_json(state))
-		self.assertEqual(state["recommendations"][0]["value_label"], "Pending")
 		frappe.set_user(self.hr_user)
 		self.assertEqual(desk.form_state(doc.name)["recommendations"][1]["remark"], "secret")
+
+	def test_form_state_steps_visible_per_viewer(self):
+		doc = self._review(
+			self.emp,
+			rm_user=self.rm_user,
+			rm_recommendation="Recommended",
+			rm_remark="r",
+			hod_user=self.hod_user,
+			hod_recommendation="Not Recommended",
+			hod_remark="h",
+		)
+		frappe.set_user(self.rm_user)
+		self.assertEqual(desk.form_state(doc.name)["recommendations"], [])
+		frappe.set_user(self.hod_user)
+		recs = desk.form_state(doc.name)["recommendations"]
+		self.assertEqual([r["step"] for r in recs], ["rm"])
+		self.assertNotIn("Recommended extension", frappe.as_json(recs))
 
 	# report
 
@@ -121,6 +137,18 @@ class TestTenureDesk(TenureTestCase):
 		ok = self._rows(self.emp)
 		self.assertNotIn("No RM", ok[0]["flags"])
 		self.assertNotIn("No HOD", ok[0]["flags"])
+
+	def test_report_hod_flag_only_for_unusable_hod(self):
+		# employee is their own HOD: no HOD flag
+		dept = self._dept("Self")
+		emp = self._emp(
+			"Selfhod", date_of_joining=add_days(today(), -30), department=dept, reports_to=self.rm_emp
+		)
+		frappe.db.set_value("Department", dept, "custom_hod", emp)
+		self.assertNotIn("No HOD", self._rows(emp)[0]["flags"])
+		# HOD with an inactive user: flagged
+		frappe.db.set_value("User", self.hod_user, "enabled", 0)
+		self.assertIn("No HOD", self._rows(self.emp)[0]["flags"])
 
 	def test_report_shows_closed_outcome_not_backlog(self):
 		emp = self._backlog("Done")

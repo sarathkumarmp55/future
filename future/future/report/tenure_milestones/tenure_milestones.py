@@ -12,6 +12,8 @@ from future.hr.tenure import policy
 
 PAST_DUE = "Past due – no review"
 NO_TRAINEE_PERIOD = "Trainee period not set"
+# recommenders() reasons that leave hod_user empty on purpose (the same person already recommends)
+HOD_NOT_NEEDED = {"Employee is their own HOD", "HOD is the same as the reporting manager"}
 
 
 def execute(filters=None):
@@ -62,7 +64,7 @@ def _rows(emp, filters) -> list[dict]:
 	rows = []
 	due = [m for m in policy.milestones(emp.name) if not wanted or m.review_type == wanted]
 	if due:
-		_rm, _hod, reasons = resignation_policy.recommenders(emp.name)
+		rm_user, hod_user, reasons = resignation_policy.recommenders(emp.name)
 	for m in due:
 		review = _review_for(emp.name, m.review_type, m.milestone_date)
 		flags = []
@@ -70,9 +72,10 @@ def _rows(emp, filters) -> list[dict]:
 			flags.append(PAST_DUE)
 		if m.review_type == "Trainee" and not emp.custom_trainee_period_months:
 			flags.append(NO_TRAINEE_PERIOD)
-		if any(r.startswith("No reporting manager") for r in reasons):
+		if not rm_user:
 			flags.append("No RM")
-		if any(r.startswith("No HOD") for r in reasons):
+		# no HOD user for any reason but the two where the HOD's step is simply not needed
+		if not hod_user and not set(reasons) & HOD_NOT_NEEDED:
 			flags.append("No HOD")
 		rows.append(
 			_row(
