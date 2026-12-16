@@ -5,6 +5,7 @@ from frappe.utils import add_months, cint, getdate, today
 
 SETTINGS = "Future HR Settings"
 # the settings fields of this feature that do not start with tenure_
+NONZERO = ("probation_months", "tenure_review_lead_days", "contract_review_lead_days")
 OWNED = ("probation_months", "trainee_default_months", "contract_review_lead_days")
 _DEFAULT_PROBATION_TYPES = ("Employee", "Faculty")
 _DEFAULT_TRAINEE_TYPES = ("Trainee",)
@@ -18,6 +19,10 @@ EXTEND = {"Probation": "Extend probation", "Trainee": "Extend training", "Contra
 CLOSED = ("Cancelled", "Closed")
 
 
+def _owned(df) -> bool:
+	return df.fieldname.startswith("tenure_") or df.fieldname in OWNED
+
+
 def settings() -> frappe._dict:
 	"""The tenure settings (not cached, so a saved change applies at once).
 
@@ -27,8 +32,13 @@ def settings() -> frappe._dict:
 	conf = frappe._dict(frappe.get_single(SETTINGS).as_dict())
 	stored = frappe.db.get_singles_dict(SETTINGS)
 	for df in frappe.get_meta(SETTINGS).fields:
-		owned = df.fieldname.startswith("tenure_") or df.fieldname in OWNED
-		if owned and stored.get(df.fieldname) in (None, "") and df.default:
+		if not _owned(df):
+			continue
+		# a Desk save stores 0 for an Int never filled in, and 0 means nothing for these three
+		unset = stored.get(df.fieldname) in (None, "") or (
+			df.fieldname in NONZERO and not cint(conf.get(df.fieldname))
+		)
+		if unset and df.default:
 			conf[df.fieldname] = cint(df.default) if df.fieldtype in ("Int", "Check") else df.default
 	conf.probation_types = [r.employment_type for r in conf.probation_employment_types or []]
 	conf.trainee_types = [r.employment_type for r in conf.trainee_employment_types or []]
@@ -36,9 +46,13 @@ def settings() -> frappe._dict:
 
 
 def seed_default_types() -> None:
-	"""after_migrate: fill an empty type table with the default rows (those that exist as Employment
-	Types). A table that already has rows is left alone. The rows are inserted directly: saving the
-	Single would store every unset number as 0 and defeat the field defaults."""
+	"""after_migrate: store the default of every tenure setting with no stored value, and fill an empty
+	type table with the default rows (those that exist as Employment Types). A table that already has
+	rows is left alone. Written directly: saving the Single would store every unset number as 0."""
+	stored = frappe.db.get_singles_dict(SETTINGS)
+	for df in frappe.get_meta(SETTINGS).fields:
+		if _owned(df) and df.default and stored.get(df.fieldname) in (None, ""):
+			frappe.db.set_single_value(SETTINGS, df.fieldname, df.default)
 	for table, defaults in (
 		("probation_employment_types", _DEFAULT_PROBATION_TYPES),
 		("trainee_employment_types", _DEFAULT_TRAINEE_TYPES),
@@ -77,7 +91,7 @@ def _closed(employee: str, review_type: str, decisions) -> list[frappe._dict]:
 			"status": "Closed",
 			"decision": ("in", decisions),
 		},
-		fields=["name", "decision", "new_date"],
+		fields=["name", "decision", "new_date", "milestone_date"],
 		order_by="milestone_date desc, creation desc",
 	)
 
@@ -107,7 +121,11 @@ def milestones(employee: str) -> list[frappe._dict]:
 	found = []
 
 	def add(review_type, date):
-		if date and not _closed(employee, review_type, TERMINAL[review_type]):
+		# a terminal decision closes the milestone it covered, not the ones after it
+		if date and not any(
+			getdate(r.milestone_date) >= getdate(date)
+			for r in _closed(employee, review_type, TERMINAL[review_type])
+		):
 			found.append(frappe._dict(review_type=review_type, milestone_date=getdate(date)))
 
 	doj = emp.date_of_joining and getdate(emp.date_of_joining)

@@ -41,6 +41,42 @@ class TestTenurePolicy(TenureTestCase):
 		self.assertEqual(policy.lead_days("Probation"), 15)
 		self.assertEqual(policy.lead_days("Trainee"), 15)
 
+	def test_form_saved_zeros_fall_back_to_defaults(self):
+		doc = frappe.get_single(SETTINGS)
+		doc.tenure_enabled = 1
+		doc.probation_months = doc.tenure_review_lead_days = doc.contract_review_lead_days = 0
+		doc.save(ignore_permissions=True)
+		conf = policy.settings()
+		self.assertEqual(conf.probation_months, 6)
+		self.assertEqual(conf.tenure_review_lead_days, 15)
+		self.assertEqual(conf.contract_review_lead_days, 30)
+		self.assertEqual(conf.tenure_enabled, 1)
+		emp = self._emp("Zero", date_of_joining="2026-03-10")
+		self.assertEqual(self._due(emp, "Probation"), [getdate("2026-09-10")])
+
+	def test_seed_writes_missing_defaults_only(self):
+		frappe.db.sql(
+			"delete from tabSingles where doctype=%s and field in ('probation_months','tenure_review_lead_days',"
+			"'contract_review_lead_days','trainee_default_months')",
+			SETTINGS,
+		)
+		frappe.db.set_single_value(SETTINGS, "tenure_enabled", 1)
+		policy.seed_default_types()
+		stored = frappe.db.get_singles_dict(SETTINGS)
+		self.assertEqual(
+			[stored[k] for k in ("probation_months", "tenure_review_lead_days", "contract_review_lead_days")],
+			["6", "15", "30"],
+		)
+		self.assertEqual(stored["trainee_default_months"], "6")
+		self.assertEqual(stored["tenure_enabled"], "1")  # a stored value is not overwritten
+
+	def test_terminal_decision_closes_only_its_milestone(self):
+		emp = self._emp("Later", contract_end_date="2027-01-31")
+		self._close(emp, "Contract", "Do not renew", "2027-01-31")
+		self.assertEqual(self._due(emp, "Contract"), [])
+		frappe.db.set_value("Employee", emp, "contract_end_date", "2027-12-31")
+		self.assertEqual(self._due(emp, "Contract"), [getdate("2027-12-31")])
+
 	def test_seed_leaves_filled_tables_alone(self):
 		self.set_types(["Faculty"], [])
 		policy.seed_default_types()
