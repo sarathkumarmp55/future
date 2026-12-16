@@ -76,6 +76,14 @@ class TestTenurePolicy(TenureTestCase):
 		self.assertEqual(self._due(emp, "Contract"), [])
 		frappe.db.set_value("Employee", emp, "contract_end_date", "2027-12-31")
 		self.assertEqual(self._due(emp, "Contract"), [getdate("2027-12-31")])
+		# a corrected earlier date is a different milestone, so it is not closed either
+		frappe.db.set_value("Employee", emp, "contract_end_date", "2026-06-30")
+		self.assertEqual(self._due(emp, "Contract"), [getdate("2026-06-30")])
+		# an extended probation closed by a decision at the extended date is excluded
+		prob = self._emp("ExtThenConfirm", date_of_joining="2026-03-10")
+		self._close(prob, "Probation", "Extend probation", "2026-09-10", new_date="2026-12-10")
+		self._close(prob, "Probation", "Confirm", "2026-12-10")
+		self.assertEqual(self._due(prob, "Probation"), [])
 
 	def test_seed_leaves_filled_tables_alone(self):
 		self.set_types(["Faculty"], [])

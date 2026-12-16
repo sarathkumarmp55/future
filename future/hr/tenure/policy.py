@@ -121,9 +121,9 @@ def milestones(employee: str) -> list[frappe._dict]:
 	found = []
 
 	def add(review_type, date):
-		# a terminal decision closes the milestone it covered, not the ones after it
+		# a terminal decision closes exactly the milestone it covered, not an earlier or later one
 		if date and not any(
-			getdate(r.milestone_date) >= getdate(date)
+			getdate(r.milestone_date) == getdate(date)
 			for r in _closed(employee, review_type, TERMINAL[review_type])
 		):
 			found.append(frappe._dict(review_type=review_type, milestone_date=getdate(date)))
