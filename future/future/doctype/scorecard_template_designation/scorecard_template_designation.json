@@ -1,0 +1,32 @@
+{
+ "actions": [],
+ "creation": "2026-12-16 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "editable_grid": 1,
+ "istable": 1,
+ "name": "Scorecard Template Designation",
+ "fields": [
+  {
+   "fieldname": "designation",
+   "fieldtype": "Link",
+   "options": "Designation",
+   "label": "Designation",
+   "reqd": 1,
+   "in_list_view": 1
+  }
+ ],
+ "field_order": [
+  "designation"
+ ],
+ "permissions": []
+}

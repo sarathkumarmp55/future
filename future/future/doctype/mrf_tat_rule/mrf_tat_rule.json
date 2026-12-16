@@ -1,0 +1,49 @@
+{
+ "actions": [],
+ "creation": "2026-12-16 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "editable_grid": 1,
+ "istable": 1,
+ "name": "MRF TAT Rule",
+ "fields": [
+  {
+   "fieldname": "designation",
+   "fieldtype": "Link",
+   "options": "Designation",
+   "label": "Designation",
+   "in_list_view": 1,
+   "description": "Leave empty for the default days of the category."
+  },
+  {
+   "fieldname": "category",
+   "fieldtype": "Select",
+   "options": "Executive\nAssociate Manager\nManagerial",
+   "label": "Category",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "days",
+   "fieldtype": "Int",
+   "label": "TAT Days",
+   "reqd": 1,
+   "in_list_view": 1
+  }
+ ],
+ "field_order": [
+  "designation",
+  "category",
+  "days"
+ ],
+ "permissions": []
+}

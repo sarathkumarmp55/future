@@ -1,0 +1,342 @@
+{
+ "actions": [],
+ "creation": "2026-12-16 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "PA-.YYYY.-.#####",
+ "naming_rule": "Expression (old style)",
+ "track_changes": 1,
+ "title_field": "employee_name",
+ "show_title_field_in_link": 1,
+ "name": "Performance Appraisal",
+ "fields": [
+  {
+   "fieldname": "section_employee",
+   "fieldtype": "Section Break",
+   "label": "Employee"
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "options": "Employee",
+   "label": "Employee",
+   "reqd": 1,
+   "ignore_user_permissions": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Employee Name",
+   "fetch_from": "employee.employee_name",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "options": "Department",
+   "label": "Department",
+   "fetch_from": "employee.department",
+   "ignore_user_permissions": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "designation",
+   "fieldtype": "Link",
+   "options": "Designation",
+   "label": "Designation",
+   "fetch_from": "employee.designation",
+   "ignore_user_permissions": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_emp",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "appraisal_cycle",
+   "fieldtype": "Link",
+   "options": "Appraisal Cycle",
+   "label": "Appraisal Cycle",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "template",
+   "fieldtype": "Link",
+   "options": "Appraisal Scorecard Template",
+   "label": "Template"
+  },
+  {
+   "fieldname": "appraiser",
+   "fieldtype": "Link",
+   "options": "Employee",
+   "label": "Appraiser",
+   "ignore_user_permissions": 1
+  },
+  {
+   "fieldname": "appraiser_user",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Appraiser User",
+   "fetch_from": "appraiser.user_id",
+   "ignore_user_permissions": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "options": "Not Started\nSelf Submitted\nAppraiser Submitted\nCompleted",
+   "default": "Not Started",
+   "label": "Status",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_rows",
+   "fieldtype": "Section Break",
+   "label": "Scorecard"
+  },
+  {
+   "fieldname": "rows",
+   "fieldtype": "Table",
+   "options": "Performance Appraisal Row",
+   "label": "Rows"
+  },
+  {
+   "fieldname": "section_totals",
+   "fieldtype": "Section Break",
+   "label": "Totals"
+  },
+  {
+   "fieldname": "self_quantitative",
+   "fieldtype": "Float",
+   "label": "Self Quantitative",
+   "read_only": 1
+  },
+  {
+   "fieldname": "self_qualitative",
+   "fieldtype": "Float",
+   "label": "Self Qualitative",
+   "read_only": 1
+  },
+  {
+   "fieldname": "self_overall",
+   "fieldtype": "Float",
+   "label": "Self Overall",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_totals",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "appraiser_quantitative",
+   "fieldtype": "Float",
+   "label": "Appraiser Quantitative",
+   "read_only": 1
+  },
+  {
+   "fieldname": "appraiser_qualitative",
+   "fieldtype": "Float",
+   "label": "Appraiser Qualitative",
+   "read_only": 1
+  },
+  {
+   "fieldname": "appraiser_overall",
+   "fieldtype": "Float",
+   "label": "Appraiser Overall",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_self",
+   "fieldtype": "Section Break",
+   "label": "Self-Appraisal"
+  },
+  {
+   "fieldname": "self_key_achievements",
+   "fieldtype": "Small Text",
+   "label": "Key Achievements"
+  },
+  {
+   "fieldname": "self_areas_for_improvement",
+   "fieldtype": "Small Text",
+   "label": "Areas for Improvement"
+  },
+  {
+   "fieldname": "self_training_required",
+   "fieldtype": "Small Text",
+   "label": "Training / Support Required"
+  },
+  {
+   "fieldname": "self_report",
+   "fieldtype": "Attach",
+   "label": "Self Report"
+  },
+  {
+   "fieldname": "self_submitted_on",
+   "fieldtype": "Datetime",
+   "label": "Self Submitted On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_appraiser",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "appraiser_key_achievements",
+   "fieldtype": "Small Text",
+   "label": "Appraiser: Key Achievements"
+  },
+  {
+   "fieldname": "appraiser_areas_for_improvement",
+   "fieldtype": "Small Text",
+   "label": "Appraiser: Areas for Improvement"
+  },
+  {
+   "fieldname": "appraiser_training_required",
+   "fieldtype": "Small Text",
+   "label": "Appraiser: Training / Support Required"
+  },
+  {
+   "fieldname": "appraiser_document",
+   "fieldtype": "Attach",
+   "label": "Appraiser Document"
+  },
+  {
+   "fieldname": "appraiser_submitted_on",
+   "fieldtype": "Datetime",
+   "label": "Appraiser Submitted On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_hr",
+   "fieldtype": "Section Break",
+   "label": "HR"
+  },
+  {
+   "fieldname": "hr_remarks",
+   "fieldtype": "Small Text",
+   "label": "HR Remarks"
+  },
+  {
+   "fieldname": "completed_on",
+   "fieldtype": "Datetime",
+   "label": "Completed On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_hr",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "sent_back_reason",
+   "fieldtype": "Small Text",
+   "label": "Sent Back Reason",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "section_employee",
+  "employee",
+  "employee_name",
+  "department",
+  "designation",
+  "column_break_emp",
+  "appraisal_cycle",
+  "template",
+  "appraiser",
+  "appraiser_user",
+  "status",
+  "section_rows",
+  "rows",
+  "section_totals",
+  "self_quantitative",
+  "self_qualitative",
+  "self_overall",
+  "column_break_totals",
+  "appraiser_quantitative",
+  "appraiser_qualitative",
+  "appraiser_overall",
+  "section_self",
+  "self_key_achievements",
+  "self_areas_for_improvement",
+  "self_training_required",
+  "self_report",
+  "self_submitted_on",
+  "column_break_appraiser",
+  "appraiser_key_achievements",
+  "appraiser_areas_for_improvement",
+  "appraiser_training_required",
+  "appraiser_document",
+  "appraiser_submitted_on",
+  "section_hr",
+  "hr_remarks",
+  "completed_on",
+  "column_break_hr",
+  "sent_back_reason"
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "HR User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "export": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1
+  },
+  {
+   "role": "Management",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "Employee",
+   "read": 1
+  }
+ ]
+}

@@ -1,0 +1,239 @@
+import frappe
+
+from future.hr.performance import permissions, policy, scoring
+from future.hr.performance.tests.utils import (
+	DESIGNATION,
+	FIELDS,
+	SETTINGS,
+	PerformanceTestCase,
+	demo_rows,
+)
+
+
+class TestScoring(PerformanceTestCase):
+	def test_score_demo_values(self):
+		self.assertEqual(scoring.score(4, 15), 12.0)
+		self.assertEqual(scoring.score(5, 15), 15.0)
+		self.assertEqual(scoring.score(3, 25), 15.0)
+		self.assertEqual(scoring.score(None, 15), 0)
+		self.assertEqual(scoring.score(0, 15), 0)
+		self.assertEqual(scoring.score(3, 10), 6.0)
+
+	def test_totals_match_demo(self):
+		totals = scoring.totals(demo_rows(), 50)
+		self.assertEqual(
+			totals,
+			{
+				"self_quantitative": 84.0,
+				"self_qualitative": 88.0,
+				"self_overall": 86.0,
+				"appraiser_quantitative": 72.0,
+				"appraiser_qualitative": 75.0,
+				"appraiser_overall": 73.5,
+			},
+		)
+		# unrated rows score 0
+		unrated = scoring.totals(demo_rows(rated=False), 50)
+		self.assertEqual(set(unrated.values()), {0})
+
+	def test_overall_uses_setting(self):
+		self.assertEqual(scoring.totals(demo_rows(), 60)["self_overall"], 85.6)
+		# the appraisal computes with the setting
+		self._org()
+		self.set_settings(appraisal_quantitative_weight=60)
+		doc = self._appraisal(self.emp, rows=demo_rows())
+		self.assertEqual(doc.self_overall, 85.6)
+		self.assertEqual(doc.appraiser_overall, 73.2)
+		self.assertEqual(doc.rows[0].self_score, 12.0)
+		self.assertEqual(doc.rows[0].appraiser_score, 9.0)
+
+	def test_template_weights_must_total_100(self):
+		rows = [
+			{"section": "Quantitative", "indicator": "A", "weight": 60},
+			{"section": "Quantitative", "indicator": "B", "weight": 30},
+		]
+		with self.assertRaisesRegex(frappe.ValidationError, "Quantitative.*100"):
+			self._template("Short", rows=rows)
+		rows[1]["weight"] = 40
+		rows.append({"section": "Qualitative", "indicator": "C", "weight": 99.5})
+		with self.assertRaisesRegex(frappe.ValidationError, "Qualitative.*100"):
+			self._template("Short Qual", rows=rows)
+		rows[2]["weight"] = 100
+		self.assertTrue(self._template("Fine", rows=rows).name)
+		# one section alone is fine too
+		self.assertTrue(self._template("Quant Only", rows=rows[:2], designations=()).name)
+
+	def test_designation_in_two_templates_refused(self):
+		first = self._template("First")
+		with self.assertRaisesRegex(frappe.ValidationError, DESIGNATION):
+			self._template("Second")
+		# a disabled template may share it, but cannot be enabled while the first is
+		second = self._template("Second Off", enabled=0)
+		second.enabled = 1
+		with self.assertRaisesRegex(frappe.ValidationError, DESIGNATION):
+			second.save(ignore_permissions=True)
+		self.assertEqual(policy.template_for(DESIGNATION), first.name)
+		first.enabled = 0
+		first.save(ignore_permissions=True)
+		self.assertIsNone(policy.template_for(DESIGNATION))
+		second.reload()
+		second.enabled = 1
+		second.save(ignore_permissions=True)
+		self.assertEqual(policy.template_for(DESIGNATION), second.name)
+
+	def test_appraiser_for_rm_then_hod_then_none(self):
+		self._org()
+		# the RM first
+		self.assertEqual(policy.appraiser_for(self.emp), self.rm_emp)
+		# no RM: the HOD, walking up from a department without one
+		frappe.db.set_value("Employee", self.emp, "reports_to", None)
+		self.assertEqual(policy.appraiser_for(self.emp), self.hod_emp)
+		# the HOD is never their own appraiser; nobody above them
+		self.assertIsNone(policy.appraiser_for(self.hod_emp))
+		# no department and no RM
+		self.assertIsNone(policy.appraiser_for(self.rm_emp))
+		self.assertIsNone(policy.appraiser_for("No Such Employee"))
+
+	def test_raw_status_write_refused_without_flow(self):
+		self._org()
+		with self.assertRaisesRegex(frappe.ValidationError, "Not Started"):
+			frappe.get_doc(
+				{
+					"doctype": "Performance Appraisal",
+					"employee": self.emp,
+					"appraisal_cycle": self.cycle,
+					"status": "Completed",
+				}
+			).insert(ignore_permissions=True)
+		doc = self._appraisal(self.emp)
+		self.assertEqual(doc.status, "Not Started")
+		self.assertTrue(doc.name.startswith("PA-"))
+		for change in (
+			lambda d: d.set("status", "Completed"),
+			lambda d: d.rows[0].set("self_rating", 4),
+			lambda d: d.set("self_overall", 90),
+			lambda d: d.set("employee", self.other_emp),
+		):
+			fresh = frappe.get_doc("Performance Appraisal", doc.name)
+			change(fresh)
+			with self.assertRaises(frappe.ValidationError):
+				fresh.save(ignore_permissions=True)
+		# other fields save normally; the flow may change the rest
+		fresh = frappe.get_doc("Performance Appraisal", doc.name)
+		fresh.hr_remarks = "Noted"
+		fresh.save(ignore_permissions=True)
+		fresh.flags.from_flow = True
+		fresh.status = "Self Submitted"
+		fresh.rows[0].self_rating = 4
+		fresh.save(ignore_permissions=True)
+		self.assertEqual(fresh.self_quantitative, 12.0)
+		# a rating outside 1-5 is refused even from the flow
+		fresh.rows[0].self_rating = 6
+		with self.assertRaises(frappe.ValidationError):
+			fresh.save(ignore_permissions=True)
+		# one per employee per cycle
+		with self.assertRaises(frappe.ValidationError):
+			self._appraisal(self.emp)
+
+	def test_permissions_employee_own_appraiser_hod_hr(self):
+		self._org()
+		mine = self._appraisal(self.emp, appraiser=self.rm_emp)
+		theirs = self._appraisal(self.other_emp)
+		self.assertEqual(mine.appraiser_user, self.rm_user)
+
+		def visible(user):
+			cond = permissions.query_conditions(user) or "1=1"
+			return set(
+				frappe.db.sql_list(
+					f"select name from `tabPerformance Appraisal` where name in %s and ({cond})",
+					((mine.name, theirs.name),),
+				)
+			)
+
+		both = {mine.name, theirs.name}
+		self.assertEqual(visible(self.emp_user), {mine.name})
+		self.assertEqual(visible(self.other_user), {theirs.name})
+		self.assertEqual(visible(self.rm_user), {mine.name})
+		self.assertEqual(visible(self.hod_user), {mine.name})
+		self.assertEqual(visible(self.hr_user), both)
+		self.assertEqual(visible(self.mgmt_user), both)
+
+		def can(user, doc, ptype="read"):
+			return bool(frappe.has_permission("Performance Appraisal", ptype, doc=doc.name, user=user))
+
+		self.assertTrue(can(self.emp_user, mine))
+		self.assertFalse(can(self.emp_user, theirs))
+		self.assertFalse(can(self.emp_user, mine, "write"))
+		self.assertTrue(can(self.rm_user, mine))
+		self.assertFalse(can(self.rm_user, theirs))
+		self.assertFalse(can(self.rm_user, mine, "write"))
+		self.assertTrue(can(self.hod_user, mine))
+		self.assertFalse(can(self.hod_user, theirs))
+		self.assertTrue(can(self.mgmt_user, theirs))
+		self.assertFalse(can(self.mgmt_user, theirs, "write"))
+		self.assertTrue(can(self.hr_user, theirs))
+		self.assertTrue(can(self.hr_user, theirs, "write"))
+		self.assertTrue(policy.is_hr(self.hr_user))
+		self.assertFalse(policy.is_hr(self.mgmt_user))
+		self.assertTrue(policy.is_management(self.mgmt_user))
+		self.assertFalse(policy.is_management(self.hr_user))
+
+	def test_roles_and_work_locations_seeded_after_migrate(self):
+		self.set_settings(
+			performance_management_role="Perftest Management", mrf_requester_role="Perftest Requester"
+		)
+		self.roles += ["Perftest Management", "Perftest Requester"]
+		self._emp("Kochi", custom_work_location="  Perftest Kochi ")
+		self._emp("Kochi Two", custom_work_location="Perftest Kochi")
+		self._emp("Calicut", custom_work_location="Perftest Calicut")
+		self.work_locations += ["Perftest Kochi", "Perftest Calicut"]
+		frappe.db.delete("MRF TAT Rule", {"parent": SETTINGS, "parenttype": SETTINGS})
+		policy.after_migrate()
+		self.assertTrue(frappe.db.exists("Role", "Perftest Management"))
+		self.assertTrue(frappe.db.exists("Role", "Perftest Requester"))
+		self.assertTrue(frappe.db.get_value("Work Location", "Perftest Kochi", "enabled"))
+		self.assertTrue(frappe.db.exists("Work Location", "Perftest Calicut"))
+		rules = frappe.get_all(
+			"MRF TAT Rule",
+			filters={"parent": SETTINGS, "parenttype": SETTINGS, "parentfield": "mrf_tat_rules"},
+			fields=["designation", "category", "days"],
+			order_by="idx",
+		)
+		self.assertEqual(
+			[(r.designation, r.category, r.days) for r in rules],
+			[(None, "Executive", 30), (None, "Associate Manager", 30), (None, "Managerial", 90)],
+		)
+		# a second run leaves a table with rows (and existing locations) alone
+		frappe.db.set_value("MRF TAT Rule", {"parent": SETTINGS, "category": "Managerial"}, "days", 60)
+		policy.after_migrate()
+		self.assertEqual(frappe.db.count("MRF TAT Rule", {"parent": SETTINGS, "parenttype": SETTINGS}), 3)
+		self.assertEqual(
+			frappe.db.get_value("MRF TAT Rule", {"parent": SETTINGS, "category": "Managerial"}, "days"), 60
+		)
+		self.assertEqual(frappe.db.count("Work Location", {"name": ("like", "Perftest%")}), 2)
+		self.assertEqual(policy.settings().mrf_tat_rules[2].days, 60)
+
+	def test_settings_defaults(self):
+		frappe.db.sql("delete from tabSingles where doctype=%s and field in %s", (SETTINGS, FIELDS))
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
+		conf = policy.settings()
+		self.assertEqual(conf.performance_enabled, 0)
+		self.assertEqual(conf.goals_enabled, 0)
+		self.assertEqual(conf.mrf_enabled, 0)
+		self.assertEqual(conf.performance_management_role, "Management")
+		self.assertEqual(conf.mrf_requester_role, "MRF Requester")
+		self.assertEqual(conf.appraisal_quantitative_weight, 50.0)
+		self.assertEqual(conf.appraisal_reminder_days, 3)
+		self.assertEqual(conf.appraisal_show_appraiser_before_completed, 0)
+		for feature in ("performance", "goals", "mrf"):
+			with self.assertRaisesRegex(frappe.PermissionError, "Not enabled"):
+				policy.require_enabled(feature)
+		self.set_settings(goals_enabled=1)
+		policy.require_enabled("goals")
+		with self.assertRaises(ValueError):
+			policy.require_enabled("payroll")
+		# a weight outside 0-100 is refused on save
+		settings = frappe.get_single(SETTINGS)
+		settings.appraisal_quantitative_weight = 120
+		with self.assertRaisesRegex(frappe.ValidationError, "between 0 and 100"):
+			settings.save(ignore_permissions=True)

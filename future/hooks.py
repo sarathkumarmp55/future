@@ -261,6 +261,7 @@ permission_query_conditions = {
     "PWA Notification": "future.mobile.notifications.permissions.pwa_notification_query",
     "Resignation": "future.hr.resignation.permissions.query_conditions",
     "Tenure Review": "future.hr.tenure.permissions.query_conditions",
+    "Performance Appraisal": "future.hr.performance.permissions.query_conditions",
 }
 
 has_permission = {
@@ -279,6 +280,7 @@ has_permission = {
     "HR Policy": "future.future.doctype.hr_policy.hr_policy.has_permission",
     "Resignation": "future.hr.resignation.permissions.has_permission",
     "Tenure Review": "future.hr.tenure.permissions.has_permission",
+    "Performance Appraisal": "future.hr.performance.permissions.has_permission",
 }
 
 scheduler_events = {

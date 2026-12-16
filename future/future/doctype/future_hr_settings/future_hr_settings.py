@@ -3,7 +3,7 @@ import re
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import today
+from frappe.utils import flt, today
 
 
 class FutureHRSettings(Document):
@@ -11,6 +11,7 @@ class FutureHRSettings(Document):
 		self.validate_consultant_group()
 		self.validate_employee_id_series()
 		self.default_tenure_start()
+		self.validate_appraisal_weight()
 
 	def validate_consultant_group(self):
 		"""Employee Group is a Select: any other value would match nobody, empty the fee run and block MCO."""
@@ -29,6 +30,10 @@ class FutureHRSettings(Document):
 		mean "no cut-off", which would raise a review for every past milestone."""
 		if self.tenure_enabled and not self.tenure_start_from:
 			self.tenure_start_from = today()
+
+	def validate_appraisal_weight(self):
+		if not 0 <= flt(self.appraisal_quantitative_weight) <= 100:
+			frappe.throw(_("Quantitative Weight in Overall must be between 0 and 100."))
 
 	def validate_employee_id_series(self):
 		groups = set()

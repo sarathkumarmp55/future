@@ -80,6 +80,10 @@ def after_migrate():
 	ensure_single_defaults("Future Connect Settings", CONNECT_SETTINGS_FIELDS)
 	copy_lead_categories()
 	ensure_roles()
+	# Performance & MRF: settings defaults, the two roles, Work Locations from employees, TAT rules.
+	from future.hr.performance.policy import after_migrate as performance_after_migrate
+
+	performance_after_migrate()
 	# Lead "Created By": customizations sync after patches, so the patch can find no column on the
 	# migrate that adds it; fill blanks here too (cheap, only touches empty values).
 	from future.patches.lead_created_by_backfill import execute as backfill_lead_created_by

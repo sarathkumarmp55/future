@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-15 10:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",
@@ -189,6 +189,79 @@
    "fieldtype": "Int",
    "label": "Contract Review Lead Days",
    "default": "30"
+  },
+  {
+   "fieldname": "section_performance",
+   "fieldtype": "Section Break",
+   "label": "Performance & MRF"
+  },
+  {
+   "fieldname": "performance_enabled",
+   "fieldtype": "Check",
+   "label": "Enable Performance Appraisal",
+   "default": "0",
+   "description": "Show the appraisal in Future Connect."
+  },
+  {
+   "fieldname": "goals_enabled",
+   "fieldtype": "Check",
+   "label": "Enable Goals",
+   "default": "0"
+  },
+  {
+   "fieldname": "mrf_enabled",
+   "fieldtype": "Check",
+   "label": "Enable MRF",
+   "default": "0",
+   "description": "Manpower Requisition Forms in Future Connect."
+  },
+  {
+   "fieldname": "performance_management_role",
+   "fieldtype": "Link",
+   "options": "Role",
+   "label": "Management Role",
+   "default": "Management",
+   "description": "Sees every appraisal, goal and MRF."
+  },
+  {
+   "fieldname": "mrf_requester_role",
+   "fieldtype": "Link",
+   "options": "Role",
+   "label": "MRF Requester Role",
+   "default": "MRF Requester",
+   "description": "May raise an MRF besides HODs and Management."
+  },
+  {
+   "fieldname": "column_break_performance",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "appraisal_quantitative_weight",
+   "fieldtype": "Float",
+   "label": "Quantitative Weight in Overall (%)",
+   "default": "50",
+   "description": "Overall score = Quantitative x this % + Qualitative x the rest."
+  },
+  {
+   "fieldname": "appraisal_reminder_days",
+   "fieldtype": "Int",
+   "label": "Appraisal Reminder Days",
+   "default": "3",
+   "description": "Remind pending employees and appraisers this many days before the cycle ends."
+  },
+  {
+   "fieldname": "appraisal_show_appraiser_before_completed",
+   "fieldtype": "Check",
+   "label": "Show Appraiser Ratings Before Completed",
+   "default": "0",
+   "description": "Off: the employee sees the appraiser's ratings only once HR completes the appraisal."
+  },
+  {
+   "fieldname": "mrf_tat_rules",
+   "fieldtype": "Table",
+   "options": "MRF TAT Rule",
+   "label": "MRF TAT Rules",
+   "description": "A row without a designation gives the category's default days."
   }
  ],
  "permissions": [
@@ -234,6 +307,17 @@
   "trainee_employment_types",
   "trainee_default_months",
   "tenure_review_lead_days",
-  "contract_review_lead_days"
+  "contract_review_lead_days",
+  "section_performance",
+  "performance_enabled",
+  "goals_enabled",
+  "mrf_enabled",
+  "performance_management_role",
+  "mrf_requester_role",
+  "column_break_performance",
+  "appraisal_quantitative_weight",
+  "appraisal_reminder_days",
+  "appraisal_show_appraiser_before_completed",
+  "mrf_tat_rules"
  ]
 }

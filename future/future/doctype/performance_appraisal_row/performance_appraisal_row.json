@@ -1,0 +1,104 @@
+{
+ "actions": [],
+ "creation": "2026-12-16 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "editable_grid": 1,
+ "istable": 1,
+ "name": "Performance Appraisal Row",
+ "fields": [
+  {
+   "fieldname": "section",
+   "fieldtype": "Select",
+   "label": "Section",
+   "options": "Quantitative\nQualitative",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "indicator",
+   "fieldtype": "Data",
+   "label": "Indicator",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 3,
+   "read_only": 1
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description",
+   "read_only": 1
+  },
+  {
+   "fieldname": "weight",
+   "fieldtype": "Float",
+   "label": "Weight",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "self_rating",
+   "fieldtype": "Int",
+   "label": "Self Rating",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "self_score",
+   "fieldtype": "Float",
+   "label": "Self Score",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "appraiser_rating",
+   "fieldtype": "Int",
+   "label": "Appraiser Rating",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "appraiser_score",
+   "fieldtype": "Float",
+   "label": "Appraiser Score",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "linked_goal",
+   "fieldtype": "Link",
+   "options": "Goal",
+   "label": "Linked Goal",
+   "ignore_user_permissions": 1,
+   "description": "For reference only."
+  }
+ ],
+ "field_order": [
+  "section",
+  "indicator",
+  "description",
+  "weight",
+  "self_rating",
+  "self_score",
+  "appraiser_rating",
+  "appraiser_score",
+  "linked_goal"
+ ],
+ "permissions": []
+}
