@@ -162,6 +162,14 @@ class TestApiV1(IntegrationTestCase):
 		self.assertIn("reports_to", employee)
 		self.assertIsNone(employee["reports_to"])
 
+	def test_profile_has_date_of_joining(self):
+		from future.mobile.connect import home
+
+		frappe.set_user("fatma@alnoor.test")
+		joined = str(frappe.db.get_value("Employee", self.seed["employee"], "date_of_joining"))
+		self.assertEqual(str(bootstrap.get()["employee"]["date_of_joining"]), joined)
+		self.assertEqual(str(home.bootstrap()["employee"]["date_of_joining"]), joined)
+
 	def test_bootstrap_employee_image_is_site_relative(self):
 		frappe.set_user("Administrator")
 		before = frappe.db.get_value("Employee", self.seed["employee"], "image")

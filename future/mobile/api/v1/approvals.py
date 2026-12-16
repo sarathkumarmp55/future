@@ -25,7 +25,7 @@ from frappe import _
 from frappe.model.workflow import get_transitions
 from frappe.utils import add_months, get_datetime, get_first_day, getdate, nowdate
 
-from future.mobile.connect import chain
+from future.mobile.connect import chain, progress
 from future.mobile.kinds import KINDS, get_kind
 from future.mobile.kinds.base import DECISIONS, frappe_allows, transition_allowed
 
@@ -184,6 +184,8 @@ def get(kind: str, name: str) -> dict:
 	_authorise(kind, doc)
 	result = kind.detail(doc, is_own=False)
 	result.update(kind.context(doc))
+	# each approval level and its result, as requests.get gives the applicant
+	result["progress"] = progress.steps(doc, kind.doctype)
 	not_decidable = kind.not_decidable_reason(doc)
 	result["decidable_in_app"] = not not_decidable
 	result["not_decidable_reason"] = not_decidable or None

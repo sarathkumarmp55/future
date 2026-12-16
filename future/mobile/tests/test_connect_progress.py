@@ -123,6 +123,24 @@ class TestConnectProgress(RestoreConnectSettings, IntegrationTestCase):
 		)
 		self.assertEqual(self._detail(name)["progress"], steps)
 
+	def test_approval_get_has_level_progress(self):
+		name = self._apply()
+		self._act(ADMIN, name)
+		frappe.set_user(LEAD)
+		try:
+			detail = approvals.get("leave", name)
+		finally:
+			frappe.set_user("Administrator")
+		steps = detail["progress"]
+		self.assertEqual(
+			steps, progress.steps(frappe.get_doc("Leave Application", name), "Leave Application")
+		)
+		self.assertEqual([s["level"] for s in steps], [1, 2, 3])
+		self.assertEqual(steps[0]["status"], "approved")
+		self.assertEqual(steps[0]["name"], self._full_name(ADMIN))
+		self.assertTrue(steps[0]["at"])
+		self.assertEqual(steps[1]["status"], "current")
+
 	def test_progress_rejected(self):
 		name = self._apply()
 		self._act(ADMIN, name)

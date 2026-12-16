@@ -9,7 +9,7 @@ from future.mobile.utils.session import get_session_employee
 
 EMPLOYEE_FIELDS = ["name", "employee_name", "first_name", "designation", "department", "company", "image"]
 # Additive keys (old app builds ignore them); the Me screen shows them.
-CONTACT_FIELDS = ["cell_number", "company_email"]
+CONTACT_FIELDS = ["cell_number", "company_email", "date_of_joining"]
 # All the manager's fields the app may see: nothing else of theirs is read.
 MANAGER_FIELDS = ["name", "employee_name", "designation"]
 

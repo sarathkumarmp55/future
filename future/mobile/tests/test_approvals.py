@@ -46,6 +46,7 @@ DETAIL_KEYS = {
 	"modified",  # Task 5 fix round 1: for act's expected_modified
 	"decidable_in_app",  # Plan 4 final fixes: True for leave (always decided in the app)
 	"not_decidable_reason",
+	"progress",  # each approval level and its result
 }
 APPROVE_DETAIL = {"action": "approve", "label": "Approve", "is_rejection": False}
 REJECT_DETAIL = {"action": "reject", "label": "Reject", "is_rejection": True}
