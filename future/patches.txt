@@ -27,3 +27,4 @@ future.patches.mobile.notification_log_field_to_data
 future.patches.mobile.connect_leave_setup
 future.patches.employee_id_series
 future.patches.mobile.connect_team_defaults
+future.patches.lead_created_by_backfill

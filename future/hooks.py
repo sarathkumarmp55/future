@@ -132,6 +132,7 @@ doc_events = {
         "on_update": "future.lead_management.on_todo_update",
     },
     "Lead": {
+        "before_insert": "future.events.lead_created_by.set_created_by",
         "after_insert": "future.notifications.on_lead_insert",
         "validate": [
             "future.events.lead.validate_mobile_no_unique",
