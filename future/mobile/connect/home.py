@@ -96,10 +96,10 @@ def _balances() -> tuple[dict, dict]:
 	lwps = set(frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name"))
 	out, labels = {}, {}
 	for b in leave.balances():
-		if b["leave_type"] == mco:
-			continue  # MCO is for consultants and shown through `mco`
+		if b["leave_type"] == mco or b["leave_type"] in lwps:
+			continue  # MCO is shown through `mco`; unpaid leave has no balance
 		code = codes.code_for(b["leave_type"], lwps)
-		out[code] = flt(b["balance"])
+		out[code] = out.get(code, 0) + flt(b["balance"])
 		labels[code] = codes.label_for(b["leave_type"])
 	return out, labels
 

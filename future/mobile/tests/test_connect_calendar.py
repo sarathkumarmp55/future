@@ -35,17 +35,10 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 			"Employee", self.employee, ["date_of_joining", "relieving_date"], as_dict=True
 		)
 		frappe.db.set_single_value(
-			SETTINGS,
-			{
-				"cl_leave_type": "Annual Leave",
-				"sl_leave_type": "Sick Leave",
-				"regularisation_max_per_month": 3,
-			},
+			SETTINGS, {"cl_leave_type": "Annual Leave", "sl_leave_type": "Sick Leave", "regularisation_max_per_month": 3}
 		)
 		clear_settings_cache()
-		frappe.db.set_value(
-			"Employee", self.employee, {"date_of_joining": "2020-05-05", "relieving_date": None}
-		)
+		frappe.db.set_value("Employee", self.employee, {"date_of_joining": "2020-05-05", "relieving_date": None})
 		self._clean()
 		self.holidays = {}
 		self.patcher = patch.object(cal, "_holidays", lambda *a: self.holidays)
@@ -69,9 +62,7 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 		for dt in ("Attendance", "Leave Application", "Attendance Request", "Employee Checkin"):
 			frappe.db.delete(dt, {"employee": self.employee})
 
-	def _leave(
-		self, frm, to, leave_type="Annual Leave", status="Approved", docstatus=1, half=0, half_date=None
-	):
+	def _leave(self, frm, to, leave_type="Annual Leave", status="Approved", docstatus=1, half=0, half_date=None):
 		doc = frappe.get_doc(
 			{
 				"doctype": "Leave Application",
@@ -142,7 +133,9 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 		self._request(d(6), d(6), "Work From Home")
 		self._request(d(1), d(1), "On Duty")  # attendance beats it
 		_, by = self._days()
-		self.assertEqual([by[d(i)]["code"] for i in range(1, 7)], ["PR", "AB", "PR", "SL", "OD", "RG"])
+		self.assertEqual(
+			[by[d(i)]["code"] for i in range(1, 7)], ["PR", "AB", "PR", "SL", "OD", "RG"]
+		)
 		self.assertIsNone(by[d(20)]["code"])
 
 	def test_half_day_split(self):
@@ -228,22 +221,12 @@ class TestConnectCalendar(seed.RestoreConnectSettings, IntegrationTestCase):
 	def test_bootstrap_shape(self):
 		out = home.bootstrap()
 		for key in (
-			"employee",
-			"today_punch",
-			"balances",
-			"comp_off_expiry",
-			"regularisations_left",
-			"slider",
-			"celebrations_counts",
-			"updates_preview",
-			"unread_notifications",
-			"approvals_pending",
+			"employee", "today_punch", "balances", "comp_off_expiry", "regularisations_left", "slider",
+			"celebrations_counts", "updates_preview", "unread_notifications", "approvals_pending",
 			"pending_policies",
 		):
 			self.assertIn(key, out)
-		self.assertEqual(
-			out["today_punch"], {"in": None, "out": None, "hours": None, "status": "Not punched"}
-		)
+		self.assertEqual(out["today_punch"], {"in": None, "out": None, "hours": None, "status": "Not punched"})
 		allocated = {b["leave_type"] for b in leave.balances()}
 		self.assertTrue(allocated)
 		self.assertEqual(set(out["balances"]), {codes.code_for(t, set()) for t in allocated})

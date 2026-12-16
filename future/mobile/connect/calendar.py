@@ -119,10 +119,8 @@ def month(month: str | None = None) -> dict:
 			elif att and att.status in ATTENDANCE_CODES:
 				code = ATTENDANCE_CODES[att.status]
 			elif att and att.status in ("On Leave", "Half Day"):
-				code = (
-					leave_code(att.leave_type, lwps, settings)
-					if att.leave_type
-					else ("AB" if att.status == "Half Day" else None)
+				code = leave_code(att.leave_type, lwps, settings) if att.leave_type else (
+					"AB" if att.status == "Half Day" else None
 				)
 				half_code = "PR" if att.status == "Half Day" else None
 			elif day in regularised:

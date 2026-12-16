@@ -104,7 +104,9 @@ def preview(
 					employee, leave_type, p_from, p_to, consider_all_leaves_in_the_allocation_period=True
 				)
 			)
-		rows.append({"from_date": str(p_from), "to_date": str(p_to), "days": p_days, "balance": p_balance})
+		rows.append(
+			{"from_date": str(p_from), "to_date": str(p_to), "days": p_days, "balance": p_balance}
+		)
 	days = sum(r["days"] for r in rows)
 	# A split request is checked against each month's own allocation: the first part's balance is shown.
 	balance = rows[0]["balance"]

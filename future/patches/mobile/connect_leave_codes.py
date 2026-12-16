@@ -17,7 +17,7 @@ def execute():
 	if settings.mco_leave_type:
 		mapped[settings.mco_leave_type] = codes.MCO_CODE
 	types = frappe.get_all("Leave Type", fields=["name", "is_lwp"], order_by="name asc")
-	reserved = set(mapped.values()) | {codes.LOP}
+	reserved = set(mapped.values()) | codes.RESERVED
 	added = False
 	# the mapped types first, so no other type's initials take their code
 	for t in sorted(types, key=lambda t: t.name not in mapped):

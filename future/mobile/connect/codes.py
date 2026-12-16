@@ -22,6 +22,10 @@ SETTING_CODES = {
 	"dot_leave_type": "DOT",
 	"comp_off_leave_type": "COFF",
 }
+# Every other code the calendar emits (attendance, holiday, regularisation) and the retired catch-all:
+# a derived leave code never takes one of them.
+CALENDAR_CODES = ("PR", "AB", "OD", "WO", "H", "RG", "LV")
+RESERVED = frozenset({LOP, MCO_CODE, *SETTING_CODES.values(), *CALENDAR_CODES})
 
 
 def _rows() -> list:
@@ -36,6 +40,7 @@ def code_map() -> dict[str, str]:
 def initials(name: str, taken: set[str]) -> str:
 	"""Initials of the words ("Maternity Leave" -> "ML"); when those are taken, or a single letter,
 	the first three letters ("Paternity Leave" -> "PAT"); a number is added when even that is taken."""
+	taken = set(taken) | RESERVED
 	words = re.findall(r"[A-Za-z0-9]+", name or "")
 	code = "".join(w[0] for w in words).upper()
 	if len(code) < 2 or code in taken:
@@ -63,7 +68,22 @@ def code_for(leave_type: str | None, lwps: set) -> str:
 			return code
 	if leave_type == mco_leave_type():
 		return MCO_CODE
-	return initials(leave_type, set(mapped.values()) | {LOP, MCO_CODE, *SETTING_CODES.values()})
+	derived = _derived(mapped, lwps)
+	return derived.get(leave_type) or initials(leave_type, set(mapped.values()) | set(derived.values()))
+
+
+def _derived(mapped: dict, lwps: set) -> dict[str, str]:
+	"""Codes of the leave types the table and the settings do not cover, in name order, so that two
+	types with the same initials get distinct codes and the same ones every time."""
+	settings = get_settings()
+	known = set(mapped) | {settings.get(f) for f in SETTING_CODES} | {mco_leave_type(), "Leave Without Pay"}
+	taken, out = set(mapped.values()), {}
+	for name in sorted(frappe.get_all("Leave Type", filters={"is_lwp": 0}, pluck="name")):
+		if name in known or name in lwps:
+			continue
+		out[name] = initials(name, taken)
+		taken.add(out[name])
+	return out
 
 
 def label_for(leave_type: str) -> str:

@@ -102,7 +102,7 @@ def availed() -> dict:
 		}
 		for r in rows
 	]
-	return {"rows": out, "total": sum(r["days"] for r in out)}
+	return {"rows": out, "total": float(sum(r["days"] for r in out))}
 
 
 def _leave_period(company: str):

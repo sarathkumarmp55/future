@@ -10,6 +10,7 @@ person's name sits inside an Arabic sentence as one unit and the sentence keeps 
 (UAX #9: a paragraph's or outer isolate's direction comes from the first strong character outside
 nested isolates). plain_text has already removed any bidi control the value carried."""
 
+import frappe
 from frappe import _
 
 from future.mobile.kinds import kind_for_doctype
@@ -54,7 +55,7 @@ def in_app(row: dict, lang: str, actors: dict[str, str]) -> dict:
 			body = _("From {0} · {1}", lang=lang).format(actor, doc)
 		else:
 			body = _("{0} · by {1}", lang=lang).format(doc, actor)
-		return {"title": _title(event, kind, lang), "body": body}
+		return {"title": _title(event, kind, lang, row), "body": body}
 	if event == "announcement":
 		return {
 			"title": isolate(plain_text(row.get("message"))),
@@ -67,7 +68,7 @@ def lock_screen(row: dict, lang: str) -> dict:
 	"""{"title", "body"} of a push in `lang`: the copy table only (R6), whatever the row says."""
 	event, kind = event_and_kind(row)
 	if event in REQUEST_EVENTS:
-		return {"title": _title(event, kind, lang), "body": _("Tap to see the details.", lang=lang)}
+		return {"title": _title(event, kind, lang, row), "body": _("Tap to see the details.", lang=lang)}
 	if event == "announcement":
 		return {
 			"title": _("New announcement", lang=lang),
@@ -76,8 +77,25 @@ def lock_screen(row: dict, lang: str) -> dict:
 	return {"title": _("Notification", lang=lang), "body": _("You have a new notification.", lang=lang)}
 
 
-def _title(event: str, kind: str, lang: str) -> str:
+def _is_consultant_off(row: dict, kind: str | None) -> bool:
+	"""The row's reference is a leave application of the MCO type; any lookup trouble reads as no."""
+	name = row.get("reference_document_name")
+	if kind != "leave" or not name:
+		return False
+	from future.hr.consultant.policy import mco_leave_type
+
+	mco = mco_leave_type()
+	return bool(mco) and frappe.db.get_value("Leave Application", name, "leave_type") == mco
+
+
+def _title(event: str, kind: str, lang: str, row: dict) -> str:
 	# Literal _() calls, one per string, so translation tooling finds each of them.
+	if _is_consultant_off(row, kind):
+		return {
+			"request_new": _("New Consultant Off request", lang=lang),
+			"request_approved": _("Consultant Off approved", lang=lang),
+			"request_rejected": _("Consultant Off rejected", lang=lang),
+		}[event]
 	if event == "request_new":
 		titles = {
 			"leave": _("New leave request", lang=lang),
