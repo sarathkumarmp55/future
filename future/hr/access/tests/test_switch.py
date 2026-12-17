@@ -205,21 +205,31 @@ class TestAccessSwitch(IntegrationTestCase):
 		self._as("Administrator")
 		self.assertEqual(self._self_perms(self.plain), self._both(self.plain_emp))
 
-	def test_new_employee_gets_no_user_permission_while_on(self):
+	def test_new_hire_keeps_user_permission_before_switch(self):
 		# baseline: switch off, ERPNext makes both
 		before = ts._user("hireoff", ["Employee"])
 		emp = ts._emp("HireOff", user_id=before)
 		self.assertEqual(self._self_perms(before), self._both(emp))
 		self.assertEqual(self._flag(emp), 1)
+		# switch on but not yet switched to scope rules: User Permissions are still the mechanism
 		self._enable(1)
+		self.assertFalse(frappe.db.get_single_value(SETTINGS, switch.SCOPE_FLAG))
+		on = ts._user("hireon", ["Employee"])
+		emp = ts._emp("HireOn", user_id=on)
+		self.assertEqual(self._self_perms(on), self._both(emp))
+		self.assertEqual(self._flag(emp), 1)
+
+	def test_new_employee_gets_no_user_permission_while_on(self):
+		self._enable(1)
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		self._as("Administrator")
+		self.assertEqual(frappe.db.get_single_value(SETTINGS, switch.SCOPE_FLAG), 1)
 		after = ts._user("hireon", ["Employee"])
 		emp = ts._emp("HireOn", user_id=after)
 		self.assertEqual(self._self_perms(after), set())
 		self.assertEqual(self._flag(emp), 0)
 		# the RM's team view keeps working for the new hire
-		self._as(self.hr_manager)
-		switch.switch_to_scope(dry_run=0)
-		self._as("Administrator")
 		frappe.db.set_value("Employee", emp, "leave_approver", self.manager)
 		new_att = _insert(
 			"Attendance",
@@ -231,6 +241,13 @@ class TestAccessSwitch(IntegrationTestCase):
 		).name
 		settings.clear_cache()
 		self.assertIn(new_att, set(frappe.get_list("Attendance", user=self.manager, pluck="name", limit=0)))
+		# after Restore, new hires get ERPNext's default again
+		self._as(self.hr_manager)
+		switch.restore(dry_run=0)
+		self._as("Administrator")
+		later = ts._user("hirelater", ["Employee"])
+		emp = ts._emp("HireLater", user_id=later)
+		self.assertEqual(self._self_perms(later), self._both(emp))
 
 	def test_switch_refused_when_disabled_or_not_hr(self):
 		self._enable(0)
@@ -245,7 +262,7 @@ class TestAccessSwitch(IntegrationTestCase):
 					call(dry_run=0)
 		self._as("Administrator")
 		self.assertEqual(self._state(), before)
-		# a new hire while the switch is off is untouched
+		# a new hire while the scope rules are not in effect is untouched
 		self._enable(0)
 		doc = frappe.get_doc({"doctype": "Employee", "create_user_permission": 1})
 		switch.before_employee_insert(doc, "before_insert")

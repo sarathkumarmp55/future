@@ -34,9 +34,10 @@ ERPNEXT_SHAPE = {"is_default": 0, "apply_to_all_doctypes": 1, "hide_descendants"
 
 
 def before_employee_insert(doc, method=None):
-	"""Employee before_insert: while the switch is on, ERPNext makes no self User Permissions for a new
-	hire (they would hide the hire from their manager's team view)."""
-	if access_settings().enabled:
+	"""Employee before_insert: once "Switch to scope rules" has run (and until Restore), ERPNext makes no self
+	User Permissions for a new hire (they would hide the hire from their manager's team view). Before that,
+	User Permissions are still the mechanism, so a hire keeps ERPNext's default."""
+	if frappe.utils.cint(frappe.db.get_single_value(SETTINGS, SCOPE_FLAG)):
 		doc.create_user_permission = 0
 
 
