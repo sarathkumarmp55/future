@@ -5,8 +5,11 @@ ANDed with the hooks; Task 4 removes them for real), so what is narrowed here is
 from unittest.mock import patch
 
 import frappe
+from frappe.client import validate_link_and_fetch
+from frappe.desk.search import search_link
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, nowdate
+from werkzeug.datastructures import Headers
 
 from future.hr import salary_privacy
 from future.hr.access import permissions, settings
@@ -151,6 +154,11 @@ class TestAccessPermissions(IntegrationTestCase):
 		for ptype in ("write", "submit", "cancel", "delete", "amend"):
 			self.assertFalse(self._can("Attendance Request", request, ptype, self.manager), ptype)
 			self.assertFalse(self._can("Leave Application", team_leave, ptype, self.manager), ptype)
+		# the team reads, prints and emails only: no report / export rights on a member's document
+		team_doc = request
+		for ptype in ("report", "export"):
+			self.assertFalse(permissions.has_permission(team_doc, ptype, user=self.manager), ptype)
+			self.assertTrue(permissions.has_permission(team_doc, ptype, user=self.plain), ptype)
 		# the owner still may, where the rule allows
 		self.assertTrue(self._can("Attendance Request", request, "write", self.plain))
 
@@ -357,3 +365,68 @@ class TestAccessPermissions(IntegrationTestCase):
 			self.assertEqual(self._list("Attendance", self.plain), set())
 			self.assertTrue(privacy.called)
 		self.assertEqual(self._list("Attendance", self.plain), {own})
+
+	def test_non_hr_doctypes_not_governed(self):
+		self._enable(1)
+		self.assertTrue(settings.is_restricted(self.plain))
+		for doctype in ("Sales Person", "Instructor"):
+			if not frappe.db.exists("DocType", doctype):
+				continue
+			self.assertIsNone(settings.rule_for(doctype), doctype)
+			self.assertEqual(frappe.get_meta(doctype).get_field("employee").options, "Employee", doctype)
+			self.assertEqual(permissions.query_conditions(self.plain, doctype=doctype), "", doctype)
+			doc = frappe.new_doc(doctype)
+			doc.employee = self.outsider
+			for ptype in ("read", "write", "create", "share"):
+				self.assertIs(permissions.has_permission(doc, ptype, user=self.plain), True, (doctype, ptype))
+
+	def _picker_request(self, cmd, **form):
+		"""A Desk link-field call for Lead.custom_employee_id, as frappe's link control sends it."""
+		request = frappe._dict(path=f"/api/method/{cmd}", headers=Headers(), host=None, method="POST")
+		form_dict = frappe._dict(
+			{
+				"cmd": cmd,
+				"doctype": "Employee",
+				"reference_doctype": "Lead",
+				"link_fieldname": "custom_employee_id",
+				"ignore_user_permissions": 1,
+				**form,
+			}
+		)
+		return patch.multiple(frappe.local, request=request, form_dict=form_dict, create=True)
+
+	def test_employee_picker_with_ignore_user_permissions_still_searches(self):
+		field = frappe.get_meta("Lead").get_field("custom_employee_id")
+		self.assertEqual((field.options, field.ignore_user_permissions), ("Employee", 1))
+		self._enable(1)
+		colleague = self.outsider
+		args = {
+			"reference_doctype": "Lead",
+			"ignore_user_permissions": 1,
+			"link_fieldname": "custom_employee_id",
+		}
+		frappe.set_user(self.plain)
+		with self._picker_request("frappe.desk.search.search_link", txt=colleague):
+			found = [row["value"] for row in search_link("Employee", colleague, **args)]
+		self.assertIn(colleague, found)
+		with self._picker_request("frappe.client.validate_link_and_fetch", docname=colleague):
+			self.assertEqual(validate_link_and_fetch("Employee", colleague, **args).get("name"), colleague)
+
+		# outside the picker the colleague stays hidden, and the form still cannot be opened
+		self.assertEqual(self._list("Employee", self.plain), {self.plain_emp})
+		frappe.set_user("Administrator")
+		self.assertFalse(self._can("Employee", colleague, "read", self.plain))
+		# the carve-out is only the plain picker: fetching fields, another search field or filters is not
+		frappe.set_user(self.plain)
+		for extra in (
+			{"fields_to_fetch": '["cell_number"]'},
+			{"searchfield": "cell_number"},
+			{"filters": '{"gender": "Male"}'},
+		):
+			with self._picker_request("frappe.client.validate_link_and_fetch", docname=colleague, **extra):
+				self.assertNotEqual(permissions.query_conditions(self.plain, doctype="Employee"), "", extra)
+		with self._picker_request(
+			"frappe.desk.search.search_link", reference_doctype="Lead", link_fieldname="lead_owner"
+		):
+			self.assertNotEqual(permissions.query_conditions(self.plain, doctype="Employee"), "")
+		frappe.set_user("Administrator")

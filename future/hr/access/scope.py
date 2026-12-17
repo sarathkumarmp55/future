@@ -11,7 +11,8 @@ import frappe
 from future.hr.access.settings import SCOPE_CACHE_KEY
 
 
-def _cache() -> dict:
+def request_cache() -> dict:
+	"""This request's scope cache on frappe.local (settings.clear_cache() empties it)."""
 	cache = getattr(frappe.local, SCOPE_CACHE_KEY, None)
 	if cache is None:
 		cache = {}
@@ -42,7 +43,7 @@ def team_members(user: str, own: list[str], filters: dict | None = None) -> set[
 def own_employees(user: str) -> list[str]:
 	"""The user's Employee records (user_id = user), any status."""
 	key = ("own", user)
-	cache = _cache()
+	cache = request_cache()
 	if key not in cache:
 		cache[key] = frappe.get_all("Employee", filters={"user_id": user}, pluck="name", order_by="name")
 	return cache[key]
@@ -51,7 +52,7 @@ def own_employees(user: str) -> list[str]:
 def team_employees(user: str) -> list[str]:
 	"""The user's team, any status, own employees excluded."""
 	key = ("team", user)
-	cache = _cache()
+	cache = request_cache()
 	if key not in cache:
 		own = own_employees(user)
 		filters = {"name": ("not in", own)} if own else {}
