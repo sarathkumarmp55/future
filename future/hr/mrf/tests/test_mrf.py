@@ -266,3 +266,77 @@ class TestMrf(MrfTestCase):
 		self.assertEqual(info["days_left"], 90)
 		self.assertFalse(info["can_decide"])  # approved: only a clarification can be asked
 		self.assertTrue(info["can_ask"])
+
+	# fix round 1: Desk keeps HRMS's behaviour while MRF is off; decision statuses only through the flow
+
+	def _desk(self, **fields):
+		"""A Job Requisition as Desk saves it (no MRF flow)."""
+		return frappe.get_doc(
+			{
+				"doctype": DOCTYPE,
+				"designation": MANAGER,
+				"no_of_positions": 1,
+				"expected_compensation": 0,
+				"company": frappe.db.get_value("Employee", self.hod_emp, "company"),
+				"requested_by": self.hod_emp,
+				"description": "Desk",
+				**fields,
+			}
+		).insert(ignore_permissions=True)
+
+	def test_mrf_fields_required_only_when_on(self):
+		self.set_settings(mrf_enabled=0)
+		doc = self._desk(custom_mrf_type=None)  # no location, no type: HRMS as before
+		self.assertFalse(doc.custom_work_location)
+		self.set_settings(mrf_enabled=1)
+		with self.assertRaisesRegex(frappe.ValidationError, "Work Location is required"):
+			self._desk()
+		with self.assertRaisesRegex(frappe.ValidationError, "Replacement For"):
+			self._desk(
+				custom_work_location=self.values()["custom_work_location"], custom_mrf_type="Replacement"
+			)
+		# an existing, already decided requisition without a location still re-saves
+		name = self.raise_mrf()
+		self.as_user(self.hr_manager, flow.approve, name)
+		frappe.db.set_value(DOCTYPE, name, "custom_work_location", None)
+		approved = self._doc(name)
+		approved.custom_remarks = "re-saved"
+		approved.save(ignore_permissions=True)
+		self.assertEqual(self._doc(name).custom_remarks, "re-saved")
+
+	def test_status_changes_only_through_mrf_actions(self):
+		name = self.raise_mrf()
+		for status in ("Open & Approved", "Rejected", "Clarification Requested"):
+			doc = self._doc(name)
+			doc.status = status
+			with self.assertRaisesRegex(frappe.ValidationError, "Use the MRF buttons", msg=status):
+				doc.save(ignore_permissions=True)
+		self.assertEqual(self._doc(name).status, "Pending")
+		self.as_user(self.hr_manager, flow.approve, name)
+		self.assertEqual(self._doc(name).status, "Open & Approved")
+		# HRMS's own path: closing the Job Opening marks the requisition Filled
+		opening = frappe.get_doc(
+			{
+				"doctype": "Job Opening",
+				"job_title": "Mrftest Opening",
+				"designation": MANAGER,
+				"company": frappe.db.get_value("Employee", self.hod_emp, "company"),
+				"status": "Open",
+				"job_requisition": name,
+			}
+		).insert(ignore_permissions=True)
+		opening.status = "Closed"
+		opening.save(ignore_permissions=True)
+		self.assertEqual(self._doc(name).status, "Filled")
+		# and a Filled requisition may be re-opened
+		doc = self._doc(name)
+		doc.status = "Open & Approved"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(self._doc(name).status, "Open & Approved")
+		# switched off: Desk sets the status as HRMS allows
+		other = self.raise_mrf()
+		self.set_settings(mrf_enabled=0)
+		doc = self._doc(other)
+		doc.status = "Rejected"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(self._doc(other).status, "Rejected")

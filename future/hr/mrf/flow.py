@@ -22,6 +22,9 @@ APPROVED = "Open & Approved"
 CLARIFY = "Clarification Requested"
 REJECTED = "Rejected"
 REPLACEMENT = "Replacement"
+FILLED = "Filled"
+# set only by approve / ask_clarification / reject
+DECISION_STATUSES = (APPROVED, CLARIFY, REJECTED)
 # what the requester gives (everything else is filled here)
 FIELDS = (
 	"department",
@@ -73,19 +76,48 @@ def create(values: dict) -> str:
 
 
 def on_validate(doc, method=None):
-	"""doc_events validate (Desk and flow): replacement employee only for a Replacement; JD from the
-	designation; HRMS's mandatory description from the JD; TAT category and days from the rules until
-	the TAT due date is fixed at approval."""
+	"""doc_events validate (Desk and flow). Always: the replacement employee only on a Replacement; JD
+	from the designation; HRMS's mandatory description from the JD; TAT category and days from the rules
+	until the TAT due date is fixed at approval.
+
+	While MRF is on: a new or Pending requisition needs its MRF type, work location and (Replacement) the
+	employee replaced; the decision statuses are set only by this module's actions (flags.mrf_flow).
+	While MRF is off, or on older requisitions, Job Requisition behaves as HRMS's."""
 	if doc.custom_mrf_type != REPLACEMENT:
 		doc.custom_replacement_for = None
-	elif not doc.custom_replacement_for:
-		frappe.throw(_("Replacement For: choose the employee being replaced."))
+	if cint(settings().get("mrf_enabled")):
+		_check_mrf_fields(doc)
+		_check_status_change(doc)
 	if doc.designation and (not doc.custom_jd or doc.has_value_changed("designation")):
 		doc.custom_jd = frappe.db.get_value("Designation", doc.designation, "description") or None
 	if not doc.description:
 		doc.description = doc.custom_jd or doc.designation
 	if not doc.custom_tat_due:
 		doc.custom_tat_category, doc.custom_tat_days = policy.tat_for(doc.designation)
+
+
+def _check_mrf_fields(doc) -> None:
+	if not (doc.is_new() or doc.status == PENDING):
+		return
+	if not doc.custom_mrf_type:
+		frappe.throw(_("MRF Type is required."))
+	if not doc.custom_work_location:
+		frappe.throw(_("Work Location is required."))
+	if doc.custom_mrf_type == REPLACEMENT and not doc.custom_replacement_for:
+		frappe.throw(_("Replacement For: choose the employee being replaced."))
+
+
+def _check_status_change(doc) -> None:
+	"""Approve / Ask clarification / Reject set TAT due, decided by, the question and notify, so a
+	decision status is never typed in. HRMS's own path stays open: a Job Opening closing marks its
+	requisition Filled (not a decision status), and a Filled requisition may go back to Open & Approved
+	(its TAT due date was fixed at the approval)."""
+	if doc.flags.mrf_flow or not doc.has_value_changed("status") or doc.status not in DECISION_STATUSES:
+		return
+	before = doc.get_doc_before_save()
+	if before and before.status == FILLED and doc.status == APPROVED:
+		return
+	frappe.throw(_("Use the MRF buttons (Approve / Ask clarification / Reject) to change the status."))
 
 
 def _decidable(name: str):
@@ -106,6 +138,7 @@ def approve(name: str) -> None:
 	doc.custom_reject_reason = None
 	if not doc.custom_tat_due:
 		doc.custom_tat_due = add_days(today(), cint(doc.custom_tat_days))
+	doc.flags.mrf_flow = True
 	doc.save(ignore_permissions=True)
 	notify.approved(doc)
 
@@ -123,6 +156,7 @@ def ask_clarification(name: str, question: str) -> None:
 		{"question": question, "asked_by": frappe.session.user, "asked_on": now_datetime()},
 	)
 	doc.status = CLARIFY
+	doc.flags.mrf_flow = True
 	doc.save(ignore_permissions=True)
 	notify.clarification_asked(doc)
 
@@ -142,6 +176,7 @@ def answer(name: str, answer: str) -> None:
 	row.answer = answer
 	row.answered_on = now_datetime()
 	doc.status = PENDING
+	doc.flags.mrf_flow = True
 	doc.save(ignore_permissions=True)
 	notify.answered(doc)
 
@@ -157,6 +192,7 @@ def reject(name: str, reason: str) -> None:
 	doc.status = REJECTED
 	doc.custom_decided_by = frappe.session.user
 	doc.custom_reject_reason = reason
+	doc.flags.mrf_flow = True
 	doc.save(ignore_permissions=True)
 	doc.add_comment("Comment", reason)  # the approval progress shows it as the rejection remark
 	notify.rejected(doc, reason)
