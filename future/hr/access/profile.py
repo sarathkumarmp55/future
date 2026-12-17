@@ -146,6 +146,8 @@ def request_change(
 	user = frappe.session.user
 	if not access_settings().enabled:
 		frappe.throw(_("Employee Access is off."))
+	if not is_restricted(user):
+		frappe.throw(_("HR can edit the Employee directly."))
 	if employee not in scope.own_employees(user):
 		raise frappe.PermissionError(_("You can request changes to your own profile only."))
 	changes = frappe.parse_json(changes) if isinstance(changes, str) else changes
@@ -157,12 +159,12 @@ def request_change(
 	items, seen = [], set()
 	for change in changes:
 		fieldname = cstr((change or {}).get("fieldname")).strip()
-		label = _(record.meta.get_label(fieldname)) if fieldname else ""
+		label = _(record.meta.get_label(fieldname)) if record.meta.has_field(fieldname) else fieldname
 		if fieldname in self_edit:
 			frappe.throw(_("{0} can be edited directly on your profile.").format(label))
 		df = requestable.get(fieldname)
 		if not df:
-			frappe.throw(_("{0} cannot be changed through a request.").format(label or fieldname))
+			frappe.throw(_("{0} cannot be changed through a request.").format(label))
 		if fieldname in seen:
 			frappe.throw(_("{0} is listed twice.").format(label))
 		seen.add(fieldname)
@@ -219,7 +221,7 @@ def decide(name: str, decision: str, remarks: str = "") -> None:
 	status = DECISIONS.get(decision)
 	if not status:
 		frappe.throw(_("Choose Approve or Reject."))
-	doc = frappe.get_doc(REQUEST, name)
+	doc = frappe.get_doc(REQUEST, name, for_update=True)  # two HR users deciding at once: one wins
 	if doc.status != PENDING:
 		frappe.throw(_("This request is already {0}.").format(_(doc.status)))
 	if status == DECISIONS["Approve"]:
@@ -262,3 +264,11 @@ def request_has_permission(
 	if not doc.get("employee"):
 		return not doc.get("creation")
 	return doc.employee in scope.own_employees(user)
+
+
+def guard_employee_rename(doc, method=None, old=None, new=None, merge=False) -> None:
+	"""Employee before_rename: a restricted user never renames (or merges) an Employee, their own included:
+	the new ID would be pushed into every linked document. HR's Group change (employee_id.change_group)
+	is unrestricted and unaffected."""
+	if is_restricted(frappe.session.user):
+		raise frappe.PermissionError(_("Only HR can change an Employee ID."))

@@ -81,11 +81,31 @@ DEFAULT_PROFILE_REQUEST_BLOCKLIST = (
 	"employee_number",
 	"custom_payroll_group",
 	"custom_old_employee_code",
+	# ruling T5-c: routing, access, roster, exit and pay fields stay with HR (the client may relax)
+	"custom_hr_admin",
+	"custom_team_lead",
+	"expense_approver",
+	"shift_request_approver",
+	"create_user_permission",
+	"holiday_list",
+	"default_shift",
+	"relieving_date",
+	"ctc",
+	"custom_monthly_gross",
+	"custom_salary_band",
+	"payroll_cost_center",
 )
 
 
 def _lines(value: str | None) -> list[str]:
-	return [line.strip() for line in (value or "").splitlines() if line.strip()]
+	"""One fieldname per line, stripped and lowercased (fieldnames are lowercase)."""
+	return [line.strip().lower() for line in (value or "").splitlines() if line.strip()]
+
+
+def unknown_employee_fields(value: str | None) -> list[str]:
+	"""The lines of a fieldname list that are not Employee fields."""
+	meta = frappe.get_meta("Employee")
+	return [field for field in _lines(value) if not meta.has_field(field)]
 
 
 def _row(row) -> frappe._dict:
@@ -181,7 +201,9 @@ def seed_defaults() -> None:
 		("profile_request_blocklist", DEFAULT_PROFILE_REQUEST_BLOCKLIST),
 	):
 		if not (frappe.db.get_single_value(SETTINGS, fieldname) or "").strip():
-			frappe.db.set_single_value(SETTINGS, fieldname, "\n".join(values))
+			employee = frappe.get_meta("Employee")
+			existing = [field for field in values if employee.has_field(field)]
+			frappe.db.set_single_value(SETTINGS, fieldname, "\n".join(existing))
 			seeded = True
 	if seeded:
 		clear_cache()

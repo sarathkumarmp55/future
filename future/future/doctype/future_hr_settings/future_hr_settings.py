@@ -14,6 +14,7 @@ class FutureHRSettings(Document):
 		self.validate_appraisal_weight()
 		self.validate_mrf_tat_rules()
 		self.validate_access_rules()
+		self.validate_profile_field_lists()
 		self.validate_access_switch_off()
 
 	def validate_consultant_group(self):
@@ -66,6 +67,24 @@ class FutureHRSettings(Document):
 						row.idx, row.ref_doctype, frappe.bold(row.get(key)), row.meta.get_label(key)
 					)
 				)
+
+	def validate_profile_field_lists(self):
+		"""Self-edit fields and the profile request blocklist: one Employee fieldname per line, stored
+		stripped and lowercased; a name Employee lacks would allow or block nothing, silently."""
+		from future.hr.access.settings import _lines, unknown_employee_fields
+
+		for fieldname in ("employee_self_edit_fields", "profile_request_blocklist"):
+			value = self.get(fieldname)
+			if not value:
+				continue
+			unknown = unknown_employee_fields(value)
+			if unknown:
+				frappe.throw(
+					_("{0}: Employee has no field {1}.").format(
+						self.meta.get_label(fieldname), ", ".join(frappe.bold(f) for f in unknown)
+					)
+				)
+			self.set(fieldname, "\n".join(_lines(value)))
 
 	def validate_access_switch_off(self):
 		"""After Switch to scope rules, restricted users have no self User Permissions: turning the rules off

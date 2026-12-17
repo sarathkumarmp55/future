@@ -218,6 +218,8 @@ doc_events = {
         "autoname": "future.hr.employee_id.autoname",
         # Employee Access: no self User Permissions for a new hire while the switch is on
         "before_insert": "future.hr.access.switch.before_employee_insert",
+        # Employee Access: restricted users never rename an Employee (links would follow)
+        "before_rename": "future.hr.access.profile.guard_employee_rename",
         "validate": [
             "future.mobile.utils.approvers.validate_employee_routing",
             # a Group change that changes the Employee ID goes through change_group (form popup)

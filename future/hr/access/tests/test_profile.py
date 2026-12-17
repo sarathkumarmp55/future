@@ -77,13 +77,15 @@ class TestEmployeeProfile(IntegrationTestCase):
 		)
 
 	def test_employee_edits_allowed_field(self):
-		# switch off: the hook stays out of the way (the role has no Employee write today)
-		frappe.set_user("Administrator")
-		emp = frappe.get_doc("Employee", self.plain_emp)
-		emp.bank_name = "Set By HR"
-		emp.save()
 		self._enable(1)
 		seed.grant_access()
+		# switch off (rights left granted): the hook is inert for the same restricted user and field
+		frappe.set_user("Administrator")
+		self._enable(0)
+		self._own_save(bank_name="Off Bank")
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Employee", self.plain_emp, "bank_name"), "Off Bank")
+		self._enable(1)
 		doc = self._own_save(cell_number="9876543210", personal_email="plain.home@access.test")
 		self.assertEqual(frappe.db.get_value("Employee", doc.name, "cell_number"), "9876543210")
 
@@ -131,14 +133,86 @@ class TestEmployeeProfile(IntegrationTestCase):
 		self._as(self.manager)
 		with self.assertRaises(frappe.PermissionError):
 			profile.request_change(self.plain_emp, [{"fieldname": REQUESTABLE, "value": "X"}])
+		# HR edits directly
+		self._as(self.hr)
+		with self.assertRaisesRegex(frappe.ValidationError, "HR can edit the Employee directly"):
+			profile.request_change(self.hr_emp, [{"fieldname": REQUESTABLE, "value": "X"}])
 
 	def test_request_rejects_blocklisted_field(self):
 		self._enable(1)
 		for fieldname in ("designation", "employee_number", "cell_number", "education", "no_such_field"):
 			with self.subTest(fieldname=fieldname), self.assertRaises(frappe.ValidationError):
 				self._request("X", fieldname=fieldname)
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "no_such_field cannot be changed through a request"
+		):
+			self._request("X", fieldname="no_such_field")
 		frappe.set_user("Administrator")
 		self.assertFalse(frappe.db.exists(REQUEST, {"employee": self.plain_emp}))
+
+	def test_default_blocklist_keeps_hr_fields_out_of_requests(self):
+		hr_fields = (
+			"custom_hr_admin", "custom_team_lead", "leave_approver", "expense_approver",
+			"shift_request_approver", "create_user_permission", "holiday_list", "default_shift",
+			"relieving_date", "ctc", "custom_monthly_gross", "custom_salary_band", "payroll_cost_center",
+		)  # fmt: skip
+		meta = frappe.get_meta("Employee")
+		for field in hr_fields:
+			self.assertIn(field, settings.DEFAULT_PROFILE_REQUEST_BLOCKLIST)
+		self.assertTrue(all(meta.has_field(f) for f in settings.DEFAULT_PROFILE_REQUEST_BLOCKLIST))
+		frappe.db.set_single_value(
+			SETTINGS, "profile_request_blocklist", "\n".join(settings.DEFAULT_PROFILE_REQUEST_BLOCKLIST)
+		)
+		self._enable(1)
+		self._as(self.plain)
+		offered = {f["fieldname"] for f in profile.requestable_fields(self.plain_emp)}
+		self.assertIn(REQUESTABLE, offered)
+		self.assertFalse(offered & set(settings.DEFAULT_PROFILE_REQUEST_BLOCKLIST))
+
+	def test_settings_normalise_and_check_profile_field_lists(self):
+		doc = frappe.get_single(SETTINGS)
+		doc.employee_self_edit_fields = "  Cell_Number \nPERSONAL_EMAIL\n"
+		doc.profile_request_blocklist = "\n".join(settings.DEFAULT_PROFILE_REQUEST_BLOCKLIST)
+		doc.save()
+		self.assertEqual(
+			frappe.db.get_single_value(SETTINGS, "employee_self_edit_fields"), "cell_number\npersonal_email"
+		)
+		doc.reload()
+		doc.profile_request_blocklist = "ctc\nno_such_field"
+		with self.assertRaisesRegex(frappe.ValidationError, "no_such_field"):
+			doc.save()
+
+	def _rename_series(self):
+		doc = frappe.get_single(SETTINGS)
+		doc.set("employee_id_series", [])
+		for group, prefix in (("Staff", "ZXS"), ("Apprentice", "ZXA"), ("Consultant", "ZXC")):
+			doc.append("employee_id_series", {"payroll_group": group, "prefix": prefix, "digits": 5})
+		doc.save()
+
+	def test_restricted_cannot_rename_own_employee(self):
+		self._enable(1)
+		seed.grant_access()
+		self._as(self.plain)
+		self.assertTrue(frappe.has_permission("Employee", "write", doc=self.plain_emp, user=self.plain))
+		with self.assertRaises(frappe.PermissionError):
+			frappe.rename_doc("Employee", self.plain_emp, "ZZRENAMED001", force=True, show_alert=False)
+		frappe.set_user("Administrator")
+		self.assertTrue(frappe.db.exists("Employee", self.plain_emp))
+		self.assertFalse(frappe.db.exists("Employee", "ZZRENAMED001"))
+
+	def test_hr_can_still_change_group_rename(self):
+		from future.hr.employee_id import change_group
+
+		self._rename_series()
+		self._enable(1)
+		seed.grant_access()
+		hr_manager = ts._user("hrmanager", ["Employee", "HR Manager"])
+		self._as(hr_manager)
+		new_name = change_group(self.plain_emp, "Apprentice")
+		self.assertTrue(new_name.startswith("ZXA"))
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("Employee", self.plain_emp))
+		self.assertEqual(frappe.db.get_value("Employee", new_name, "user_id"), self.plain)
 
 	def test_hr_approve_applies_values_and_version(self):
 		self._enable(1)
