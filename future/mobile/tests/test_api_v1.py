@@ -55,8 +55,10 @@ class TestApiV1(IntegrationTestCase):
 		frappe.set_user("Guest")
 		settings = "Future Connect Settings"
 		old_ess = frappe.db.get_single_value(settings, "ess_min_app_version")
+		old_latest = frappe.db.get_single_value(settings, "ess_latest_app_version")
 		old_hr = frappe.db.get_single_value("HR App Settings", "min_app_version")
 		self.addCleanup(frappe.db.set_single_value, settings, "ess_min_app_version", old_ess)
+		self.addCleanup(frappe.db.set_single_value, settings, "ess_latest_app_version", old_latest)
 		self.addCleanup(frappe.db.set_single_value, "HR App Settings", "min_app_version", old_hr)
 		frappe.db.set_single_value("HR App Settings", "min_app_version", "1.0.4")
 		frappe.db.set_single_value(settings, "ess_min_app_version", "1.0.0")
