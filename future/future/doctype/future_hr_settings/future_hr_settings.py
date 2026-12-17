@@ -12,6 +12,7 @@ class FutureHRSettings(Document):
 		self.validate_employee_id_series()
 		self.default_tenure_start()
 		self.validate_appraisal_weight()
+		self.validate_mrf_tat_rules()
 
 	def validate_consultant_group(self):
 		"""Employee Group is a Select: any other value would match nobody, empty the fee run and block MCO."""
@@ -40,6 +41,11 @@ class FutureHRSettings(Document):
 	def validate_appraisal_weight(self):
 		if not 0 <= flt(self.appraisal_quantitative_weight) <= 100:
 			frappe.throw(_("Quantitative Weight in Overall must be between 0 and 100."))
+
+	def validate_mrf_tat_rules(self):
+		from future.hr.mrf.policy import validate_tat_rules
+
+		validate_tat_rules(self.get("mrf_tat_rules") or [])
 
 	def validate_employee_id_series(self):
 		groups = set()

@@ -199,6 +199,6 @@ class TestApprovalsTenure(TenureTestCase):
 	def test_other_kinds_unchanged(self):
 		self.assertEqual(KINDS["leave"].decision_labels, {"approve": "Approve", "reject": "Reject"})
 		for key, kind in KINDS.items():
-			if key not in ("resignation", "tenure"):
+			if key not in ("resignation", "tenure", "mrf"):
 				self.assertEqual(kind.decide_ptype, "submit", key)
 				self.assertEqual(kind.decision_labels, {"approve": "Approve", "reject": "Reject"}, key)

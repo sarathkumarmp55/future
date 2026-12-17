@@ -60,7 +60,7 @@ class TestKinds(IntegrationTestCase):
 		# the one place the whole registry (and its order) is asserted
 		self.assertEqual(
 			list(KINDS),
-			["leave", "attendance", "compoff", "shift", "expense", "advance", "resignation", "tenure"],
+			["leave", "attendance", "compoff", "shift", "expense", "advance", "resignation", "tenure", "mrf"],
 		)
 		kind = get_kind("leave")
 		self.assertEqual((kind.key, kind.doctype), ("leave", "Leave Application"))

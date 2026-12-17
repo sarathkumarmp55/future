@@ -9,6 +9,7 @@ rules."""
 
 import json
 from contextlib import contextmanager
+from typing import ClassVar
 
 import frappe
 from frappe import _, _lt
@@ -64,6 +65,10 @@ class Kind:
 	decide_ptype: str = "submit"
 	# The decisions without a workflow and their button labels (translated when the detail is built).
 	decision_labels: dict = DECISION_LABELS
+	# A kind's own decisions besides approve / reject, offered after them and applied by `decide`:
+	# action -> (button label, what approvals.act answers when the reason is missing). Each needs a
+	# reason (the text the approver types) and is never a rejection.
+	extra_decisions: ClassVar[dict[str, tuple[str, str]]] = {}
 	# False: the kind is not the employee's own request (requests.mine lists nothing of it).
 	in_my_requests: bool = True
 	# False: requests.get refuses the applicant (their own view of it is a Connect endpoint).
@@ -237,6 +242,10 @@ class Kind:
 			{"action": d, "label": _(self.decision_labels[d]), "is_rejection": d == "reject"}
 			for d in DECISIONS
 			if not blocked[d]
+		] + [
+			{"action": d, "label": _(label), "is_rejection": False}
+			for d, (label, _missing) in self.extra_decisions.items()
+			if not blocked["approve"]
 		]
 
 	def _blocked_decisions(self, doc) -> dict[str, bool]:

@@ -229,16 +229,24 @@ def _act_directly(kind, row, decision: str, reason: str) -> None:
 	"""No workflow: "approve" or "reject", applied through the approval chain (connect.chain.decide:
 	a request in the chain moves to its next level or gets its final decision; any other request
 	gets the kind's decision, as before) with the approver's own permission of the kind's
-	`decide_ptype` ("submit" unless the kind says otherwise, e.g. a resignation is decided with read)."""
-	if decision not in DECISIONS:
+	`decide_ptype` ("submit" unless the kind says otherwise, e.g. a resignation is decided with read).
+	A kind's own decisions (Kind.extra_decisions, e.g. an MRF's "clarify") need a reason and go to the
+	kind's `decide` after the same checks."""
+	extra = kind.extra_decisions.get(decision)
+	if decision not in DECISIONS and not extra:
 		frappe.throw(_("Unsupported decision."))
 	if decision == "reject" and not reason:
 		frappe.throw(_("Please give a reason for rejecting."))
+	if extra and not reason:
+		frappe.throw(_(extra[1]))
 	_check_open(kind, row)
 	if not frappe_allows(kind.doctype, row.name, kind.decide_ptype):
 		_deny_frappe_permission()
-	_check_self_decision(kind, row, decision)
-	chain.decide(frappe._dict(row, doctype=kind.doctype), decision, reason)
+	_check_self_decision(kind, row, "reject" if decision == "reject" else "approve")
+	if extra:
+		kind.decide(row, decision, reason)
+	else:
+		chain.decide(frappe._dict(row, doctype=kind.doctype), decision, reason)
 
 
 def _act_by_workflow(kind, row, workflow: str, decision: str, reason: str) -> None:

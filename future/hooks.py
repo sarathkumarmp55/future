@@ -104,6 +104,11 @@ doc_events = {
     "Appraisal Cycle": {"on_update": "future.hr.performance.flow.on_cycle_update"},
     # Goals: progress from target/achieved; HRMS's auto-Completed held until closed (future/hr/goals/flow.py).
     "Goal": {"validate": "future.hr.goals.flow.on_goal_validate"},
+    # MRF: replacement, JD and TAT on Job Requisition; the Desk banner and HR buttons (future/hr/mrf/flow.py).
+    "Job Requisition": {
+        "validate": "future.hr.mrf.flow.on_validate",
+        "onload": "future.hr.mrf.flow.set_onload",
+    },
     "Version": {"before_insert": "future.hr.resignation.permissions.strip_private_changes"},
     "Program Enrollment": {
         "validate": "future.admissions.enrollment_validate",
@@ -313,6 +318,8 @@ scheduler_events = {
         "future.hr.performance.daily.run",
         # Goals: Admissions / Fee Revenue figures from approved Payment Approval Logs (future/hr/goals/sources.py).
         "future.hr.goals.daily.run",
+        # MRF: approved requisitions past their TAT due date alert HR once (future/hr/mrf/daily.py).
+        "future.hr.mrf.daily.run",
     ],
 }
 
@@ -472,6 +479,8 @@ doctype_js = {
     "Appraisal Cycle" : "public/js/appraisal_cycle.js",
     # Goals: "Refresh" and "Calculated from" on Admissions / Fee Revenue goals.
     "Goal" : "public/js/goal.js",
+    # MRF: HR Manager's Approve / Ask clarification / Reject and the TAT banner.
+    "Job Requisition" : "public/js/job_requisition.js",
     
 }
 
