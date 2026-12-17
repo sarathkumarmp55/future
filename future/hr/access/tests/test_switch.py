@@ -9,7 +9,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import nowdate
 
 from future.hr import salary_privacy
-from future.hr.access import settings, switch
+from future.hr.access import seed, settings, switch
 from future.hr.access.tests import test_scope as ts
 from future.hr.access.tests.test_permissions import _insert
 from future.mobile.connect.context import clear_settings_cache
@@ -93,6 +93,7 @@ class TestAccessSwitch(IntegrationTestCase):
 			frappe.db.count("Custom Role"),
 			frappe.db.count("Comment", {"reference_doctype": SETTINGS}),
 			frappe.db.count("Employee", {"create_user_permission": 0}),
+			frappe.db.get_single_value(SETTINGS, switch.STATE_FIELD),
 		)
 
 	def test_dry_run_changes_nothing(self):
@@ -103,13 +104,18 @@ class TestAccessSwitch(IntegrationTestCase):
 		self._as("Administrator")
 		self.assertEqual(self._state(), before)
 		self.assertEqual(self._self_perms(self.plain), self._both(self.plain_emp))
-		# the counts include our two restricted users and their four User Permissions
+		# the counts include our two restricted users and their two Employee User Permissions (the
+		# Company ones stay)
 		self.assertGreaterEqual(counts["users"], 2)
-		self.assertGreaterEqual(counts["user_permissions"], 4)
+		self.assertGreaterEqual(counts["user_permissions"], 2)
+		# the dry run lists the Employee-linked doctypes the rules do not govern (ruling F-2)
+		self.assertIsInstance(counts.pop("ungoverned_employee_doctypes"), list)
 		# applying does what the dry run counted; afterwards there is nothing left to do
 		self._as(self.hr_manager)
 		self.assertEqual(switch.switch_to_scope(dry_run=0), counts)
-		self.assertEqual(switch.switch_to_scope(dry_run=1), {"users": 0, "user_permissions": 0})
+		again = switch.switch_to_scope(dry_run=1)
+		again.pop("ungoverned_employee_doctypes")
+		self.assertEqual(again, {"users": 0, "user_permissions": 0})
 		# restore's dry run changes nothing either
 		self._as("Administrator")
 		before = self._state()
@@ -135,8 +141,12 @@ class TestAccessSwitch(IntegrationTestCase):
 		self._as(self.hr_manager)
 		switch.switch_to_scope(dry_run=0)
 		self._as("Administrator")
-		self.assertEqual(self._self_perms(self.plain), {("Employee", self.hr_emp)})
+		# ruling F-2: only the Employee User Permission goes; the Company one stays
+		self.assertEqual(
+			self._self_perms(self.plain), {("Employee", self.hr_emp), ("Company", test_seed.COMPANY)}
+		)
 		self.assertEqual(self._self_perms(self.manager), {("Company", test_seed.COMPANY)})
+		self.assertEqual(frappe.db.count("User Permission", {"user": self.manager, "allow": "Company"}), 2)
 		self.assertEqual(self._flag(self.plain_emp), 0)
 		self.assertEqual(self._flag(self.manager_emp), 0)
 		# HR users are unrestricted: theirs stay, and so does their tick
@@ -164,14 +174,16 @@ class TestAccessSwitch(IntegrationTestCase):
 		doc = frappe.get_doc("Employee", self.plain_emp)
 		doc.cell_number = "0500000000"
 		doc.save(ignore_permissions=True)
-		self.assertEqual(self._self_perms(self.plain), {("Employee", self.hr_emp)})
+		self.assertEqual(
+			self._self_perms(self.plain), {("Employee", self.hr_emp), ("Company", test_seed.COMPANY)}
+		)
 
-	def test_restore_recreates_both(self):
+	def test_restore_recreates_employee_permission(self):
 		self._enable(1)
 		self._as(self.hr_manager)
 		switch.switch_to_scope(dry_run=0)
 		self._as("Administrator")
-		self.assertEqual(self._self_perms(self.plain), set())
+		self.assertEqual(self._self_perms(self.plain), {("Company", test_seed.COMPANY)})
 		self._as(self.hr_manager)
 		switch.restore(dry_run=0)
 		self._as("Administrator")
@@ -194,7 +206,8 @@ class TestAccessSwitch(IntegrationTestCase):
 			limit=1,
 		)[0]
 		self.assertIn("Restore User Permissions", comment.content)
-		self.assertIn("not reverted", comment.content)
+		self.assertIn("reverted", comment.content)
+		self.assertNotIn("not reverted", comment.content)
 		# restore also works once the switch is off again (the way back)
 		self._as(self.hr_manager)
 		switch.switch_to_scope(dry_run=0)
@@ -227,6 +240,7 @@ class TestAccessSwitch(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_single_value(SETTINGS, switch.SCOPE_FLAG), 1)
 		after = ts._user("hireon", ["Employee"])
 		emp = ts._emp("HireOn", user_id=after)
+		# create_user_permission = 0: ERPNext makes neither
 		self.assertEqual(self._self_perms(after), set())
 		self.assertEqual(self._flag(emp), 0)
 		# the RM's team view keeps working for the new hire
@@ -302,9 +316,16 @@ class TestAccessSwitch(IntegrationTestCase):
 		# outside the switch, the same edit is refused
 		with self.assertRaises(frappe.PermissionError):
 			update_custom_docperm(employee_row, {"report": 1})
+		before = frappe.db.get_value("Custom DocPerm", employee_row, "report")
 		switch.switch_to_scope(dry_run=0)
 		self.assertEqual(frappe.db.get_value("Custom DocPerm", employee_row, "report"), 1)
 		self.assertFalse(frappe.flags.get(switch.SEEDING_FLAG))
+		# Restore's revert passes the same way (rows it added are deleted, the others put back)
+		switch.restore(dry_run=0)
+		self.assertEqual(frappe.db.get_value("Custom DocPerm", employee_row, "report"), before)
+		self.assertFalse(frappe.flags.get(switch.SEEDING_FLAG))
+		with self.assertRaises(frappe.PermissionError):
+			update_custom_docperm(employee_row, {"report": 1})
 		# the flag passes the Employee roles' rows only: another role's row stays guarded
 		frappe.flags[switch.SEEDING_FLAG] = True
 		with self.assertRaises(frappe.PermissionError):
@@ -364,3 +385,106 @@ class TestAccessSwitch(IntegrationTestCase):
 		self._as("Administrator")
 		self.assertEqual(self._scope_active(), 0)
 		self._turn_off()
+
+	# --- ruling F-3: the switch is reversible
+
+	def _state_value(self):
+		return frappe.parse_json(frappe.db.get_single_value(SETTINGS, switch.STATE_FIELD) or "null")
+
+	def _rights(self):
+		"""What the switch may change: the effective DocPerm rows of the doctypes it seeds or takes share
+		from, and the roles of the listed reports."""
+		doctypes = sorted({doctype for doctype, _right in seed.ROLE_RIGHTS} | set(seed.governed_doctypes()))
+		rights = {}
+		for doctype in doctypes:
+			table = "Custom DocPerm" if frappe.db.exists("Custom DocPerm", {"parent": doctype}) else "DocPerm"
+			rights[doctype] = sorted(
+				tuple(row.values())
+				for row in frappe.get_all(
+					table,
+					filters={"parent": doctype},
+					fields=["role", "permlevel", "if_owner", *frappe.permissions.rights],
+				)
+			)
+		for report in settings.access_settings().reports:
+			custom = frappe.db.get_value("Custom Role", {"report": report})
+			rights[f"report:{report}"] = (
+				sorted(frappe.get_all("Has Role", filters={"parent": custom}, pluck="role"))
+				if custom
+				else None
+			)
+		return rights
+
+	def test_switch_stores_state(self):
+		self._enable(1)
+		self.assertFalse(self._state_value())
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		self._as("Administrator")
+		state = self._state_value()
+		self.assertTrue({self.plain, self.manager} <= set(state["users"]))
+		self.assertNotIn(self.hr, state["users"])
+		granted = state["granted"]
+		self.assertEqual(set(granted), {"docperms", "report_roles", "share"})
+		# each seeded right is stored with the value it replaced
+		leave_ledger = [row for row in granted["docperms"] if row["doctype"] == "Leave Ledger Entry"]
+		self.assertEqual(len(leave_ledger), 1)
+		self.assertIn("report", leave_ledger[0]["previous"])
+		# a form save, stale or forged, keeps it
+		doc = frappe.get_doc(SETTINGS)
+		doc.employee_access_scope_state = None
+		doc.employee_access_scope_active = 0
+		doc.save(ignore_permissions=True)
+		self.assertEqual(self._state_value(), state)
+		self.assertEqual(frappe.db.get_single_value(SETTINGS, switch.SCOPE_FLAG), 1)
+		# a second run keeps the first run's record and adds nothing
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		self._as("Administrator")
+		self.assertEqual(self._state_value(), state)
+		# Restore clears it
+		self._as(self.hr_manager)
+		switch.restore(dry_run=0)
+		self._as("Administrator")
+		self.assertFalse(self._state_value())
+		self.assertFalse(frappe.db.get_single_value(SETTINGS, switch.SCOPE_FLAG))
+
+	def test_restore_returns_baseline_rights(self):
+		report = frappe.get_doc("Report", "Monthly Attendance Sheet")
+		self._as(self.plain)
+		self.assertFalse(report.is_permitted())  # the baseline this test relies on
+		self._as("Administrator")
+		before = self._rights()
+		self._enable(1)
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		self._as("Administrator")
+		self.assertNotEqual(self._rights(), before)
+		self._as(self.hr_manager)
+		switch.restore(dry_run=0)
+		self._as("Administrator")
+		self._enable(0)
+		frappe.clear_cache()
+		self.assertEqual(self._rights(), before)
+		# a plain employee cannot edit reports_to on their own Employee, nor run the sheet
+		self._as(self.plain)
+		doc = frappe.get_doc("Employee", self.plain_emp)
+		doc.reports_to = self.manager_emp
+		with self.assertRaises(frappe.PermissionError):
+			doc.save()
+		self.assertFalse(frappe.get_doc("Report", "Monthly Attendance Sheet").is_permitted())
+		self._as("Administrator")
+
+	def test_restore_remakes_stored_users_who_left_the_rules(self):
+		self._enable(1)
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		self._as("Administrator")
+		# the plain user becomes HR after the switch: still given back what the switch removed
+		frappe.get_doc("User", self.plain).add_roles("HR User")
+		settings.clear_cache()
+		self._as(self.hr_manager)
+		switch.restore(dry_run=0)
+		self._as("Administrator")
+		self.assertEqual(self._self_perms(self.plain), self._both(self.plain_emp))
+		self.assertEqual(self._flag(self.plain_emp), 1)

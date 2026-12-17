@@ -18,7 +18,7 @@ from future.hr import salary_privacy
 from future.hr.access import audit, permissions, reports, scope, settings
 from future.hr.access.tests import test_scope as ts
 from future.hr.access.tests.test_permissions import _insert
-from future.mobile.api.v1 import approvals, attendance, leave, payslip
+from future.mobile.api.v1 import advance, approvals, attendance, expense, leave, payslip, requests
 from future.mobile.connect import chain, ess
 from future.mobile.connect.context import clear_settings_cache
 from future.mobile.connect.fields import ensure_connect_fields
@@ -27,6 +27,8 @@ from future.mobile.tests import seed as test_seed
 from future.mobile.tests import test_connect_chain as connect_chain_tests
 from future.mobile.tests.test_approvals import _ensure_user
 from future.mobile.tests.test_connect_ess import app_header
+from future.mobile.tests.test_expense import fixture
+from future.mobile.tests.test_expense import item as expense_item
 from future.mobile.tests.test_leave import _free_week
 
 SETTINGS = "Future HR Settings"
@@ -454,6 +456,41 @@ class TestAccessApps(AccessTestMixin, IntegrationTestCase):
 		self._drop_user_permissions((EMPLOYEE_USER,))
 		self.assertEqual(endpoints(), before)
 
+	def test_expense_and_advance_flows_after_switch(self):
+		"""Ruling F-1: Future Connect's expense create (with a receipt) and advance create + withdraw keep
+		working for a restricted employee, with the default rule rows."""
+		for doctype, _field, *flags, _approver in settings.DEFAULT_RULES:
+			if doctype in ("Expense Claim", "Employee Advance"):
+				frappe.db.set_value(
+					"Employee Access Rule",
+					{"parent": SETTINGS, "ref_doctype": doctype},
+					dict(zip(settings.RULE_FLAGS, flags, strict=True)),
+				)
+		# withdrawing deletes the draft: the delete right comes from Employee Self Service (as today)
+		frappe.get_doc("User", EMPLOYEE_USER).add_roles("Employee Self Service")
+		self._enable(1)
+		self._drop_user_permissions((EMPLOYEE_USER,))
+		self.assertTrue(settings.is_restricted(EMPLOYEE_USER))
+
+		self._as(EMPLOYEE_USER)
+		claim = expense._create(self.employee, [expense_item()], "", "", [fixture("receipt.png")])
+		# the receipt is on disk: removed before the rollback (cleanups run last-in first-out)
+		self.addCleanup(self._delete_files, "Expense Claim", claim["name"])
+		self.assertEqual((claim["receipts"], claim["duplicate"]), (1, False))
+		self.assertTrue(frappe.has_permission("Expense Claim", "read", doc=claim["name"]))
+		made = advance.create("Client visit", "50.000")
+		self.assertTrue(requests.get("advance", made["name"])["can_withdraw"])
+		self.assertEqual(requests.withdraw("advance", made["name"])["name"], made["name"])
+		self._as("Administrator")
+		self.assertFalse(frappe.db.exists("Employee Advance", made["name"]))
+
+	def _delete_files(self, doctype, name):
+		frappe.set_user("Administrator")
+		for file in frappe.get_all(
+			"File", {"attached_to_doctype": doctype, "attached_to_name": name}, pluck="name"
+		):
+			frappe.delete_doc("File", file, force=1, ignore_permissions=True)
+
 	def test_desk_chain_approvers_decide_after_switch(self):
 		"""Deferred T2 item: a restricted chain approver approves Attendance Request and Compensatory Leave
 		Request from the Desk form (decide_from_desk), level by level, up to the final submit."""
@@ -514,8 +551,20 @@ class TestAccessAudit(AccessTestMixin, IntegrationTestCase):
 				"user_permissions",
 				"leave_approvers",
 				"hods",
+				"employee_search",
+				"salary_privacy_enabled",
+				"company_count",
+				"report_manager_holders",
+				"report_custom_roles",
+				"ungoverned_employee_doctypes",
+				"restricted_role_holders",
 			},
 		)
+		self.assertEqual(set(result["employee_search"]), {"search_fields", "title_field"})
+		self.assertEqual(result["company_count"], frappe.db.count("Company"))
+		self.assertEqual(set(result["report_manager_holders"]), {"count", "users"})
+		self.assertTrue(set(result["report_custom_roles"]) <= set(settings.access_settings().reports))
+		self.assertEqual(set(result["restricted_role_holders"]), set(audit.RESTRICTED_ROLES_AUDITED))
 		self.assertIn("Employee", result["custom_docperms"])
 		for rows in result["custom_docperms"].values():
 			for row in rows:
@@ -544,6 +593,38 @@ class TestAccessAudit(AccessTestMixin, IntegrationTestCase):
 		for value in frappe.get_all("Employee", pluck="date_of_birth", limit=20):
 			if value:
 				self.assertNotIn(str(value), text)
+
+	def test_ungoverned_employee_doctypes(self):
+		plain = ts._user("plain", ["Employee"])
+		self.assertTrue(settings.is_restricted(plain, ignore_switch=True))
+		# Call Log links an Employee; give the Employee role read on it
+		if not frappe.db.exists("DocType", "Call Log"):
+			self.skipTest("no Call Log")
+		frappe.permissions.setup_custom_perms("Call Log")
+		row = {"parent": "Call Log", "role": "Employee", "permlevel": 0, "if_owner": 0}
+		if not frappe.db.exists("Custom DocPerm", row):
+			frappe.permissions.add_permission("Call Log", "Employee", 0)
+		frappe.db.set_value("Custom DocPerm", frappe.db.get_value("Custom DocPerm", row), "read", 1)
+		frappe.clear_cache(doctype="Call Log")
+		# governed by its rule row: not listed
+		rule = settings.rule_for("Call Log")
+		if rule:
+			self.assertNotIn("Call Log", {row["doctype"] for row in audit.ungoverned_employee_doctypes()})
+			frappe.db.delete("Employee Access Rule", {"parent": SETTINGS, "ref_doctype": "Call Log"})
+			settings.clear_cache()
+		found = {row["doctype"]: row for row in audit.ungoverned_employee_doctypes()}
+		self.assertIn("Call Log", found)
+		self.assertIn("call_received_by", found["Call Log"]["fields"])
+		self.assertIn("Employee", found["Call Log"]["roles"])
+		# governed doctypes and Employee itself never appear
+		for doctype in (
+			"Employee",
+			"Attendance",
+			"Leave Application",
+			"Salary Slip",
+			"Employee Profile Request",
+		):
+			self.assertNotIn(doctype, found)
 
 	def test_audit_capture_system_manager_only(self):
 		hr_manager = ts._user("hrmanager", ["Employee", "HR Manager"])

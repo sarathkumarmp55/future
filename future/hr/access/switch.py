@@ -2,26 +2,31 @@
 §13 calls 5 and 6), and new hires while the switch is on.
 
 ERPNext gives every employee user an Employee and a Company User Permission (create_user_permission = 1).
-They are ANDed with the permission hooks, so while they exist a restricted user stays own-only (safe) and
-the team view cannot appear. "Switch to scope rules" removes them for restricted users, clears the tick so
-ERPNext does not make them again, and seeds the role rights the rules rely on (seed.grant_access, ruling
-PF-1). "Restore User Permissions" makes them again with ERPNext's helper; it does not revert the seeding
-(the hooks keep the rights own-only while the switch is on). Neither ever runs on migrate.
+They are ANDed with the permission hooks, so while the Employee one exists a restricted user stays own-only
+(safe) and the team view cannot appear. "Switch to scope rules" removes the Employee one for restricted users
+(the Company one stays: it narrows nothing the team view needs, ruling F-2), clears the tick so ERPNext does
+not make them again, and seeds the role rights the rules rely on (seed.grant_access, ruling PF-1). It stores
+what it changed in Future HR Settings' employee_access_scope_state: the switched users and grant_access's
+undo record with the values it replaced. "Restore User Permissions" makes the Employee User Permission again
+with ERPNext's helper for those users and the users the rules restrict now, and reverts exactly the stored
+rights (ruling F-3), so Restore and then off is today's site. Neither ever runs on migrate.
 
 Turning Employee Access off is refused while the switch is in effect (employee_access_scope_active): the
 users have no self User Permissions then, so off without Restore would open more than today.
 
 Notes: new hires made while the switch was on keep create_user_permission = 0 after it is turned off; Restore
-ticks it again only for users the rules restrict, so hires holding an unrestricted role (HR) stay at 0.
-Restore's count looks for the user's own Employee User Permission row only. A user holding one for an ancestor
-in the reports_to tree (Employee is a nested set) already covers their own employee as a descendant, so
-add_user_permission skips it and the count can be one more than what is made."""
+ticks it again only for users the rules restrict or the switch touched, so other hires holding an
+unrestricted role (HR) stay at 0. Restore's count looks for the user's own Employee User Permission row only.
+A user holding one for an ancestor in the reports_to tree (Employee is a nested set) already covers their own
+employee as a descendant, so add_user_permission skips it and the count can be one more than what is made."""
+
+import json
 
 import frappe
 from frappe import _
 from frappe.permissions import add_user_permission
 
-from future.hr.access import seed
+from future.hr.access import audit, seed
 from future.hr.access.settings import SETTINGS, access_settings, is_restricted
 
 SWITCH_ROLES = ("HR Manager", "System Manager")
@@ -29,8 +34,12 @@ SWITCH_ROLES = ("HR Manager", "System Manager")
 SEEDING_FLAG = "employee_access_seeding"
 # Future HR Settings: set by the switch, cleared by Restore; Employee Access cannot be turned off while set
 SCOPE_FLAG = "employee_access_scope_active"
+# Future HR Settings (hidden): {"granted": seed.grant_access's undo record, "users": [switched users]}
+STATE_FIELD = "employee_access_scope_state"
 # the User Permissions ERPNext's Employee.update_user_permissions makes (add_user_permission defaults)
 ERPNEXT_SHAPE = {"is_default": 0, "apply_to_all_doctypes": 1, "hide_descendants": 0}
+# the one the switch removes and Restore makes again (the Company one is left alone)
+SELF_PERMISSION = "Employee"
 
 
 def before_employee_insert(doc, method=None):
@@ -43,21 +52,23 @@ def before_employee_insert(doc, method=None):
 
 @frappe.whitelist(methods=["POST"])
 def switch_to_scope(dry_run: int = 1) -> dict:
-	"""Remove restricted users' self User Permissions, untick create_user_permission on their Employees and
-	seed the role rights. dry_run=1 only counts. Returns {"users": n, "user_permissions": m}."""
+	"""Remove restricted users' Employee User Permissions, untick create_user_permission on their Employees,
+	seed the role rights and store what changed. dry_run=1 only counts, and lists the Employee-linked
+	doctypes the rules do not govern. Returns {"users": n, "user_permissions": m}."""
 	_check_caller()
 	if not access_settings().enabled:
 		frappe.throw(_("Turn on Employee Access before switching to the scope rules."))
 	employees = [emp for emp in _employees() if emp.create_user_permission or emp.self_perms]
 	counts = _counts(employees, "self_perms")
 	if frappe.utils.cint(dry_run):
-		return counts
+		return {**counts, "ungoverned_employee_doctypes": audit.ungoverned_employee_doctypes()}
 	for emp in employees:
 		for name in emp.self_perms.values():
 			frappe.delete_doc("User Permission", name, force=True, ignore_permissions=True)
 		# no save: Employee.on_update would run ERPNext's update_user_permissions again
 		frappe.db.set_value("Employee", emp.name, "create_user_permission", 0, update_modified=False)
-	granted = _grant_access()
+	granted = _as_seeding(seed.grant_access)
+	_store_state(granted.undo, {emp.user_id for emp in employees})
 	# Employee Access cannot be turned off until Restore (FutureHRSettings.validate_access_switch_off)
 	frappe.db.set_single_value(SETTINGS, SCOPE_FLAG, 1)
 	_record(
@@ -75,42 +86,61 @@ def switch_to_scope(dry_run: int = 1) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def restore(dry_run: int = 1) -> dict:
-	"""Tick create_user_permission again on restricted users' Employees and make their Employee and Company
-	User Permissions with ERPNext's helper. Works with the switch on or off (it is the way back). dry_run=1
-	only counts. Returns {"users": n, "user_permissions": m}."""
+	"""Tick create_user_permission again and make the Employee User Permission with ERPNext's helper for the
+	users the switch touched and the users the rules restrict, revert the rights the switch seeded, and clear
+	the stored state and the flag. Works with the switch on or off (it is the way back). dry_run=1 only
+	counts. Returns {"users": n, "user_permissions": m}."""
 	_check_caller()
-	employees = [emp for emp in _employees() if not emp.create_user_permission or emp.missing]
+	state = _state()
+	employees = [
+		emp for emp in _employees(state.get("users")) if not emp.create_user_permission or emp.missing
+	]
 	counts = _counts(employees, "missing")
 	if frappe.utils.cint(dry_run):
 		return counts
 	for emp in employees:
 		frappe.db.set_value("Employee", emp.name, "create_user_permission", 1, update_modified=False)
-		# the calls Employee.update_user_permissions makes; each skips one that exists
-		add_user_permission("Employee", emp.name, emp.user_id, ignore_permissions=True)
-		add_user_permission("Company", emp.company, emp.user_id, ignore_permissions=True)
+		# the call Employee.update_user_permissions makes; it skips one that exists
+		add_user_permission(SELF_PERMISSION, emp.name, emp.user_id, ignore_permissions=True)
+	reverted = _as_seeding(seed.revert_access, state.get("granted"))
 	# always, even with nothing to make: the flag must never stay stuck on
+	frappe.db.set_single_value(SETTINGS, STATE_FIELD, None)
 	frappe.db.set_single_value(SETTINGS, SCOPE_FLAG, 0)
 	_record(
 		_("Restore User Permissions"),
 		counts,
 		_("User Permissions made"),
-		[
-			_(
-				"The role rights seeded by Switch to scope rules (Employee: {0}, report roles, share removal)"
-				" are not reverted; the rules keep them own-only while Employee Access is on."
-			).format(", ".join(f"{doctype} {right}" for doctype, right in seed.ROLE_RIGHTS))
-		],
+		[_("Rights the switch seeded, reverted: {0}").format(", ".join(reverted) or _("none"))],
 	)
 	return counts
+
+
+def _state() -> dict:
+	"""The stored state, read from the database (the field is never trusted from a form)."""
+	value = frappe.db.get_single_value(SETTINGS, STATE_FIELD)
+	state = frappe.parse_json(value) if value else None
+	return state if isinstance(state, dict) else {}
+
+
+def _store_state(undo: dict, users: set[str]) -> None:
+	"""Add this run's undo records and users to the stored state (a second run before Restore adds to the
+	first one's)."""
+	state = _state()
+	granted = state.get("granted") or {}
+	for key, items in undo.items():
+		granted[key] = [*(granted.get(key) or []), *items]
+	state["granted"] = granted
+	state["users"] = sorted(set(state.get("users") or []) | users)
+	frappe.db.set_single_value(SETTINGS, STATE_FIELD, json.dumps(state, sort_keys=True))
 
 
 def _check_caller() -> None:
 	frappe.only_for(SWITCH_ROLES)
 
 
-def _employees() -> list[frappe._dict]:
-	"""Restricted users' Employees with their ERPNext-made User Permissions: self_perms {(allow, value): name}
-	and missing [(allow, value)]."""
+def _employees(extra_users=None) -> list[frappe._dict]:
+	"""The Employees of the users the rules restrict (and of extra_users) with their Employee User
+	Permission: self_perms {(allow, value): name} and missing [(allow, value)]."""
 	rows = frappe.get_all(
 		"Employee",
 		filters={"user_id": ("is", "set")},
@@ -118,26 +148,23 @@ def _employees() -> list[frappe._dict]:
 		order_by="name",
 	)
 	users = {row.user_id for row in rows}
-	restricted = {user for user in users if is_restricted(user, ignore_switch=True)}
+	selected = {user for user in users if is_restricted(user, ignore_switch=True)}
+	selected |= users & set(extra_users or ())
 	perms = {}
 	for perm in frappe.get_all(
 		"User Permission",
-		filters={
-			"user": ("in", restricted or [""]),
-			"allow": ("in", ("Employee", "Company")),
-			**ERPNEXT_SHAPE,
-		},
+		filters={"user": ("in", selected or [""]), "allow": SELF_PERMISSION, **ERPNEXT_SHAPE},
 		fields=["name", "user", "allow", "for_value", "applicable_for"],
 	):
 		if not perm.applicable_for:
 			perms[(perm.user, perm.allow, perm.for_value)] = perm.name
 	employees = []
 	for row in rows:
-		if row.user_id not in restricted:
+		if row.user_id not in selected:
 			continue
-		keys = (("Employee", row.name), ("Company", row.company))
-		row.self_perms = {key: perms[(row.user_id, *key)] for key in keys if (row.user_id, *key) in perms}
-		row.missing = [key for key in keys if (row.user_id, *key) not in perms]
+		key = (SELF_PERMISSION, row.name)
+		row.self_perms = {key: perms[(row.user_id, *key)]} if (row.user_id, *key) in perms else {}
+		row.missing = [] if row.self_perms else [key]
 		employees.append(row)
 	return employees
 
@@ -148,14 +175,15 @@ def _counts(employees: list[frappe._dict], field: str) -> dict:
 	return {"users": len({emp.user_id for emp in employees}), "user_permissions": len(perms)}
 
 
-def _grant_access() -> frappe._dict:
-	"""seed.grant_access as a system action: the caller is HR Manager / System Manager (checked above), and
-	Salary Privacy lets these Custom DocPerm edits through without a custodian (ruling T3-c)."""
+def _as_seeding(call, *args):
+	"""seed.grant_access / revert_access as a system action: the caller is HR Manager / System Manager
+	(checked here too), and Salary Privacy lets these Custom DocPerm edits through without a custodian
+	(ruling T3-c)."""
 	frappe.only_for(SWITCH_ROLES)
 	previous = frappe.flags.get(SEEDING_FLAG)
 	frappe.flags[SEEDING_FLAG] = True
 	try:
-		return seed.grant_access()
+		return call(*args)
 	finally:
 		frappe.flags[SEEDING_FLAG] = previous
 

@@ -175,17 +175,38 @@ class TestAccessScope(IntegrationTestCase):
 
 		after_migrate()
 		counts = {child: frappe.db.count(child, {"parent": SETTINGS}) for child, _field in TABLES}
+		linked = settings._employee_linked_rules()
 		self.assertEqual(
-			counts["Employee Access Rule"], len(settings.DEFAULT_RULES) + len(settings.HANDLED_ELSEWHERE)
+			counts["Employee Access Rule"],
+			len(settings.DEFAULT_RULES) + len(linked) + len(settings.HANDLED_ELSEWHERE),
 		)
 		self.assertEqual(counts["Employee Access Report"], len(settings.DEFAULT_REPORTS))
-		self.assertEqual(counts["Employee Access Role"], len(settings.DEFAULT_UNRESTRICTED_ROLES))
+		roles = [role for role in settings.DEFAULT_UNRESTRICTED_ROLES if frappe.db.exists("Role", role)]
+		self.assertEqual(counts["Employee Access Role"], len(roles))
+		# ruling F-4: Accounts pay claims and advances
+		self.assertTrue({"Accounts User", "Accounts Manager"} <= set(settings.DEFAULT_UNRESTRICTED_ROLES))
 
 		conf = settings.access_settings()
 		self.assertFalse(conf.enabled)
 		leave = settings.rule_for("Leave Application")
 		self.assertEqual((leave.approver_field, leave.own_create, leave.team_read), ("leave_approver", 1, 1))
 		self.assertEqual(settings.rule_for("Expense Claim").approver_field, "expense_approver")
+		# ruling F-1: the app's expense and advance create / withdraw keep working
+		for doctype in ("Expense Claim", "Employee Advance"):
+			rule = settings.rule_for(doctype)
+			self.assertEqual((rule.own_create, rule.own_write, rule.team_read), (1, 1, 0), doctype)
+		# ruling F-2: the Employee-linked doctypes the employees use
+		grievance = settings.rule_for("Employee Grievance")
+		self.assertEqual(
+			(grievance.employee_field, grievance.own_create, grievance.team_read), ("raised_by", 1, 0)
+		)
+		timesheet = settings.rule_for("Timesheet")
+		self.assertEqual(
+			(timesheet.employee_field, timesheet.own_create, timesheet.own_write, timesheet.team_read),
+			("employee", 1, 1, 1),
+		)
+		if frappe.db.exists("DocType", "Call Log"):
+			self.assertEqual(settings.rule_for("Call Log").employee_field, "call_received_by")
 		self.assertEqual(settings.rule_for("Attendance Request").approver_field, "custom_current_approver")
 		self.assertEqual(settings.rule_for("Employee").employee_field, "name")
 		for handled in ("Salary Slip", "Performance Appraisal", "Goal", "Goal Update", "Goal Assignment"):
@@ -212,6 +233,35 @@ class TestAccessScope(IntegrationTestCase):
 		)
 		self.assertEqual(frappe.db.get_value("Employee Access Rule", row, "team_read"), 0)
 		self.assertEqual(frappe.db.get_single_value(SETTINGS, "employee_self_edit_fields"), "cell_number")
+
+	def test_ensure_default_rules_adds_missing_linked_rows_once(self):
+		frappe.db.delete("Employee Access Rule", {"parent": SETTINGS, "parenttype": SETTINGS})
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
+		# an empty table is seed_defaults' to fill
+		settings.ensure_default_rules()
+		self.assertFalse(frappe.db.count("Employee Access Rule", {"parent": SETTINGS}))
+		settings.seed_defaults()
+		linked = {row["ref_doctype"] for row in settings._employee_linked_rules()}
+		self.assertTrue({"Employee Grievance", "Timesheet"} <= linked)
+		# a table seeded before these rows were defaults, with one of them edited by HR
+		frappe.db.delete(
+			"Employee Access Rule", {"parent": SETTINGS, "ref_doctype": ("in", list(linked - {"Timesheet"}))}
+		)
+		timesheet = frappe.db.get_value(
+			"Employee Access Rule", {"parent": SETTINGS, "ref_doctype": "Timesheet"}
+		)
+		frappe.db.set_value("Employee Access Rule", timesheet, "team_read", 0)
+		before = frappe.db.count("Employee Access Rule", {"parent": SETTINGS})
+		settings.ensure_default_rules()
+		after = frappe.db.count("Employee Access Rule", {"parent": SETTINGS})
+		self.assertEqual(after, before + len(linked) - 1)
+		self.assertEqual(frappe.db.get_value("Employee Access Rule", timesheet, "team_read"), 0)
+		self.assertEqual(settings.rule_for("Employee Grievance").employee_field, "raised_by")
+		idx = frappe.get_all("Employee Access Rule", {"parent": SETTINGS}, pluck="idx")
+		self.assertEqual(len(idx), len(set(idx)))
+		# idempotent
+		settings.ensure_default_rules()
+		self.assertEqual(frappe.db.count("Employee Access Rule", {"parent": SETTINGS}), after)
 
 	def test_seed_blanks_missing_approver_field(self):
 		frappe.db.delete("Employee Access Rule", {"parent": SETTINGS, "parenttype": SETTINGS})

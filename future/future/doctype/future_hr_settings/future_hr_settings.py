@@ -16,6 +16,7 @@ class FutureHRSettings(Document):
 		self.validate_access_rules()
 		self.validate_profile_field_lists()
 		self.validate_access_switch_off()
+		self.keep_access_switch_state()
 
 	def validate_consultant_group(self):
 		"""Employee Group is a Select: any other value would match nobody, empty the fee run and block MCO."""
@@ -94,6 +95,12 @@ class FutureHRSettings(Document):
 		# the DB value: the flag is read-only, never trusted from the submitted form
 		if frappe.utils.cint(frappe.db.get_single_value(self.doctype, "employee_access_scope_active")):
 			frappe.throw(_("Press 'Restore User Permissions' before turning Employee Access off."))
+
+	def keep_access_switch_state(self):
+		"""The scope flag and state belong to Switch to scope rules / Restore (future.hr.access.switch): a form
+		save, stale or forged, keeps the stored values."""
+		for fieldname in ("employee_access_scope_active", "employee_access_scope_state"):
+			self.set(fieldname, frappe.db.get_single_value(self.doctype, fieldname))
 
 	def validate_employee_id_series(self):
 		groups = set()

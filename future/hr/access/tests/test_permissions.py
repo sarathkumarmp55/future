@@ -254,7 +254,14 @@ class TestAccessPermissions(IntegrationTestCase):
 		frappe.db.set_single_value("HR Settings", "allow_employee_checkin_from_mobile_app", 0)
 		self.assertFalse(self._can("Employee Checkin", own, "create", self.plain))
 		frappe.db.set_single_value("HR Settings", "allow_employee_checkin_from_mobile_app", 1)
-		self.assertTrue(self._can("Employee Checkin", own, "create", self.plain))
+		# read once per request: still off until the request cache is cleared
+		self.assertFalse(permissions.has_permission(own, "create", user=self.plain))
+		settings.clear_cache()
+		with patch.object(frappe.db, "get_single_value", wraps=frappe.db.get_single_value) as read:
+			self.assertTrue(self._can("Employee Checkin", own, "create", self.plain))
+			self.assertTrue(permissions.has_permission(own, "create", user=self.plain))
+		punching = [c for c in read.call_args_list if "allow_employee_checkin_from_mobile_app" in c.args]
+		self.assertEqual(len(punching), 1)
 		# never for a team member, whatever the setting
 		self.assertFalse(self._can("Employee Checkin", team, "create", self.manager))
 

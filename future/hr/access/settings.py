@@ -11,7 +11,8 @@ CACHE_KEY = "employee_access_settings"
 SCOPE_CACHE_KEY = "employee_access_scope"
 NEVER_RESTRICTED = ("Administrator", "Guest")
 
-DEFAULT_UNRESTRICTED_ROLES = ("System Manager", "HR Manager", "HR User")
+# ruling F-4: Accounts pay expense claims and advances (seeded only where the role exists)
+DEFAULT_UNRESTRICTED_ROLES = ("System Manager", "HR Manager", "HR User", "Accounts User", "Accounts Manager")
 
 # its employee comes from Employee.holiday_list / assignments, not a field on the list
 DERIVED_EMPLOYEE_DOCTYPE = "Holiday List"
@@ -27,14 +28,24 @@ DEFAULT_RULES = (
 	("Shift Request", "employee", 1, 1, 0, 0, 1, "approver"),
 	("Leave Application", "employee", 1, 1, 0, 0, 1, "leave_approver"),
 	("Holiday List", "", 0, 0, 0, 0, 1, ""),
-	("Expense Claim", "employee", 0, 0, 0, 0, 0, "expense_approver"),
-	("Employee Advance", "employee", 0, 0, 0, 0, 0, "expense_approver"),
+	# ruling F-1: today's rights; Future Connect's expense and advance create and withdraw need them
+	("Expense Claim", "employee", 1, 1, 0, 0, 0, "expense_approver"),
+	("Employee Advance", "employee", 1, 1, 0, 0, 0, "expense_approver"),
 	("Salary Structure Assignment", "employee", 0, 0, 0, 0, 0, ""),
 	("Employee Tax Exemption Declaration", "employee", 1, 1, 1, 0, 0, ""),
 	("Employee Tax Exemption Proof Submission", "employee", 1, 1, 1, 0, 0, ""),
 	("Appraisal", "employee", 0, 0, 0, 0, 0, ""),
 )
-# governed by their own module hooks (Salary Slip isolation, Performance, Goals, Resignation, Tenure, Referral)
+# ruling F-2: Employee-linked doctypes outside the HRMS app (or with another employee field) that the
+# employees use; seeded only where the doctype has the field as a Link to Employee, and added to a table
+# seeded before them by ensure_default_rules (after_migrate)
+EMPLOYEE_LINKED_RULES = (
+	("Employee Grievance", "raised_by", 1, 1, 0, 0, 0, ""),
+	("Timesheet", "employee", 1, 1, 0, 0, 1, ""),
+	("Call Log", "call_received_by", 0, 0, 0, 0, 0, ""),
+)
+# governed by their own module hooks (Salary Slip isolation, Performance, Goals, Resignation, Tenure,
+# Referral)
 HANDLED_ELSEWHERE = (
 	"Salary Slip",
 	"Performance Appraisal",
@@ -162,22 +173,16 @@ def seed_defaults() -> None:
 	"""after_migrate: fill each Employee Access table and text field with the defaults, only while it is
 	empty (HR's edits are never overwritten). Rows naming a DocType or Report the site lacks are skipped,
 	and an employee or approver field the DocType lacks is left blank. Doctypes and reports added to the
-	defaults after the first seed are not seeded automatically (HR adds them). Seeds settings only: no DocPerm, Report role or User Permission changes here."""
+	defaults after the first seed are not seeded automatically (HR adds them), except the
+	EMPLOYEE_LINKED_RULES rows (ensure_default_rules). Seeds settings only: no DocPerm, Report role or
+	User Permission changes here."""
 	seeded = _seed_table(
 		"Employee Access Role",
 		"access_unrestricted_roles",
 		[{"role": role} for role in DEFAULT_UNRESTRICTED_ROLES if frappe.db.exists("Role", role)],
 	)
-	rules = [
-		{
-			"ref_doctype": doctype,
-			"employee_field": field,
-			**dict(zip(RULE_FLAGS, flags, strict=True)),
-			"approver_field": approver,
-			"handled_elsewhere": 0,
-		}
-		for doctype, field, *flags, approver in DEFAULT_RULES
-	]
+	rules = [_rule(doctype, field, flags, approver) for doctype, field, *flags, approver in DEFAULT_RULES]
+	rules += _employee_linked_rules()
 	rules += [
 		{"ref_doctype": doctype, "employee_field": "employee", "handled_elsewhere": 1}
 		for doctype in HANDLED_ELSEWHERE
@@ -207,6 +212,45 @@ def seed_defaults() -> None:
 			seeded = True
 	if seeded:
 		clear_cache()
+
+
+def _rule(doctype: str, field: str, flags, approver: str) -> dict:
+	return {
+		"ref_doctype": doctype,
+		"employee_field": field,
+		**dict(zip(RULE_FLAGS, flags, strict=True)),
+		"approver_field": approver,
+		"handled_elsewhere": 0,
+	}
+
+
+def _employee_linked_rules() -> list[dict]:
+	"""The EMPLOYEE_LINKED_RULES rows whose doctype exists with the field as a Link to Employee."""
+	rows = []
+	for doctype, field, *flags, approver in EMPLOYEE_LINKED_RULES:
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		df = frappe.get_meta(doctype).get_field(field)
+		if df and df.fieldtype == "Link" and df.options == "Employee":
+			rows.append(_rule(doctype, field, flags, approver))
+	return rows
+
+
+def ensure_default_rules() -> None:
+	"""after_migrate, idempotent: add the EMPLOYEE_LINKED_RULES rows to a rule table that lacks them (a
+	table seeded before they were defaults). A doctype already in the table, edited or not, is left as
+	it is; an empty table is seed_defaults' to fill."""
+	filters = {"parent": SETTINGS, "parenttype": SETTINGS, "parentfield": "access_rules"}
+	present = set(frappe.get_all("Employee Access Rule", filters=filters, pluck="ref_doctype"))
+	if not present:
+		return
+	missing = [row for row in _employee_linked_rules() if row["ref_doctype"] not in present]
+	if not missing:
+		return
+	last = max(frappe.get_all("Employee Access Rule", filters=filters, pluck="idx") or [0])
+	for idx, row in enumerate(missing, start=last + 1):
+		frappe.get_doc({"doctype": "Employee Access Rule", **filters, "idx": idx, **row}).db_insert()
+	clear_cache()
 
 
 def missing_rule_fields(row) -> list[str]:

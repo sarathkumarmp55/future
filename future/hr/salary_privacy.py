@@ -305,15 +305,17 @@ def on_trash(doc, method=None):
 		return
 	doctype = doc.doctype
 	if (doctype == "Role" and doc.name == settings.viewer_role) \
-			or (doctype == "Custom DocPerm" and doc.parent in _permission_guarded(settings)) \
+			or (doctype == "Custom DocPerm" and doc.parent in _permission_guarded(settings)
+				and not _access_seeding(doc)) \
 			or doctype in settings.locked:
 		_require_custodian(_("delete a {0}").format(doctype), doc)
 
 
 def _access_seeding(doc):
-	"""Employee Access's "Switch to scope rules" (future.hr.access.switch, HR Manager / System Manager only)
-	seeds the employee roles' rights as a system action while it sets the flag. Only its own edits pass:
-	rows of the employee roles, and the unchanged copies of the standard rows setup_custom_perms makes."""
+	"""Employee Access's "Switch to scope rules" and "Restore User Permissions" (future.hr.access.switch, HR
+	Manager / System Manager only) seed and revert the employee roles' rights as a system action while they
+	set the flag. Only their own edits pass: rows of the employee roles (edited, or deleted by Restore), and
+	the unchanged copies of the standard rows setup_custom_perms makes."""
 	from future.hr.access.seed import SHARE_ROLES
 	from future.hr.access.switch import SEEDING_FLAG
 

@@ -1,6 +1,8 @@
 """Employee Access: the Employee self-edit fields (validate_employee_edit) and the Employee Profile Request
 (future.hr.access.profile): request, HR approval / rejection, notifications and who sees a request."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
@@ -286,3 +288,27 @@ class TestEmployeeProfile(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		self.assertEqual(frappe.db.get_value(REQUEST, name, "status"), "Pending")
 		self.assertNotEqual(frappe.db.get_value("Employee", self.plain_emp, REQUESTABLE), "New Bank")
+
+	def test_system_manager_can_decide(self):
+		self._enable(1)
+		name = self._request("System Bank")
+		sysman = ts._user("sysman", ["System Manager"])
+		self._as(sysman)
+		profile.decide(name, "Approve")
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value(REQUEST, name, "status"), "Approved")
+		self.assertEqual(frappe.db.get_value("Employee", self.plain_emp, REQUESTABLE), "System Bank")
+
+	def test_request_change_rate_limited(self):
+		self._enable(1)
+		self.addCleanup(frappe.cache.delete_keys, "rl:future.hr.access.profile.request_change")
+		frappe.cache.delete_keys("rl:future.hr.access.profile.request_change")
+		request = frappe._dict(method="POST")
+		with patch("frappe.request", request):
+			self._as(self.plain)
+			for _call in range(profile.REQUEST_CHANGE_LIMIT):
+				# refused by its own checks, but counted
+				with self.assertRaisesRegex(frappe.ValidationError, "Pick at least one field"):
+					profile.request_change(self.plain_emp, [])
+			with self.assertRaises(frappe.RateLimitExceededError):
+				profile.request_change(self.plain_emp, [])

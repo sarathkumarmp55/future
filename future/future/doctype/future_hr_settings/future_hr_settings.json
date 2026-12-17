@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",
@@ -302,12 +302,21 @@
    "description": "Set by Switch to scope rules, cleared by Restore User Permissions. While set, Employee Access cannot be turned off."
   },
   {
+   "fieldname": "employee_access_scope_state",
+   "fieldtype": "JSON",
+   "label": "Scope Rules State",
+   "reqd": 0,
+   "hidden": 1,
+   "read_only": 1,
+   "description": "Set by Switch to scope rules: the users it switched and the role rights it changed, with the values they replaced. Restore User Permissions reverts them and clears this."
+  },
+  {
    "fieldname": "access_unrestricted_roles",
    "fieldtype": "Table",
    "options": "Employee Access Role",
    "label": "Unrestricted Roles",
    "reqd": 0,
-   "description": "Holders of these roles are never narrowed. If this table is empty, System Manager, HR Manager and HR User stay unrestricted."
+   "description": "Holders of these roles are never narrowed. If this table is empty, System Manager, HR Manager, HR User, Accounts User and Accounts Manager stay unrestricted."
   },
   {
    "fieldname": "access_rules",
@@ -403,6 +412,7 @@
   "section_employee_access",
   "employee_access_enabled",
   "employee_access_scope_active",
+  "employee_access_scope_state",
   "access_unrestricted_roles",
   "access_rules",
   "access_reports",

@@ -198,5 +198,15 @@ def has_permission(doc, ptype: str | None = None, user: str | None = None, debug
 	if not flag or not target.rule.get(flag) or value not in scope.own_employees(user):
 		return False
 	if doc.doctype == CHECKIN and ptype == "create":
-		return bool(frappe.db.get_single_value("HR Settings", "allow_employee_checkin_from_mobile_app"))
+		return mobile_punching()
 	return True
+
+
+def mobile_punching() -> bool:
+	"""HR Settings' allow_employee_checkin_from_mobile_app, read once per request."""
+	cache = scope.request_cache()
+	if "mobile_punching" not in cache:
+		cache["mobile_punching"] = bool(
+			frappe.db.get_single_value("HR Settings", "allow_employee_checkin_from_mobile_app")
+		)
+	return cache["mobile_punching"]

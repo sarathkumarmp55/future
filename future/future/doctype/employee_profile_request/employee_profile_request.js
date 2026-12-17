@@ -2,7 +2,7 @@
 frappe.ui.form.on("Employee Profile Request", {
     refresh(frm) {
         if (frm.is_new() || frm.doc.status !== "Pending") return;
-        if (!frappe.user.has_role("HR Manager") && !frappe.user.has_role("HR User")) return;
+        if (!frappe.user.has_role(["HR Manager", "HR User", "System Manager"])) return;
         for (const [decision, label] of [
             ["Approve", __("Approve")],
             ["Reject", __("Reject")],

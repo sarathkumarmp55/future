@@ -85,9 +85,11 @@ def after_migrate():
 
 	performance_after_migrate()
 	# Employee Access: the settings tables and field lists, only while empty (no permissions seeded here).
+	from future.hr.access.settings import ensure_default_rules
 	from future.hr.access.settings import seed_defaults as seed_employee_access
 
 	seed_employee_access()
+	ensure_default_rules()
 	# Lead "Created By": customizations sync after patches, so the patch can find no column on the
 	# migrate that adds it; fill blanks here too (cheap, only touches empty values).
 	from future.patches.lead_created_by_backfill import execute as backfill_lead_created_by

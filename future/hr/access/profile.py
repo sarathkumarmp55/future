@@ -6,15 +6,17 @@
   install, migrate, patches, imports) are not affected.
 - request_change: the "Request Change" button on the employee's own form makes an Employee Profile
   Request (Pending) for fields outside the self-edit list and the profile_request_blocklist, and tells HR.
-- decide: HR Manager / HR User approve or reject. Approve writes only the requested fields to Employee,
-  with permissions bypassed for that one save, so the Employee's Version records the change as the
-  approver ("via Employee Profile Request"); the employee is told either way.
+- decide: HR Manager / HR User (or System Manager) approve or reject. Approve writes only the requested
+  fields to Employee, with permissions bypassed for that one save, so the Employee's Version records the
+  change as the approver ("via Employee Profile Request"); the employee is told either way.
+- request_change is limited to REQUEST_CHANGE_LIMIT calls per user per hour.
 - Requests are visible to the employee they belong to and to HR, never to the team."""
 
 import frappe
 from frappe import _
 from frappe.core.doctype.version.version import get_diff
 from frappe.model import no_value_fields
+from frappe.rate_limiter import rate_limit
 from frappe.utils import cint, cstr, flt, get_datetime, getdate, now_datetime
 
 from future.hr.access import scope
@@ -24,6 +26,10 @@ from future.hr.resignation import notify as base
 EMPLOYEE = "Employee"
 REQUEST = "Employee Profile Request"
 HR_ROLES = base.HR_ROLES
+# decide: HR, and System Manager (who administers the settings)
+DECIDE_ROLES = (*HR_ROLES, "System Manager")
+# request_change: requests per user per hour
+REQUEST_CHANGE_LIMIT = 10
 PENDING = "Pending"
 DECISIONS = {"Approve": "Approved", "Reject": "Rejected"}
 # set by the Employee controller from other fields on every save (employee = name, the full name, the
@@ -138,6 +144,7 @@ def _uploaded_file(attachment: str | None, user: str) -> str | None:
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=REQUEST_CHANGE_LIMIT, seconds=60 * 60, user_based=True, ip_based=False)
 def request_change(
 	employee: str, changes: list[dict] | str, reason: str = "", attachment: str | None = None
 ) -> str:
@@ -215,8 +222,8 @@ def _apply(doc) -> None:
 
 @frappe.whitelist(methods=["POST"])
 def decide(name: str, decision: str, remarks: str = "") -> None:
-	"""HR Manager / HR User: Approve (apply the values) or Reject a Pending request."""
-	if not set(HR_ROLES).intersection(frappe.get_roles()):
+	"""HR Manager / HR User / System Manager: Approve (apply the values) or Reject a Pending request."""
+	if not set(DECIDE_ROLES).intersection(frappe.get_roles()):
 		raise frappe.PermissionError(_("Only HR can approve or reject a profile change request."))
 	status = DECISIONS.get(decision)
 	if not status:
