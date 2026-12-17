@@ -13,6 +13,7 @@ frappe.ui.form.on("Employee", {
         frm._id_confirmed = false;
         show_id_preview(frm);
         add_tenure_button(frm);
+        add_request_change_button(frm);
     },
 
     custom_payroll_group(frm) {
@@ -142,4 +143,85 @@ function add_tenure_button(frm) {
         },
         __("Actions"),
     );
+}
+
+// Employee Access: a restricted employee changes fields outside the self-edit list through an Employee
+// Profile Request that HR approves (future.hr.access.profile). The server offers the fields only on the
+// user's own record while they are restricted, so the button shows nowhere else.
+function add_request_change_button(frm) {
+    if (frm.is_new() || !frm.doc.user_id || frm.doc.user_id !== frappe.session.user) return;
+    const employee = frm.doc.name;
+    frappe
+        .xcall("future.hr.access.profile.requestable_fields", { employee })
+        .then((fields) => {
+            if (!fields || !fields.length || frm.doc.name !== employee) return;
+            frm.add_custom_button(__("Request Change"), () => request_change_dialog(frm, fields));
+        });
+}
+
+function request_change_dialog(frm, fields) {
+    // labels can repeat; the fieldname tells them apart
+    const counts = {};
+    fields.forEach((f) => (counts[f.label] = (counts[f.label] || 0) + 1));
+    const by_label = {};
+    fields.forEach((f) => {
+        by_label[counts[f.label] > 1 ? `${f.label} (${f.fieldname})` : f.label] = f.fieldname;
+    });
+    const d = new frappe.ui.Dialog({
+        title: __("Request Change"),
+        size: "large",
+        fields: [
+            {
+                fieldname: "changes",
+                fieldtype: "Table",
+                label: __("Changes"),
+                reqd: 1,
+                in_place_edit: true,
+                data: [{}],
+                fields: [
+                    {
+                        fieldname: "field",
+                        fieldtype: "Select",
+                        label: __("Field"),
+                        options: ["", ...Object.keys(by_label).sort()],
+                        in_list_view: 1,
+                        reqd: 1,
+                    },
+                    {
+                        fieldname: "value",
+                        fieldtype: "Data",
+                        label: __("New Value"),
+                        in_list_view: 1,
+                    },
+                ],
+            },
+            { fieldname: "reason", fieldtype: "Small Text", label: __("Reason") },
+            { fieldname: "attachment", fieldtype: "Attach", label: __("Attachment") },
+        ],
+        primary_action_label: __("Send to HR"),
+        primary_action(v) {
+            const changes = (v.changes || [])
+                .filter((row) => row.field)
+                .map((row) => ({ fieldname: by_label[row.field], value: row.value || "" }));
+            frappe
+                .call({
+                    method: "future.hr.access.profile.request_change",
+                    args: {
+                        employee: frm.doc.name,
+                        changes,
+                        reason: v.reason || "",
+                        attachment: v.attachment || "",
+                    },
+                    freeze: true,
+                })
+                .then((r) => {
+                    d.hide();
+                    frappe.show_alert({
+                        message: __("Request {0} sent to HR", [r.message]),
+                        indicator: "green",
+                    });
+                });
+        },
+    });
+    d.show();
 }

@@ -222,6 +222,8 @@ doc_events = {
             "future.mobile.utils.approvers.validate_employee_routing",
             # a Group change that changes the Employee ID goes through change_group (form popup)
             "future.hr.employee_id.validate",
+            # Employee Access: a restricted user's own record changes only in the self-edit fields
+            "future.hr.access.profile.validate_employee_edit",
         ],
         "on_update": [
             "future.mobile.utils.approvers.reroute_after_employee_change",
@@ -285,6 +287,8 @@ permission_query_conditions = {
     "Goal": "future.hr.goals.permissions.goal_query_conditions",
     "Goal Update": "future.hr.goals.permissions.update_query_conditions",
     "Goal Assignment": "future.hr.goals.permissions.assignment_query_conditions",
+    # Employee Access: a profile change request is for its employee and HR only
+    "Employee Profile Request": "future.hr.access.profile.request_query_conditions",
 }
 
 has_permission = {
@@ -310,6 +314,7 @@ has_permission = {
     "Goal": "future.hr.goals.permissions.goal_has_permission",
     "Goal Assignment": "future.hr.goals.permissions.assignment_has_permission",
     "Employee Referral": "future.hr.referral.has_permission",
+    "Employee Profile Request": "future.hr.access.profile.request_has_permission",
 }
 
 scheduler_events = {
