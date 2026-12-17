@@ -13,7 +13,8 @@ from future.hr import salary_privacy
 from future.hr.mrf.tests.utils import MrfTestCase
 from future.mobile.api.v1 import approvals
 from future.mobile.api.v1 import leave as v1_leave
-from future.mobile.connect import community, ess, home, salary
+from future.mobile.api.v1.attendance import _holidays
+from future.mobile.connect import calendar, community, ess, home, salary
 from future.mobile.connect.compoff import _leave_period
 from future.mobile.connect.context import client_app
 from future.mobile.tests import seed
@@ -177,6 +178,47 @@ class TestEssSalaryAndHome(IntegrationTestCase):
 			):
 				salary.structure()
 
+	def test_structure_previews_the_current_month_and_saves_nothing(self):
+		"""An assignment from a past fiscal year is previewed on this month; whatever HRMS msgprints while
+		previewing (as "not in a valid Payroll Period") stays out of the response; no slip is saved."""
+		hr_emp = self.seed["hr_employee"]
+		past = getdate(add_days(get_first_day(nowdate()), -3 * 366)).replace(day=1)
+		frappe.db.set_value("Employee", hr_emp, "date_of_joining", past)
+		ssa = frappe.get_doc(
+			{
+				"doctype": "Salary Structure Assignment",
+				"employee": hr_emp,
+				"salary_structure": seed.SALARY_STRUCTURE,
+				"company": seed.COMPANY,
+				"currency": frappe.db.get_value("Company", seed.COMPANY, "default_currency"),
+				"from_date": past,
+				"base": 500,
+			}
+		)
+		ssa.insert(ignore_permissions=True)
+		ssa.submit()
+		slips = frappe.db.count("Salary Slip")
+		frappe.set_user(seed.HR_USER)
+		frappe.local.message_log = [{"message": "earlier"}]
+		posted = []
+		real = salary._make_salary_slip
+
+		def preview(*args, **kwargs):
+			posted.append(getdate(kwargs["posting_date"]))
+			frappe.msgprint("Start and end dates not in a valid Payroll Period, cannot calculate Income Tax.")
+			return real(*args, **kwargs)
+
+		with patch.object(salary, "_make_salary_slip", side_effect=preview):
+			out = salary.structure()
+		self.assertEqual(posted, [getdate(get_first_day(nowdate()))])
+		self.assertEqual(frappe.local.message_log, [{"message": "earlier"}])  # the preview's are gone
+		self.assertEqual(out["from_date"], str(past))
+		self.assertEqual(out["gross"], 625)
+		frappe.local.message_log = []
+		salary.structure()  # unpatched
+		self.assertEqual(frappe.local.message_log, [])
+		self.assertEqual(frappe.db.count("Salary Slip"), slips)
+
 	def test_structure_none_without_assignment(self):
 		frappe.set_user(seed.HR_USER)
 		hr_emp = self.seed["hr_employee"]
@@ -208,24 +250,40 @@ class TestEssSalaryAndHome(IntegrationTestCase):
 		today = getdate(nowdate())
 		first, last = get_first_day(today), get_last_day(today)
 		before = ess.home()
-		taken = {
-			d
-			for d in frappe.get_all(
+		holidays = _holidays(self.fatma, first, last)
+		busy = set(
+			frappe.get_all(
 				"Attendance",
 				filters={"employee": self.fatma, "attendance_date": ("between", [first, last])},
 				pluck="attendance_date",
 			)
+		)
+		busy |= {
+			getdate(add_days(r.from_date, i))
+			for r in frappe.get_all(
+				"Leave Application",
+				filters={"employee": self.fatma, "from_date": ("<=", last), "to_date": (">=", first)},
+				fields=["from_date", "to_date"],
+			)
+			for i in range((getdate(r.to_date) - getdate(r.from_date)).days + 1)
 		}
-		free = [getdate(add_days(first, i)) for i in range((last - first).days + 1)]
-		free = [d for d in free if d not in taken][:5]
-		self.assertEqual(len(free), 5, "need five days of this month without attendance")
+		month_days = [getdate(add_days(first, i)) for i in range((last - first).days + 1)]
+		free = [d for d in month_days if d not in busy and d not in holidays]
+		holiday = next(d for d in month_days if d in holidays and d not in busy)
+		self.assertGreaterEqual(len(free), 7, "need seven free working days this month")
 		for day, status, docstatus in zip(
-			free,
+			free[:5],
 			("Present", "Half Day", "Work From Home", "Absent", "Present"),
 			(1, 1, 1, 1, 0),  # a draft does not count
 			strict=True,
 		):
 			self._attendance(day, status, docstatus)
+		# Connect's calendar rules: a regularised day is present, a holiday stays a holiday even with
+		# attendance, and an approved leave beats attendance on its day
+		self._regularisation(free[5])
+		self._attendance(holiday, "Present", 1)
+		self._attendance(free[6], "Present", 1)
+		self._leave(free[6], free[6], 1, "Approved", 1)
 
 		start, _end = _leave_period(seed.COMPANY)
 		self._leave(start, add_days(start, 1), 2, "Approved", 1)
@@ -234,8 +292,9 @@ class TestEssSalaryAndHome(IntegrationTestCase):
 		self._leave(add_days(start, -40), add_days(start, -39), 2, "Approved", 1)  # last leave year
 
 		out = ess.home()
-		self.assertEqual(out["days_present_month"] - before["days_present_month"], 2.5)
-		self.assertEqual(out["leave_taken_year"] - before["leave_taken_year"], 2)
+		self.assertEqual(out["days_present_month"], calendar.month()["summary"]["present"])
+		self.assertEqual(out["days_present_month"] - before["days_present_month"], 3.5)
+		self.assertEqual(out["leave_taken_year"] - before["leave_taken_year"], 2 + 1)
 		lwps = set(frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name"))
 		self.assertEqual(
 			out["leave_balance"],
@@ -262,6 +321,19 @@ class TestEssSalaryAndHome(IntegrationTestCase):
 				"attendance_date": day,
 				"status": status,
 				"docstatus": docstatus,
+				"company": seed.COMPANY,
+			}
+		).db_insert()
+
+	def _regularisation(self, day):
+		frappe.get_doc(
+			{
+				"doctype": "Attendance Request",
+				"employee": self.fatma,
+				"from_date": day,
+				"to_date": day,
+				"reason": "Work From Home",
+				"docstatus": 1,
 				"company": seed.COMPANY,
 			}
 		).db_insert()

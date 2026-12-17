@@ -1,8 +1,9 @@
 """Home of Future ESS (design §14): the three figures, the latest announcements and the services flags.
 
 The figures are view only, for the session employee:
-- days_present_month: this calendar month's submitted Attendance, Present and Work From Home 1 each,
-  Half Day 0.5;
+- days_present_month: this calendar month's "present" of Future Connect's attendance calendar
+  (connect.calendar.month_summary: attendance, approved regularisations, half days, with leave, holidays
+  and the employment dates taking precedence as there), so both apps agree;
 - leave_taken_year: approved, submitted Leave Application days in the current leave year (the active
   HRMS Leave Period covering today, else the calendar year, as connect.compoff); an application
   running across the year's start or end counts only its days inside it, by HRMS's own day count;
@@ -13,17 +14,16 @@ announcements are the first entries of Future Connect's published updates (conne
 in the same shape; services is connect.home.services."""
 
 import frappe
-from frappe.utils import flt, get_first_day, get_last_day, getdate, nowdate
+from frappe.utils import flt, get_first_day, getdate, nowdate
 from hrms.hr.doctype.leave_application.leave_application import get_number_of_leave_days
 
 from future.mobile.api.v1 import leave as v1_leave
-from future.mobile.connect import community
+from future.mobile.connect import calendar, community
 from future.mobile.connect import home as connect_home
 from future.mobile.connect.compoff import _leave_period
 from future.mobile.connect.context import connect_api, current_employee
 
 ANNOUNCEMENTS = 3
-PRESENT_WEIGHTS = {"Present": 1.0, "Work From Home": 1.0, "Half Day": 0.5}
 
 
 @connect_api(methods=["GET"])
@@ -41,17 +41,7 @@ def home() -> dict:
 
 
 def _days_present(employee: str, today) -> float:
-	rows = frappe.get_all(
-		"Attendance",
-		filters={
-			"employee": employee,
-			"docstatus": 1,
-			"status": ("in", list(PRESENT_WEIGHTS)),
-			"attendance_date": ("between", [get_first_day(today), get_last_day(today)]),
-		},
-		pluck="status",
-	)
-	return sum(PRESENT_WEIGHTS[status] for status in rows)
+	return flt(calendar.month_summary(employee, get_first_day(today))["present"])
 
 
 def _leave_taken(employee: str, company: str) -> float:

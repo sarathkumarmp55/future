@@ -35,9 +35,26 @@ def month(month: str | None = None) -> dict:
 	employee = current_employee()
 	today = getdate(nowdate())
 	first = _parse_month(month) if month else getdate(today.replace(day=1))
+	days, summary = _month(employee.name, first)
+	return {
+		"month": first.strftime("%Y-%m"),
+		"days": days,
+		"legend": codes.legend(),
+		"summary": summary,
+	}
+
+
+def month_summary(employee: str, first) -> dict:
+	"""The month's summary as `month` gives it (present, absent, leave, od, lop, week_off, holiday), for
+	`employee` and the month starting `first`. Future ESS's Home counts its Days Present from it, so both
+	apps show the same figure."""
+	return _month(employee, getdate(first))[1]
+
+
+def _month(name: str, first) -> tuple[list[dict], dict]:
+	"""(days, summary) of the month starting `first` for employee `name`."""
 	last = getdate(get_last_day(first))
 	settings = get_settings()
-	name = employee.name
 	emp = frappe.db.get_value("Employee", name, ["date_of_joining", "relieving_date"], as_dict=True)
 	joining = getdate(emp.date_of_joining) if emp.date_of_joining else None
 	relieving = getdate(emp.relieving_date) if emp.relieving_date else None
@@ -141,12 +158,7 @@ def month(month: str | None = None) -> dict:
 		_count(summary, code, half_code)
 		days.append({"date": day.isoformat(), "code": code, "half_code": half_code, "pending": is_pending})
 		day = getdate(add_days(day, 1))
-	return {
-		"month": first.strftime("%Y-%m"),
-		"days": days,
-		"legend": codes.legend(),
-		"summary": {k: (int(v) if v == int(v) else v) for k, v in summary.items()},
-	}
+	return days, {k: (int(v) if v == int(v) else v) for k, v in summary.items()}
 
 
 def _count(summary: dict, code: str | None, half_code: str | None) -> None:

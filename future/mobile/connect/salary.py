@@ -2,8 +2,11 @@
 
 The current structure is the employee's latest submitted Salary Structure Assignment on or before today.
 Its amounts are HRMS's own: the salary slip preview the assignment form's "Preview Salary Slip" makes
-(salary_structure.make_salary_slip with for_preview, posted on the assignment's from date, a full month
-of payment days), so every formula and condition is HRMS's and none is sent.
+(salary_structure.make_salary_slip with for_preview, a full month of payment days), so every formula and
+condition is HRMS's and none is sent. It is posted on the current month (the assignment's from date when
+that is later): most assignments start years back, where there is no Payroll Period (HRMS then leaves tax
+out and says so) and that month's Additional Salary would be folded in. Nothing HRMS says while
+previewing (msgprint) reaches the response, and no Salary Slip is saved.
 
 Salary privacy applies as it does to payslips: the assignment is read only when frappe's permission
 check (with future.hr.salary_privacy's hooks) lets the employee read it, which it does for their own
@@ -11,7 +14,7 @@ record; otherwise the payslips' 403 and message."""
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import flt, get_first_day, getdate, nowdate
 from hrms.payroll.doctype.salary_structure.salary_structure import _make_salary_slip
 
 from future.mobile.api.v1.payslip import _precision
@@ -33,13 +36,18 @@ def structure() -> dict | None:
 	ssa = frappe.get_doc(ASSIGNMENT, name)
 	if not _readable(ssa):
 		frappe.throw(_("You can only view your own payslips."), frappe.PermissionError)
-	slip = _make_salary_slip(
-		ssa.salary_structure,
-		employee=employee,
-		posting_date=ssa.from_date,
-		for_preview=1,
-		ignore_permissions=True,
-	)
+	posting_date = max(getdate(ssa.from_date), getdate(get_first_day(nowdate())))
+	messages = list(frappe.local.message_log or [])
+	try:
+		slip = _make_salary_slip(
+			ssa.salary_structure,
+			employee=employee,
+			posting_date=posting_date,
+			for_preview=1,
+			ignore_permissions=True,
+		)
+	finally:
+		frappe.local.message_log = messages
 	currency = ssa.currency or slip.currency
 	precision = _precision(currency)
 	return {
