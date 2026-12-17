@@ -35,6 +35,7 @@ QUEUE_FIELDS = (
 	"no_of_positions",
 	"posting_date",
 	"custom_expected_joining",
+	"custom_mrf_type",
 	"status",
 	"creation",
 )
@@ -65,7 +66,6 @@ class MrfKind(Kind):
 		"docstatus",
 		"department",
 		"custom_work_location",
-		"custom_mrf_type",
 		"custom_replacement_for",
 		"custom_jd",
 		"description",
@@ -106,6 +106,7 @@ class MrfKind(Kind):
 			"employee": row.requested_by,
 			"employee_name": row.requested_by_name,
 			"title": self._title(row),
+			"mrf_type": row.custom_mrf_type,
 			"from_date": date_str(row.posting_date),
 			"to_date": date_str(row.custom_expected_joining),
 			"status": self.status(row),

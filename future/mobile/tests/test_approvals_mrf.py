@@ -51,6 +51,7 @@ class TestApprovalsMrf(MrfTestCase):
 				"employee": self.hod_emp,
 				"employee_name": frappe.db.get_value("Employee", self.hod_emp, "employee_name"),
 				"title": f"{MANAGER} (2)",
+				"mrf_type": "New Position",
 				"from_date": today(),
 				"to_date": "2027-02-01",
 				"status": "Open",
