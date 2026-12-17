@@ -15,7 +15,7 @@ The hooks take `user` from their arguments: HRMS checks the approver's permissio
 is signed in."""
 
 import frappe
-from frappe.utils import sbool
+from frappe.utils import cint, sbool
 
 from future.hr.access import scope
 from future.hr.access.settings import DERIVED_EMPLOYEE_DOCTYPE, HANDLED_ELSEWHERE, is_restricted, rule_for
@@ -27,10 +27,12 @@ ALWAYS_ELSEWHERE = frozenset((*HANDLED_ELSEWHERE, "HR Policy"))
 # what the team gets; the owner also gets report / export on their own documents
 READ_PTYPES = frozenset(("read", "select", "print", "email"))
 OWN_READ_PTYPES = READ_PTYPES | {"report", "export"}
-APPROVER_PTYPES = frozenset(("read", "select", "write", "submit"))
+APPROVER_PTYPES = READ_PTYPES | {"write", "submit"}
 HRMS = "hrms"
 # Desk link-field calls that may search Employee past the own-only rule (T2-b)
 PICKER_METHODS = frozenset(("frappe.desk.search.search_link", "frappe.client.validate_link_and_fetch"))
+PICKER_SEARCH_FIELDS = frozenset(("employee_name",))
+PICKER_MAX_PAGE_LENGTH = 50
 # the rule flag that lets the owner use each right; any right not here is refused to restricted users
 OWN_FLAG = {
 	"create": "own_create",
@@ -79,13 +81,12 @@ def _empty(value) -> bool:
 
 
 def employee_picker() -> bool:
-	"""Whether this is a Desk link picker for Employee whose field ignores user permissions (e.g.
-	Lead.custom_employee_id): its search and its validation see every employee (T2-b). frappe sets
-	flags.ignore_user_permissions_for_doctype only around a custom search query; the plain search_link /
-	validate_link_and_fetch path is recognised from the request, and only in its bare form (no fields to
-	fetch, no filters, no other search field), so the picker cannot read other Employee fields."""
-	if frappe.flags.get("ignore_user_permissions_for_doctype") == EMPLOYEE:
-		return True
+	"""Whether this request is a Desk link picker for Employee whose field ignores user permissions (e.g.
+	Lead.custom_employee_id): its search and its validation see every employee (T2-b). Only the bare
+	search_link / validate_link_and_fetch call qualifies: no custom query (search_widget runs any
+	whitelisted one, T2-c), no fields to fetch, no filters, no other search field, a page of at most
+	PICKER_MAX_PAGE_LENGTH, and Employee's search fields limited to employee_name, so the picker shows only
+	ID and name and cannot be used to read or probe other Employee fields."""
 	form = getattr(frappe.local, "form_dict", None) or {}
 	if form.get("cmd") not in PICKER_METHODS or form.get("doctype") != EMPLOYEE or form.get("query"):
 		return False
@@ -94,6 +95,13 @@ def employee_picker() -> bool:
 	if not all(_empty(form.get(key)) for key in ("fields_to_fetch", "filters", "filter_fields")):
 		return False
 	if form.get("searchfield") not in (None, "", "name", "employee_name"):
+		return False
+	page_length = form.get("page_length")
+	if not 1 <= (10 if page_length in (None, "") else cint(page_length)) <= PICKER_MAX_PAGE_LENGTH:
+		return False
+	meta = frappe.get_meta(EMPLOYEE)
+	search_fields = {f.strip() for f in (meta.search_fields or "").split(",") if f.strip()}
+	if not search_fields <= PICKER_SEARCH_FIELDS:
 		return False
 	reference, fieldname = form.get("reference_doctype"), form.get("link_fieldname")
 	if not reference or not fieldname:

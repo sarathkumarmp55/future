@@ -12,7 +12,7 @@ from frappe.utils import add_days, nowdate
 from werkzeug.datastructures import Headers
 
 from future.hr import salary_privacy
-from future.hr.access import permissions, settings
+from future.hr.access import employee_search, permissions, settings
 from future.hr.access.tests import test_scope as ts
 from future.mobile.connect.context import clear_settings_cache
 from future.mobile.tests import seed
@@ -205,6 +205,12 @@ class TestAccessPermissions(IntegrationTestCase):
 		self.assertNotIn(self.leave[self.outsider], visible)  # the same employee's leave, not routed to them
 		for ptype in ("read", "write", "submit"):
 			self.assertTrue(self._can("Leave Application", queued, ptype, self.approver), ptype)
+		# the approver prints and emails the leave too, but gets no report / export rights on it
+		queued_doc = frappe.get_doc("Leave Application", queued)
+		for ptype in ("print", "email"):
+			self.assertTrue(permissions.has_permission(queued_doc, ptype, user=self.approver), ptype)
+		for ptype in ("report", "export"):
+			self.assertFalse(permissions.has_permission(queued_doc, ptype, user=self.approver), ptype)
 		for ptype in ("cancel", "delete"):
 			self.assertFalse(self._can("Leave Application", queued, ptype, self.approver), ptype)
 		self.assertFalse(self._can("Leave Application", elsewhere, "read", self.approver))
@@ -430,3 +436,166 @@ class TestAccessPermissions(IntegrationTestCase):
 		):
 			self.assertNotEqual(permissions.query_conditions(self.plain, doctype="Employee"), "")
 		frappe.set_user("Administrator")
+
+	def _picker_conditions(self, **form):
+		with self._picker_request("frappe.desk.search.search_link", txt="", **form):
+			return permissions.query_conditions(self.plain, doctype="Employee")
+
+	def test_picker_with_custom_query_stays_narrowed(self):
+		from frappe.client import get_list
+		from frappe.desk.search import search_widget
+
+		self._enable(1)
+		frappe.set_user(self.plain)
+		args = {
+			"reference_doctype": "Lead",
+			"ignore_user_permissions": 1,
+			"link_fieldname": "custom_employee_id",
+		}
+		with self._picker_request("frappe.desk.search.search_link", query="frappe.client.get_list"):
+			# search_widget runs a client-chosen whitelisted query with the ignore flag set: own-only stays
+			try:
+				rows = search_widget(
+					"Employee",
+					'["name", "date_of_birth"]',
+					query="frappe.client.get_list",
+					as_dict=True,
+					**args,
+				)
+			except (frappe.PermissionError, frappe.FrappeTypeError):
+				rows = []
+			names = {row.get("name") if isinstance(row, dict) else row[0] for row in rows or []}
+			self.assertTrue(names <= {self.plain_emp}, names)
+			# what that query would run, inside the flag search_widget sets around it
+			frappe.flags.ignore_user_permissions_for_doctype = "Employee"
+			try:
+				self.assertNotEqual(permissions.query_conditions(self.plain, doctype="Employee"), "")
+				rows = get_list("Employee", fields=["name", "date_of_birth"], limit_page_length=0)
+			finally:
+				frappe.flags.ignore_user_permissions_for_doctype = None
+		self.assertEqual({row["name"] for row in rows}, {self.plain_emp})
+		frappe.set_user("Administrator")
+
+	def test_picker_needs_short_page_and_name_only_search_fields(self):
+		self._enable(1)
+		self.assertEqual(self._picker_conditions(page_length=10), "")
+		self.assertEqual(self._picker_conditions(), "")  # search_link's own default page, 10
+		for page_length in (0, 51, 500, -1):
+			self.assertNotEqual(self._picker_conditions(page_length=page_length), "", page_length)
+		meta = frappe.get_meta("Employee")
+		with patch.object(meta, "search_fields", "employee_name, cell_number"):
+			self.assertNotEqual(self._picker_conditions(page_length=10), "")
+		with patch.object(meta, "search_fields", ""):
+			self.assertEqual(self._picker_conditions(page_length=10), "")
+
+	def _employee_query(self, filters, **kwargs):
+		return employee_search.employee_query(
+			"Employee",
+			"",
+			"name",
+			0,
+			50,
+			filters,
+			reference_doctype="Lead",
+			ignore_user_permissions=1,
+			**kwargs,
+		)
+
+	def test_employee_query_refuses_hidden_field_filters(self):
+		self._enable(1)
+		frappe.set_user(self.plain)
+		hidden = (
+			{"ctc": [">", 100]},
+			{"date_of_birth": "1990-01-01"},
+			[["Employee", "bank_ac_no", "like", "1%"]],
+			[["ctc", ">", 0]],
+			[{"cell_number": "123"}],
+			"not json",
+		)
+		for filters in hidden:
+			with self.assertRaises(frappe.PermissionError, msg=str(filters)):
+				self._employee_query(filters)
+		# the same through the search entry points, whatever doctype the search names
+		with self.assertRaises(frappe.PermissionError):
+			employee_search.search_link(
+				"Customer", "", query=employee_search.ERPNEXT_EMPLOYEE_QUERY, filters={"ctc": [">", 0]}
+			)
+		with self.assertRaises(frappe.PermissionError):
+			employee_search.search_widget(
+				"Employee", "", query=employee_search.ERPNEXT_EMPLOYEE_QUERY, filters=[["ctc", ">", 0]]
+			)
+		with self.assertRaises(frappe.PermissionError):
+			employee_search.validate_link_and_fetch(
+				"Employee", self.outsider, query=employee_search.ERPNEXT_EMPLOYEE_QUERY, filters={"ctc": 0}
+			)
+		with self.assertRaises(frappe.PermissionError):
+			employee_search.payroll_employee_query(
+				"Employee", "", "name", 0, 20, {"payroll_frequency": "Monthly"}
+			)
+		# the safe fields still search
+		self.assertIsInstance(
+			self._employee_query({"status": "Active", "company": seed.COMPANY}), list | tuple
+		)
+		self.assertIsInstance(self._employee_query([["Employee", "department", "is", "set"]]), list | tuple)
+		frappe.set_user("Administrator")
+		# the overrides are registered
+		overrides = frappe.get_hooks("override_whitelisted_methods")
+		for original, ours in (
+			(employee_search.ERPNEXT_EMPLOYEE_QUERY, "employee_query"),
+			(employee_search.PAYROLL_EMPLOYEE_QUERY, "payroll_employee_query"),
+			("frappe.desk.search.search_link", "search_link"),
+			("frappe.desk.search.search_widget", "search_widget"),
+			("frappe.client.validate_link_and_fetch", "validate_link_and_fetch"),
+		):
+			self.assertEqual(overrides[original][-1], f"future.hr.access.employee_search.{ours}")
+
+	def test_employee_query_unchanged_when_off(self):
+		from erpnext.controllers.queries import employee_query as original
+
+		filters = {"ctc": [">", -1]}
+
+		def both(user):
+			frappe.set_user(user)
+			try:
+				ours = self._employee_query(filters)
+				theirs = original(
+					"Employee",
+					"",
+					"name",
+					0,
+					50,
+					filters,
+					reference_doctype="Lead",
+					ignore_user_permissions=1,
+				)
+			finally:
+				frappe.set_user("Administrator")
+			return ours, theirs
+
+		self._enable(0)
+		# the wrappers take what the request handler passes (frappe.call with the whole form_dict)
+		handler_args = {
+			"cmd": "frappe.desk.search.search_link",
+			"doctype": "Employee",
+			"txt": "",
+			"page_length": 5,
+		}
+		self.assertTrue(frappe.call(employee_search.search_link, **handler_args))
+		with self._picker_request("frappe.client.validate_link_and_fetch"):
+			found = frappe.call(
+				employee_search.validate_link_and_fetch,
+				cmd="frappe.client.validate_link_and_fetch",
+				doctype="Employee",
+				docname=self.outsider,
+				page_length=10,
+			)
+		self.assertEqual(found.get("name"), self.outsider)
+		ours, theirs = both(self.plain)
+		self.assertEqual(list(ours), list(theirs))
+		self.assertTrue(ours)
+		# on, an unrestricted user is untouched too
+		self._enable(1)
+		frappe.get_doc("User", self.manager).add_roles("HR User")
+		ours, theirs = both(self.manager)
+		self.assertEqual(list(ours), list(theirs))
+		self.assertTrue(ours)

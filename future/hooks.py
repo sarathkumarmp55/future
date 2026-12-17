@@ -556,6 +556,15 @@ override_whitelisted_methods = {
     # authorize: frappe 16 issues the code there when it skips consent; send the app on to approve.
     "frappe.integrations.oauth2.authorize": "future.mobile.oauth.authorize",
     "frappe.integrations.oauth2.approve": "future.mobile.oauth.approve",
+    # Employee Access: restricted users' Employee searches filter only on safe fields
+    # (future.hr.access.employee_search); everyone else gets the originals unchanged.
+    "frappe.desk.search.search_link": "future.hr.access.employee_search.search_link",
+    "frappe.desk.search.search_widget": "future.hr.access.employee_search.search_widget",
+    "frappe.client.validate_link_and_fetch": "future.hr.access.employee_search.validate_link_and_fetch",
+    "erpnext.controllers.queries.employee_query": "future.hr.access.employee_search.employee_query",
+    "hrms.payroll.doctype.payroll_entry.payroll_entry.employee_query": (
+        "future.hr.access.employee_search.payroll_employee_query"
+    ),
 }
 before_request = ["future.hr.salary_privacy.before_request"]
 # Runs inside validate_auth, after cookie, OAuth bearer, token and basic auth have set the user
