@@ -15,6 +15,8 @@ from hrms.api import get_unread_notifications_count
 from future.mobile.api.v1 import approvals, leave
 from future.mobile.api.v1.bootstrap import _employee
 from future.hr.consultant import policy
+from future.hr.goals import policy as goals_policy
+from future.hr.performance import policy as hr_policy
 from future.mobile.connect import codes, community, social
 from future.mobile.connect.context import connect_api, current_employee, get_settings
 from future.mobile.connect.gate import pending_policies
@@ -57,7 +59,38 @@ def bootstrap() -> dict:
 		"approvals_pending": sum(approvals.counts().values()),
 		"pending_policies": [*pending_policies()],
 		"team_size": team.team_size(frappe.session.user),
+		"services": services(frappe.session.user),
 	}
+
+
+def services(user: str) -> dict:
+	"""Which Performance / Goals / MRF sections the app shows: each only while switched on in Future HR
+	Settings, and the team and MRF ones only for users with that scope. team_*: HR, management, or an RM
+	(reportees) or HOD (a department); team_performance also for anyone named appraiser. mrf: whoever may
+	raise one (management, the requester role, an HOD)."""
+	conf = hr_policy.settings()
+	on = {feature: bool(cint(conf.get(f"{feature}_enabled"))) for feature in hr_policy.FEATURES}
+	flags = dict.fromkeys(("performance", "team_performance", "goals", "team_goals", "mrf"), False)
+	if not any(on.values()):
+		return flags
+	departments = goals_policy.hod_departments(user)
+	team = goals_policy.unrestricted(user) or bool(departments) or bool(goals_policy.reportees(user))
+	if on["performance"]:
+		flags["performance"] = True
+		flags["team_performance"] = team or bool(
+			frappe.db.exists("Performance Appraisal", {"appraiser_user": user})
+		)
+	if on["goals"]:
+		flags["goals"] = True
+		flags["team_goals"] = team
+	if on["mrf"]:
+		requester = conf.mrf_requester_role
+		flags["mrf"] = (
+			hr_policy.is_management(user)
+			or bool(requester and requester in frappe.get_roles(user))
+			or bool(departments)
+		)
+	return flags
 
 
 def _today_punch(employee: str, today) -> dict:

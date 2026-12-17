@@ -19,14 +19,16 @@ CATEGORIES = ("Executive", "Associate Manager", "Managerial")
 DEFAULT_TAT = ("Executive", 30)
 
 
-def _rules() -> list:
+def tat_rules() -> list:
+	"""The MRF TAT rows of Future HR Settings."""
 	return list(base.settings().get("mrf_tat_rules") or [])
 
 
-def tat_for(designation: str | None) -> tuple[str, int]:
+def tat_for(designation: str | None, rows: list | None = None) -> tuple[str, int]:
 	"""(category, days) for the designation: its own row; else the blank-designation "Executive" row;
-	else the first blank-designation row; else ("Executive", 30)."""
-	rules = _rules()
+	else the first blank-designation row; else ("Executive", 30). `rows`: the TAT rows when already read
+	(a list of designations reads the settings once)."""
+	rules = tat_rules() if rows is None else rows
 	if designation:
 		row = next((r for r in rules if r.designation == designation), None)
 		if row:
