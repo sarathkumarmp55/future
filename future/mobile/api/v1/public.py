@@ -10,7 +10,8 @@ from frappe.utils import get_url
 from frappe.utils.oauth import get_oauth2_authorize_url
 
 import future.mobile
-from future.mobile.auth import DEFAULT_REDIRECT_URI, get_oauth_client_id
+from future.mobile.connect.context import client_app
+from future.mobile.auth import MOBILE_REDIRECT_URIS, get_oauth_client_id
 from future.mobile.exceptions import MobileSignInNotConfigured, SocialLoginNotAllowed
 
 # Longest login identifier accepted (User.name, email, username and mobile_no are all shorter).
@@ -41,11 +42,19 @@ def site_info() -> dict:
 		"accent_light": frappe.db.get_single_value(settings, "accent_light") or None,
 		"accent_dark": frappe.db.get_single_value(settings, "accent_dark") or None,
 		"hr_api_version": future.mobile.__version__,
-		"min_app_version": frappe.db.get_single_value(settings, "min_app_version") or DEFAULT_MIN_APP_VERSION,
+		"min_app_version": _min_app_version(),
 		"oauth_client_id": oauth_client_id,
 		"social_logins": _enabled_social_logins(),
 		"time_zone": frappe.db.get_single_value("System Settings", "time_zone") or None,
 	}
+
+
+def _min_app_version() -> str:
+	"""The oldest app version allowed to sign in: Future ESS's own setting for ESS (blank means no
+	check), else the shared one Future Connect (and its 1.0.3 and older builds) reads."""
+	if client_app() == "ess":
+		return (frappe.db.get_single_value("Future Connect Settings", "ess_min_app_version") or "").strip()
+	return frappe.db.get_single_value("HR App Settings", "min_app_version") or DEFAULT_MIN_APP_VERSION
 
 
 def _enabled_social_logins() -> list[dict]:
@@ -159,7 +168,7 @@ def social_login_url(provider: str | None = None, redirect_to: str | None = None
 	[redirect_to] must be this site's Frappe OAuth authorize URL for the mobile client: same scheme,
 	host and port as get_url(), path exactly AUTHORIZE_PATH, no userinfo or fragment, and a query of
 	only AUTHORIZE_PARAMS, each at most once, with client_id the mobile OAuth Client,
-	redirect_uri DEFAULT_REDIRECT_URI, response_type "code", code_challenge_method "S256" and a
+	redirect_uri one of MOBILE_REDIRECT_URIS (Connect's or ESS's), response_type "code", code_challenge_method "S256" and a
 	non-empty code_challenge and state. Authorize then returns the code to the app, never elsewhere
 	(no open redirect). Anything else raises SocialLoginNotAllowed (417), without saying why.
 	Rate limited per IP like account_exists (HTTP 429 beyond it)."""
@@ -207,7 +216,7 @@ def _is_mobile_authorize_url(redirect_to) -> bool:
 	return bool(
 		client_id
 		and params.get("client_id") == client_id
-		and params.get("redirect_uri") == DEFAULT_REDIRECT_URI
+		and params.get("redirect_uri") in MOBILE_REDIRECT_URIS
 		and params.get("response_type") == "code"
 		and params.get("code_challenge_method") == "S256"
 		and params.get("code_challenge")

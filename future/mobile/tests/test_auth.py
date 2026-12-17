@@ -7,6 +7,7 @@ from frappe.utils import add_to_date, now_datetime
 from future.mobile.auth import (
 	CLIENT_APP_NAME,
 	DEFAULT_REDIRECT_URI,
+	ESS_REDIRECT_URI,
 	LEGACY_REDIRECT_URIS,
 	ensure_oauth_client,
 	ensure_refresh_token_index,
@@ -111,7 +112,7 @@ class TestOAuthClient(IntegrationTestCase):
 		self.assertEqual(client.response_type, "Code")
 		self.assertEqual(client.skip_authorization, int(social_login_enabled()))
 		self.assertEqual(client.default_redirect_uri, DEFAULT_REDIRECT_URI)
-		self.assertEqual(client.redirect_uris, DEFAULT_REDIRECT_URI)
+		self.assertEqual(client.redirect_uris, f"{DEFAULT_REDIRECT_URI} {ESS_REDIRECT_URI}")
 
 	def test_ensure_oauth_client_updates_existing(self):
 		frappe.db.savepoint("updates_existing")
@@ -133,7 +134,9 @@ class TestOAuthClient(IntegrationTestCase):
 		self.assertEqual(client.grant_type, "Authorization Code")
 		self.assertEqual(client.response_type, "Code")
 		# Space-joined: Frappe's OAuth validator splits redirect_uris on get_url_delimiter() (" ").
-		self.assertEqual(client.redirect_uris, f"https://x.example/cb {DEFAULT_REDIRECT_URI}")
+		self.assertEqual(
+			client.redirect_uris, f"https://x.example/cb {DEFAULT_REDIRECT_URI} {ESS_REDIRECT_URI}"
+		)
 
 	def test_ensure_oauth_client_drops_the_legacy_redirect_uri(self):
 		"""The ported app's old scheme goes; an admin's own URI stays."""
@@ -147,7 +150,9 @@ class TestOAuthClient(IntegrationTestCase):
 		)
 		ensure_oauth_client()
 		client = frappe.get_doc("OAuth Client", self.client_id)
-		self.assertEqual(client.redirect_uris, f"https://x.example/cb {DEFAULT_REDIRECT_URI}")
+		self.assertEqual(
+			client.redirect_uris, f"https://x.example/cb {DEFAULT_REDIRECT_URI} {ESS_REDIRECT_URI}"
+		)
 		self.assertEqual(client.default_redirect_uri, "in.edfuture.hr://oauth")
 
 	def test_ensure_oauth_client_normalises_newline_joined_uris(self):
@@ -161,8 +166,29 @@ class TestOAuthClient(IntegrationTestCase):
 		ensure_oauth_client()
 		self.assertEqual(
 			frappe.db.get_value("OAuth Client", self.client_id, "redirect_uris"),
-			f"https://x.example/cb {DEFAULT_REDIRECT_URI} https://y.example/cb",
+			f"https://x.example/cb {DEFAULT_REDIRECT_URI} https://y.example/cb {ESS_REDIRECT_URI}",
 		)
+
+	def test_ensure_oauth_client_adds_ess_uri_idempotent_keeps_admin_uris(self):
+		frappe.db.savepoint("ess_uri")
+		self.addCleanup(frappe.db.rollback, save_point="ess_uri")
+		frappe.db.set_value(
+			"OAuth Client",
+			self.client_id,
+			"redirect_uris",
+			f"https://x.example/cb {DEFAULT_REDIRECT_URI}",
+		)
+		ensure_oauth_client()
+		expected = f"https://x.example/cb {DEFAULT_REDIRECT_URI} {ESS_REDIRECT_URI}"
+		client = frappe.get_doc("OAuth Client", self.client_id)
+		self.assertEqual(client.redirect_uris, expected)
+		self.assertEqual(client.default_redirect_uri, DEFAULT_REDIRECT_URI)
+		self.assertEqual(frappe.db.count("OAuth Client", {"app_name": CLIENT_APP_NAME}), 1)
+		before = client.modified
+		ensure_oauth_client()
+		client.reload()
+		self.assertEqual(client.redirect_uris, expected)
+		self.assertEqual(client.modified, before)
 
 	def test_ensure_oauth_client_idempotent(self):
 		ensure_oauth_client()

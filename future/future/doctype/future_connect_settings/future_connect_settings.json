@@ -51,7 +51,10 @@
   "section_6",
   "leave_codes",
   "show_regularisation_balance",
-  "show_comp_off_on_dashboard"
+  "show_comp_off_on_dashboard",
+  "section_ess",
+  "ess_min_app_version",
+  "ess_latest_app_version"
  ],
  "fields": [
   {
@@ -313,6 +316,23 @@
    "fieldtype": "Check",
    "label": "Show Comp-off on Dashboard",
    "default": "0"
+  },
+  {
+   "fieldname": "section_ess",
+   "fieldtype": "Section Break",
+   "label": "Future ESS App"
+  },
+  {
+   "fieldname": "ess_min_app_version",
+   "fieldtype": "Data",
+   "label": "ESS Minimum App Version",
+   "description": "Oldest Future ESS version allowed to sign in. Leave blank for no check. Future Connect uses Minimum App Version in HR App Settings instead."
+  },
+  {
+   "fieldname": "ess_latest_app_version",
+   "fieldtype": "Data",
+   "label": "ESS Latest App Version",
+   "description": "Newest Future ESS version released. Leave blank for none."
   }
  ],
  "modified": "2026-12-16 12:00:00.000000",

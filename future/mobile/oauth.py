@@ -29,7 +29,7 @@ from frappe.sessions import delete_session
 from oauthlib.oauth2 import FatalClientError, OAuth2Error
 
 from future.mobile.api.v1.auth import SignInRefused, check_sign_in_policies, log_mobile_sign_in
-from future.mobile.auth import DEFAULT_REDIRECT_URI, get_oauth_client_id
+from future.mobile.auth import DEFAULT_REDIRECT_URI, MOBILE_REDIRECT_URIS, get_oauth_client_id
 
 # Activity Log reason of the ended web session.
 SESSION_END_REASON = "Signed in to the mobile app"
@@ -84,7 +84,11 @@ def approve(*args, **kwargs):
 		if credentials.get("state"):
 			params["state"] = credentials["state"]
 		frappe.local.response["type"] = "redirect"
-		frappe.local.response["location"] = f"{DEFAULT_REDIRECT_URI}?{urlencode(params)}"
+		# Back to the app that asked; any other redirect (an admin's extra URI) falls back to Connect's.
+		redirect_uri = credentials.get("redirect_uri")
+		if redirect_uri not in MOBILE_REDIRECT_URIS:
+			redirect_uri = DEFAULT_REDIRECT_URI
+		frappe.local.response["location"] = f"{redirect_uri}?{urlencode(params)}"
 		return
 
 	result = oauth2.approve(*args, **kwargs)

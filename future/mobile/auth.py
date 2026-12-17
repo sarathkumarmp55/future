@@ -14,6 +14,9 @@ from frappe.utils import add_to_date, now_datetime
 
 CLIENT_APP_NAME = "Future Connect"
 DEFAULT_REDIRECT_URI = "in.edfuture.hr://oauth"
+ESS_REDIRECT_URI = "in.edfuture.ess://oauth"
+# The only redirects the apps use (Future Connect, Future ESS); both sign in through the one client.
+MOBILE_REDIRECT_URIS = (DEFAULT_REDIRECT_URI, ESS_REDIRECT_URI)
 # The scheme of the app this API was ported from: removed from the client, as nothing uses it here
 # and a registered custom scheme another app could claim is a code-interception risk.
 LEGACY_REDIRECT_URIS = ("com.crenya.hr://oauth",)
@@ -38,7 +41,7 @@ def ensure_oauth_client() -> str:
 	is not saved, so its `modified` stays.
 
 	The app opens Frappe's authorize page in a system browser and receives the code at
-	DEFAULT_REDIRECT_URI. `skip_authorization` hides the consent page (the app is first-party),
+	DEFAULT_REDIRECT_URI (Future Connect) or ESS_REDIRECT_URI (Future ESS). `skip_authorization` hides the consent page (the app is first-party),
 	but only while the site has an enabled Social Login Key: the custom-scheme redirect could be
 	claimed by another app on the device (RFC 8252 section 8.6), so without social login the
 	consent page stays. sync_consent_skip keeps it in line when keys change.
@@ -56,7 +59,7 @@ def ensure_oauth_client() -> str:
 			{
 				"doctype": "OAuth Client",
 				"app_name": CLIENT_APP_NAME,
-				"redirect_uris": DEFAULT_REDIRECT_URI,
+				"redirect_uris": get_url_delimiter().join(MOBILE_REDIRECT_URIS),
 				**wanted,
 			}
 		).insert(ignore_permissions=True)
@@ -73,8 +76,9 @@ def ensure_oauth_client() -> str:
 	# field is space-joined. Any whitespace is read as a separator, which also normalises a
 	# newline-joined value an earlier hr_api wrote. Other URIs an admin added are kept.
 	uris = [uri for uri in (client.redirect_uris or "").split() if uri not in LEGACY_REDIRECT_URIS]
-	if DEFAULT_REDIRECT_URI not in uris:
-		uris.append(DEFAULT_REDIRECT_URI)
+	for mobile_uri in MOBILE_REDIRECT_URIS:
+		if mobile_uri not in uris:
+			uris.append(mobile_uri)
 	redirect_uris = get_url_delimiter().join(uris)
 	if client.redirect_uris != redirect_uris:
 		client.redirect_uris = redirect_uris

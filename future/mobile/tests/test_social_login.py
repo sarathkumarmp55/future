@@ -18,7 +18,7 @@ from frappe.utils.oauth import OAUTH_LOGIN_FLOW_CACHE_PREFIX
 
 from future.mobile.api.v1 import auth as v1_auth
 from future.mobile.api.v1 import public
-from future.mobile.auth import DEFAULT_REDIRECT_URI, ensure_oauth_client
+from future.mobile.auth import DEFAULT_REDIRECT_URI, ESS_REDIRECT_URI, ensure_oauth_client
 from future.mobile.exceptions import SocialLoginNotAllowed
 from future.mobile.tests import seed
 from future.mobile.tests.test_mobile_login import _werkzeug_request
@@ -178,6 +178,22 @@ class TestSocialLoginUrl(IntegrationTestCase):
 	def test_refuses_other_client_id(self):
 		self.assertRefused(self.provider, self._authorize_url(client_id="someone-else"))
 		self.assertRefused(self.provider, self._authorize_url(client_id=None))
+
+	def test_ess_redirect_accepted(self):
+		redirect_to = self._authorize_url(redirect_uri=ESS_REDIRECT_URI)
+		result = public.social_login_url(provider=self.provider, redirect_to=redirect_to)
+		self.assertEqual(set(result), {"url"})
+
+	def test_unknown_scheme_refused(self):
+		for uri in (
+			"in.edfuture.evil://oauth",
+			"in.edfuture.ess://oauth/x",
+			"in.edfuture.ess://other",
+			"IN.EDFUTURE.ESS://oauth ",
+			"in.edfuture.ess://oauth in.edfuture.hr://oauth",
+			"com.crenya.hr://oauth",
+		):
+			self.assertRefused(self.provider, self._authorize_url(redirect_uri=uri))
 
 	def test_refuses_other_redirect_uri(self):
 		self.assertRefused(self.provider, self._authorize_url(redirect_uri="https://evil.example/cb"))
@@ -486,6 +502,19 @@ class TestAuthorizationCodeFlow(IntegrationTestCase):
 			f"{DEFAULT_REDIRECT_URI}?{urlencode({'error': 'access_denied', 'state': state})}",
 		)
 		self.assertEqual(self._new_codes(), set())
+
+	def test_refusal_redirects_to_calling_app(self):
+		_verifier, challenge = _pkce()
+		for uri in (ESS_REDIRECT_URI, DEFAULT_REDIRECT_URI):
+			with patch.object(v1_auth, "should_run_2fa", return_value=True):
+				response, state, _sid = self._approve_as(seed.EMPLOYEE_USER, challenge, redirect_uri=uri)
+			self.assertEqual(response.get("type"), "redirect", response)
+			self.assertEqual(
+				response["location"],
+				f"{uri}?{urlencode({'error': 'access_denied', 'state': state})}",
+			)
+			frappe.local.response = frappe._dict()
+			frappe.set_user("Guest")
 
 	def test_two_factor_user_is_refused(self):
 		_verifier, challenge = _pkce()

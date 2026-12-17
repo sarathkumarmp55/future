@@ -9,6 +9,7 @@ from future.mobile.api.v1 import bootstrap, profile, public
 from future.mobile.auth import ensure_oauth_client
 from future.mobile.exceptions import MobileSignInNotConfigured
 from future.mobile.tests import seed
+from future.mobile.tests.test_mobile_login import _werkzeug_request
 
 COMPANY = "Al Noor Trading LLC"
 
@@ -49,6 +50,31 @@ class TestApiV1(IntegrationTestCase):
 		self.assertEqual(info["hr_api_version"], future.mobile.__version__)
 		self.assertTrue(info["oauth_client_id"])
 		self.assertTrue(info["min_app_version"])
+
+	def test_version_check_per_app(self):
+		frappe.set_user("Guest")
+		settings = "Future Connect Settings"
+		old_ess = frappe.db.get_single_value(settings, "ess_min_app_version")
+		old_hr = frappe.db.get_single_value("HR App Settings", "min_app_version")
+		self.addCleanup(frappe.db.set_single_value, settings, "ess_min_app_version", old_ess)
+		self.addCleanup(frappe.db.set_single_value, "HR App Settings", "min_app_version", old_hr)
+		frappe.db.set_single_value("HR App Settings", "min_app_version", "1.0.4")
+		frappe.db.set_single_value(settings, "ess_min_app_version", "1.0.0")
+		frappe.db.set_single_value(settings, "ess_latest_app_version", "1.2.0")
+		with _werkzeug_request(headers={"X-Future-App": "ess"}):
+			ess = public.site_info()
+		with _werkzeug_request(headers={"X-Future-App": "connect"}):
+			connect = public.site_info()
+		with _werkzeug_request():
+			old_app = public.site_info()
+		self.assertEqual(ess["min_app_version"], "1.0.0")
+		self.assertEqual(connect["min_app_version"], "1.0.4")
+		self.assertEqual(old_app["min_app_version"], "1.0.4")
+		self.assertEqual(set(ess), set(connect))
+		# Blank ESS value means no check (the app reads an empty string as none).
+		frappe.db.set_single_value(settings, "ess_min_app_version", "")
+		with _werkzeug_request(headers={"X-Future-App": "ess"}):
+			self.assertEqual(public.site_info()["min_app_version"], "")
 
 	def _social_key(self, provider_name: str, enabled: int, icon: str | None = None):
 		"""Insert a Social Login Key; its validate() overwrites the icon of well-known providers,
