@@ -292,6 +292,16 @@
    "description": "Restricted users (anyone without an unrestricted role) see only their own HR records, plus a read-only team view where the rule allows. Off: no change."
   },
   {
+   "fieldname": "employee_access_scope_active",
+   "fieldtype": "Check",
+   "label": "Scope Rules Active",
+   "default": "0",
+   "reqd": 0,
+   "hidden": 1,
+   "read_only": 1,
+   "description": "Set by Switch to scope rules, cleared by Restore User Permissions. While set, Employee Access cannot be turned off."
+  },
+  {
    "fieldname": "access_unrestricted_roles",
    "fieldtype": "Table",
    "options": "Employee Access Role",
@@ -392,6 +402,7 @@
   "mrf_tat_rules",
   "section_employee_access",
   "employee_access_enabled",
+  "employee_access_scope_active",
   "access_unrestricted_roles",
   "access_rules",
   "access_reports",

@@ -120,11 +120,12 @@ def clear_cache() -> None:
 	frappe.clear_document_cache(SETTINGS, SETTINGS)
 
 
-def is_restricted(user: str) -> bool:
+def is_restricted(user: str, ignore_switch: bool = False) -> bool:
+	"""ignore_switch: whether the rules would restrict the user with the switch on (Restore runs either way)."""
 	if not user or user in NEVER_RESTRICTED:
 		return False
 	conf = access_settings()
-	if not conf.enabled:
+	if not conf.enabled and not ignore_switch:
 		return False
 	return not conf.unrestricted_roles.intersection(frappe.get_roles(user))
 

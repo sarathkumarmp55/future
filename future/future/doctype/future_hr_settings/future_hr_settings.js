@@ -1,5 +1,5 @@
 // Employee Access: "Switch to scope rules" and "Restore User Permissions" (future.hr.access.switch).
-// Each counts first (dry run) and applies only after HR confirms.
+// Each counts first (dry run) and applies only after HR confirms. Calls are POST (frappe.call's default).
 
 frappe.ui.form.on("Future HR Settings", {
 	refresh(frm) {
@@ -35,7 +35,9 @@ frappe.ui.form.on("Future HR Settings", {
 function run_access_switch(frm, method, question) {
 	const path = `future.hr.access.switch.${method}`;
 	frappe.call({ method: path, args: { dry_run: 1 } }).then(({ message: counts }) => {
-		if (!counts.users && !counts.user_permissions) {
+		// the switch still seeds the role rights and sets the scope flag; Restore still clears the flag
+		const flag_only = method === "restore" && frm.doc.employee_access_scope_active;
+		if (method === "restore" && !flag_only && !counts.users && !counts.user_permissions) {
 			frappe.msgprint(__("Nothing to change."));
 			return;
 		}

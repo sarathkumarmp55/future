@@ -292,3 +292,58 @@ class TestAccessSwitch(IntegrationTestCase):
 		frappe.flags[switch.SEEDING_FLAG] = True
 		with self.assertRaises(frappe.PermissionError):
 			update_custom_docperm(hr_row, {"export": 1})
+
+	def _scope_active(self):
+		return frappe.db.get_single_value(SETTINGS, switch.SCOPE_FLAG)
+
+	def _turn_off(self):
+		doc = frappe.get_doc(SETTINGS)
+		doc.employee_access_enabled = 0
+		doc.save(ignore_permissions=True)
+
+	def test_switch_off_refused_while_scope_active(self):
+		self._enable(1)
+		self.assertFalse(self._scope_active())
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		self._as("Administrator")
+		self.assertEqual(self._scope_active(), 1)
+		with self.assertRaisesRegex(frappe.ValidationError, "Restore User Permissions"):
+			self._turn_off()
+		# the flag is read from the DB: a form posting it as 0 does not get past
+		doc = frappe.get_doc(SETTINGS)
+		doc.employee_access_enabled = 0
+		doc.employee_access_scope_active = 0
+		with self.assertRaisesRegex(frappe.ValidationError, "Restore User Permissions"):
+			doc.save(ignore_permissions=True)
+		# a dry run leaves the flag alone; other edits still save while it is set
+		self._as(self.hr_manager)
+		switch.restore(dry_run=1)
+		self._as("Administrator")
+		self.assertEqual(self._scope_active(), 1)
+		frappe.get_doc(SETTINGS).save(ignore_permissions=True)
+
+	def test_switch_off_allowed_after_restore(self):
+		self._enable(1)
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		switch.restore(dry_run=0)
+		self._as("Administrator")
+		self.assertEqual(self._scope_active(), 0)
+		self._turn_off()
+		self.assertEqual(frappe.db.get_single_value(SETTINGS, "employee_access_enabled"), 0)
+
+	def test_restore_clears_flag_even_when_nothing_to_restore(self):
+		self._enable(1)
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		switch.restore(dry_run=0)
+		self._as("Administrator")
+		# stuck on, nothing left to make
+		frappe.db.set_single_value(SETTINGS, switch.SCOPE_FLAG, 1)
+		self._as(self.hr_manager)
+		self.assertEqual(switch.restore(dry_run=1), {"users": 0, "user_permissions": 0})
+		switch.restore(dry_run=0)
+		self._as("Administrator")
+		self.assertEqual(self._scope_active(), 0)
+		self._turn_off()

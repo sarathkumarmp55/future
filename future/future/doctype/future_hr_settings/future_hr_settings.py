@@ -14,6 +14,7 @@ class FutureHRSettings(Document):
 		self.validate_appraisal_weight()
 		self.validate_mrf_tat_rules()
 		self.validate_access_rules()
+		self.validate_access_switch_off()
 
 	def validate_consultant_group(self):
 		"""Employee Group is a Select: any other value would match nobody, empty the fee run and block MCO."""
@@ -65,6 +66,15 @@ class FutureHRSettings(Document):
 						row.idx, row.ref_doctype, frappe.bold(row.get(key)), row.meta.get_label(key)
 					)
 				)
+
+	def validate_access_switch_off(self):
+		"""After Switch to scope rules, restricted users have no self User Permissions: turning the rules off
+		then would open more than today. Restore User Permissions first (it clears the flag)."""
+		if self.employee_access_enabled or not self.has_value_changed("employee_access_enabled"):
+			return
+		# the DB value: the flag is read-only, never trusted from the submitted form
+		if frappe.utils.cint(frappe.db.get_single_value(self.doctype, "employee_access_scope_active")):
+			frappe.throw(_("Press 'Restore User Permissions' before turning Employee Access off."))
 
 	def validate_employee_id_series(self):
 		groups = set()
