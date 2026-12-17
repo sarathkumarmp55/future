@@ -22,6 +22,7 @@ from future.hr.access.settings import is_restricted, report_rule
 
 # Salary Privacy lets a restricted user run these for their own employee (spec §13 call 2)
 OWN_SALARY_REPORTS = frozenset(("Employee CTC Break-up", "Income Tax Computation"))
+MAX_REPORT_CHAIN = 10
 
 
 def _refuse(message: str):
@@ -32,17 +33,31 @@ def _not_available():
 	_refuse(_("This report is not available to you."))
 
 
+def report_chain(report_name: str) -> list[frappe._dict]:
+	"""The report and, for a Custom Report, every report it is built on down to the root (last). A chain
+	that loops or runs deeper than MAX_REPORT_CHAIN is refused: frappe could not run it either."""
+	chain: list[frappe._dict] = []
+	name = report_name
+	while name:
+		if len(chain) >= MAX_REPORT_CHAIN or any(report.name == name for report in chain):
+			_refuse(_("{0} is built on a loop of reports.").format(_(report_name)))
+		report = frappe.db.get_value(
+			"Report",
+			name,
+			["name", "ref_doctype", "module", "report_type", "reference_report", "is_standard", "javascript"],
+			as_dict=True,
+		)
+		if not report:
+			break
+		chain.append(report)
+		name = report.reference_report if report.report_type == "Custom Report" else None
+	return chain
+
+
 def _report(report_name: str) -> frappe._dict | None:
-	"""The report's facts, with a Custom Report resolved to the report it is built on."""
-	report = frappe.db.get_value(
-		"Report",
-		report_name,
-		["name", "ref_doctype", "module", "report_type", "reference_report", "is_standard", "javascript"],
-		as_dict=True,
-	)
-	if report and report.report_type == "Custom Report" and report.reference_report:
-		return _report(report.reference_report)
-	return report
+	"""The report's facts, with a Custom Report resolved to its root report."""
+	chain = report_chain(report_name)
+	return chain[-1] if chain else None
 
 
 def report_has_filter(report: frappe._dict, fieldname: str) -> bool:
@@ -193,6 +208,11 @@ def save_report(reference_report: str, report_name: str, columns: str | list, fi
 	governed (listed, refused or HR) report, whose stored filters would otherwise outlive the guard."""
 	from frappe.desk.query_report import save_report as original
 
-	if is_restricted(frappe.session.user) and governed(reference_report):
-		_not_available()
+	if is_restricted(frappe.session.user):
+		# frappe updates an existing Custom Report of that name instead of the reference: check both
+		existing = frappe.db.exists(
+			"Report", {"report_name": report_name, "is_standard": "No", "report_type": "Custom Report"}
+		)
+		if governed(reference_report) or (existing and governed(existing)):
+			_not_available()
 	return original(reference_report, report_name, columns, filters)

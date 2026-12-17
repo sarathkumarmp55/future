@@ -742,11 +742,10 @@ def guard_report(report_name, filters=None):
 	settings = active()
 	if not settings or can_view_all():
 		return
-	blocked = report_name in settings.reports
-	report = frappe.db.get_value("Report", report_name, ["report_type", "reference_report"], as_dict=True)
-	# a Custom Report runs its reference report: protected when that one is
-	source = report.reference_report if report and report.report_type == "Custom Report" and report.reference_report else report_name
-	blocked = blocked or source in settings.reports
+	# a Custom Report runs the root of its reference_report chain: protected when any report on it is
+	chain = access_reports.report_chain(report_name)
+	blocked = bool(({report_name} | {report.name for report in chain}) & settings.reports)
+	source = chain[-1].name if chain else report_name
 	if not blocked:
 		report = frappe.db.get_value("Report", source, ["query", "report_script"], as_dict=True)
 		blocked = bool(report) and _mentions_protected(f"{report.query or ''} {report.report_script or ''}", settings)

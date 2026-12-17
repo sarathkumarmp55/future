@@ -324,6 +324,54 @@ class TestAccessReports(IntegrationTestCase):
 			with self.assertRaises(frappe.PermissionError):
 				salary_privacy.run_report(custom, filters={"employee": self.outsider})
 
+	def test_salary_privacy_blocks_nested_custom_report(self):
+		inner = self._custom_report(CTC, {"company": test_seed.COMPANY})
+		outer = self._custom_report(inner, {"company": test_seed.COMPANY})
+		self.assertEqual(frappe.db.get_value("Report", outer, "reference_report"), inner)
+		self.assertEqual([r.name for r in reports.report_chain(outer)], [outer, inner, CTC])
+		self._privacy_on()
+		self._as(self.hr)
+		with patch("frappe.desk.query_report.run") as run:
+			with self.assertRaisesRegex(frappe.PermissionError, "salary"):
+				salary_privacy.run_report(outer, filters={"employee": self.hr_emp})
+			run.assert_not_called()
+		frappe.local.form_dict = frappe._dict(report_name=outer, filters="{}")
+		with patch("frappe.desk.query_report.export_query") as export:
+			with self.assertRaisesRegex(frappe.PermissionError, "salary"):
+				salary_privacy.export_report()
+			export.assert_not_called()
+
+	def test_save_report_cannot_overwrite_existing_governed(self):
+		from frappe.desk import query_report
+
+		existing = self._custom_report(ATTENDANCE_SHEET, {"employee": self.outsider})
+		self._enable(1)
+		self._as(self.plain)
+		# the reference named is harmless, but frappe would update the governed report of that name
+		with (
+			patch.object(query_report, "save_report") as original,
+			self.assertRaises(frappe.PermissionError),
+		):
+			reports.save_report("General Ledger", existing, "[]", {})
+		original.assert_not_called()
+
+	def test_revoke_share_covers_employee_self_service(self):
+		role = "Employee Self Service"
+		if not frappe.db.exists("Role", role):
+			self.skipTest(f"no {role} role")
+		self._enable(1)
+		# a governed doctype where the role can share (copied from the standard rows when needed)
+		frappe.permissions.setup_custom_perms("Attendance")
+		filters = {"parent": "Attendance", "role": role, "permlevel": 0}
+		if not frappe.db.exists("Custom DocPerm", filters):
+			frappe.permissions.add_permission("Attendance", role, 0)
+		frappe.db.set_value("Custom DocPerm", frappe.db.get_value("Custom DocPerm", filters), "share", 1)
+		self.assertIn("Attendance", seed.revoke_share())
+		self.assertEqual(frappe.db.get_value("Custom DocPerm", filters, "share"), 0)
+		self.assertFalse(
+			frappe.db.exists("Custom DocPerm", {"parent": "Attendance", "role": role, "share": 1})
+		)
+
 	def test_prepared_report_name_stripped(self):
 		self._enable(1)
 		self._as(self.plain)
