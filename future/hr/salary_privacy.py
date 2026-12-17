@@ -60,6 +60,8 @@ SHADOW_DOCTYPES = {
 	"Email Queue": "reference_doctype",
 }
 OWN_DOCTYPES = {SETTINGS, PIN_DT, LOG_DT}
+# names the protected_reports default once got wrong, mapped to the real report
+REPORT_SPELLING = {"Employee CTC Break Up": "Employee CTC Break-up"}
 WEAK_PINS = {"123456", "654321", "012345", "543210", "123123", "112233", "121212"}
 
 
@@ -101,7 +103,7 @@ def _load_settings():
 		viewer_role=doc.viewer_role or DEFAULT_VIEWER_ROLE,
 		protected=protected,
 		children=_child_tables(protected),
-		reports=set(_lines(doc.protected_reports)),
+		reports={REPORT_SPELLING.get(name, name) for name in _lines(doc.protected_reports)},
 		locked=set(_lines(doc.locked_doctypes)),
 		unlock_minutes=cint(doc.unlock_minutes) or 15,
 		extend_while_active=cint(doc.extend_while_active),
@@ -732,7 +734,11 @@ def _mentions_protected(code, settings):
 	return any(" ".join(name.lower().split()) in text for name in settings.protected | set(settings.children))
 
 
-def guard_report(report_name):
+def guard_report(report_name, filters=None):
+	"""Protected reports run only for custodians; Employee Access lets a restricted employee run CTC Break-up /
+	Income Tax Computation for their own employee (filters already guarded by future.hr.access.reports)."""
+	from future.hr.access import reports as access_reports
+
 	settings = active()
 	if not settings or can_view_all():
 		return
@@ -740,6 +746,8 @@ def guard_report(report_name):
 	if not blocked:
 		report = frappe.db.get_value("Report", report_name, ["query", "report_script"], as_dict=True)
 		blocked = bool(report) and _mentions_protected(f"{report.query or ''} {report.report_script or ''}", settings)
+	if blocked and access_reports.own_salary_report(report_name, filters):
+		return
 	if blocked:
 		_log_blocked(frappe.session.user, "Report", report_name, "report blocked")
 		frappe.throw(_("{0} shows salary figures. Unlock with your salary PIN first.").format(report_name),
@@ -758,11 +766,15 @@ def run_report(
 	are_default_filters: bool = True,
 	js_filters: str | list | None = None,
 ):
-	guard_report(report_name)
 	from frappe.desk.query_report import run
 
+	from future.hr.access import reports as access_reports
+
+	# Employee Access first (restricted users: employee forced in scope, run live), then the salary guard
+	filters, js_filters, run_live = access_reports.guard_run(report_name, filters, js_filters)
+	guard_report(report_name, filters)
 	return run(
-		report_name, filters=filters, user=user, ignore_prepared_report=ignore_prepared_report,
+		report_name, filters=filters, user=user, ignore_prepared_report=ignore_prepared_report or run_live,
 		custom_columns=custom_columns, is_tree=is_tree, parent_field=parent_field,
 		are_default_filters=are_default_filters, js_filters=js_filters,
 	)
@@ -770,8 +782,13 @@ def run_report(
 
 @frappe.whitelist()
 def export_report():
-	guard_report(frappe.form_dict.get("report_name"))
 	from frappe.desk.query_report import export_query
+
+	from future.hr.access import reports as access_reports
+
+	# the guarded filters go into form_dict, which export_query copies (and queues) as they are
+	access_reports.guard_export(frappe.local.form_dict)
+	guard_report(frappe.local.form_dict.get("report_name"), frappe.local.form_dict.get("filters"))
 
 	return export_query()
 

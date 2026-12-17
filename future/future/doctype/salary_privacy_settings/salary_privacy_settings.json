@@ -132,7 +132,7 @@
    "fieldname": "protected_reports",
    "fieldtype": "Small Text",
    "label": "Protected reports",
-   "default": "Salary Register\nSalary Payments Based On Payment Mode\nSalary Payments via ECS\nBank Remittance\nEmployee CTC Break Up\nAccrued Earnings Report\nIncome Tax Computation\nIncome Tax Deductions\nProfessional Tax Deductions\nProvident Fund Deductions",
+   "default": "Salary Register\nSalary Payments Based On Payment Mode\nSalary Payments via ECS\nBank Remittance\nEmployee CTC Break-up\nAccrued Earnings Report\nIncome Tax Computation\nIncome Tax Deductions\nProfessional Tax Deductions\nProvident Fund Deductions",
    "description": "One per line. Any Query or Script Report that reads a protected table is blocked as well."
   },
   {
