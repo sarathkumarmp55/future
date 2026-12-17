@@ -16,7 +16,7 @@ import frappe
 from frappe import _
 from frappe.core.doctype.custom_docperm.custom_docperm import update_custom_docperm
 from frappe.core.doctype.doctype.doctype import validate_permissions_for_doctype
-from frappe.permissions import add_permission, setup_custom_perms
+from frappe.permissions import setup_custom_perms
 
 from future.hr.access.permissions import HRMS, _target
 from future.hr.access.settings import DERIVED_EMPLOYEE_DOCTYPE, access_settings
@@ -46,7 +46,16 @@ def _grant_right(doctype: str, right: str) -> bool:
 	setup_custom_perms(doctype)
 	filters = {"parent": doctype, "role": ROLE, "permlevel": 0, "if_owner": 0}
 	if not frappe.db.exists("Custom DocPerm", filters):
-		add_permission(doctype, ROLE, 0)
+		# not add_permission: its save() needs Custom DocPerm rights an HR Manager does not have
+		frappe.get_doc(
+			{
+				"doctype": "Custom DocPerm",
+				"parent": doctype,
+				"parenttype": "DocType",
+				"parentfield": "permissions",
+				**filters,
+			}
+		).insert(ignore_permissions=True)
 	row = frappe.db.get_value("Custom DocPerm", filters, ["name", "read", right], as_dict=True)
 	if row.read and row.get(right):
 		return False

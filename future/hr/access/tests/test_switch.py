@@ -1,0 +1,294 @@
+"""Employee Access: Future HR Settings' "Switch to scope rules" / "Restore User Permissions"
+(future.hr.access.switch) and new hires while the switch is on. Unlike the other access tests, the self
+User Permissions ERPNext makes are kept here: removing and recreating them is what is tested. Every
+change is rolled back."""
+
+import frappe
+from frappe.core.doctype.custom_docperm.custom_docperm import update_custom_docperm
+from frappe.tests import IntegrationTestCase
+from frappe.utils import nowdate
+
+from future.hr import salary_privacy
+from future.hr.access import settings, switch
+from future.hr.access.tests import test_scope as ts
+from future.hr.access.tests.test_permissions import _insert
+from future.mobile.connect.context import clear_settings_cache
+from future.mobile.tests import seed as test_seed
+
+SETTINGS = "Future HR Settings"
+
+
+class TestAccessSwitch(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		test_seed.run()
+		frappe.db.commit()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.addCleanup(self._rollback)
+		if not frappe.db.exists("Employee Access Rule", {"parent": SETTINGS}):
+			settings.seed_defaults()
+		self.manager = ts._user("manager", ["Employee", "Leave Approver"])
+		self.plain = ts._user("plain", ["Employee"])
+		self.hr = ts._user("hr", ["Employee", "HR User"])
+		self.hr_manager = ts._user("hrmanager", ["Employee", "HR Manager"])
+		# ERPNext gives each of them an Employee and a Company User Permission (create_user_permission = 1)
+		self.manager_emp = ts._emp("Manager", user_id=self.manager)
+		# in the manager's team as leave approver: not below the manager in the reports_to tree, which the
+		# Employee User Permission already opens (Employee is a nested set; ERPNext's has hide_descendants 0)
+		self.plain_emp = ts._emp("Plain", user_id=self.plain, leave_approver=self.manager)
+		self.hr_emp = ts._emp("Hr", user_id=self.hr)
+		self.attendance = {
+			emp: _insert(
+				"Attendance",
+				employee=emp,
+				attendance_date=nowdate(),
+				status="Present",
+				company=test_seed.COMPANY,
+				docstatus=1,
+			).name
+			for emp in (self.manager_emp, self.plain_emp)
+		}
+		settings.clear_cache()
+
+	def _rollback(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		frappe.flags.pop(switch.SEEDING_FLAG, None)
+		frappe.clear_cache()  # DocPerms, the user_permissions cache
+		frappe.clear_cache(doctype=salary_privacy.SETTINGS)
+		salary_privacy.clear_memo()
+		settings.clear_cache()
+		clear_settings_cache()
+
+	def _enable(self, on=1):
+		frappe.db.set_single_value(SETTINGS, "employee_access_enabled", on)
+		settings.clear_cache()
+
+	def _as(self, user):
+		frappe.set_user(user)
+		settings.clear_cache()
+
+	def _self_perms(self, user):
+		"""{(allow, for_value)} of the user's User Permissions."""
+		return {
+			(row.allow, row.for_value)
+			for row in frappe.get_all(
+				"User Permission", filters={"user": user}, fields=["allow", "for_value"]
+			)
+		}
+
+	def _both(self, emp):
+		return {("Employee", emp), ("Company", test_seed.COMPANY)}
+
+	def _flag(self, emp):
+		return frappe.db.get_value("Employee", emp, "create_user_permission")
+
+	def _state(self):
+		return (
+			frappe.db.count("User Permission"),
+			frappe.db.count("Custom DocPerm"),
+			frappe.db.count("Custom Role"),
+			frappe.db.count("Comment", {"reference_doctype": SETTINGS}),
+			frappe.db.count("Employee", {"create_user_permission": 0}),
+		)
+
+	def test_dry_run_changes_nothing(self):
+		self._enable(1)
+		before = self._state()
+		self._as(self.hr_manager)
+		counts = switch.switch_to_scope(dry_run=1)
+		self._as("Administrator")
+		self.assertEqual(self._state(), before)
+		self.assertEqual(self._self_perms(self.plain), self._both(self.plain_emp))
+		# the counts include our two restricted users and their four User Permissions
+		self.assertGreaterEqual(counts["users"], 2)
+		self.assertGreaterEqual(counts["user_permissions"], 4)
+		# applying does what the dry run counted; afterwards there is nothing left to do
+		self._as(self.hr_manager)
+		self.assertEqual(switch.switch_to_scope(dry_run=0), counts)
+		self.assertEqual(switch.switch_to_scope(dry_run=1), {"users": 0, "user_permissions": 0})
+		# restore's dry run changes nothing either
+		self._as("Administrator")
+		before = self._state()
+		self._as(self.hr_manager)
+		restore_counts = switch.restore(dry_run=1)
+		self._as("Administrator")
+		self.assertEqual(self._state(), before)
+		self.assertEqual(restore_counts["users"], counts["users"])
+		self.assertGreaterEqual(restore_counts["user_permissions"], counts["user_permissions"])
+
+	def test_switch_removes_only_restricted_users_own_permissions(self):
+		self._enable(1)
+		# a User Permission HR made by hand (another value, or limited to one doctype) is not ERPNext's
+		frappe.permissions.add_user_permission("Employee", self.hr_emp, self.plain, ignore_permissions=True)
+		frappe.permissions.add_user_permission(
+			"Company",
+			test_seed.COMPANY,
+			self.manager,
+			applicable_for="Leave Application",
+			ignore_permissions=True,
+		)
+		self.assertEqual(self._self_perms(self.hr), self._both(self.hr_emp))
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		self._as("Administrator")
+		self.assertEqual(self._self_perms(self.plain), {("Employee", self.hr_emp)})
+		self.assertEqual(self._self_perms(self.manager), {("Company", test_seed.COMPANY)})
+		self.assertEqual(self._flag(self.plain_emp), 0)
+		self.assertEqual(self._flag(self.manager_emp), 0)
+		# HR users are unrestricted: theirs stay, and so does their tick
+		self.assertEqual(self._self_perms(self.hr), self._both(self.hr_emp))
+		self.assertEqual(self._flag(self.hr_emp), 1)
+		# the role rights are seeded and the run is recorded on the settings
+		self.assertEqual(
+			frappe.db.get_value(
+				"Custom DocPerm",
+				{"parent": "Leave Ledger Entry", "role": "Employee", "permlevel": 0},
+				"report",
+			),
+			1,
+		)
+		comment = frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": SETTINGS, "reference_name": SETTINGS},
+			fields=["content"],
+			order_by="creation desc",
+			limit=1,
+		)[0]
+		self.assertIn("Switch to scope rules", comment.content)
+		self.assertIn("Leave Ledger Entry: report", comment.content)
+		# saving the Employee afterwards does not bring them back
+		doc = frappe.get_doc("Employee", self.plain_emp)
+		doc.cell_number = "0500000000"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(self._self_perms(self.plain), {("Employee", self.hr_emp)})
+
+	def test_restore_recreates_both(self):
+		self._enable(1)
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		self._as("Administrator")
+		self.assertEqual(self._self_perms(self.plain), set())
+		self._as(self.hr_manager)
+		switch.restore(dry_run=0)
+		self._as("Administrator")
+		for user, emp in ((self.plain, self.plain_emp), (self.manager, self.manager_emp)):
+			self.assertEqual(self._self_perms(user), self._both(emp))
+			self.assertEqual(self._flag(emp), 1)
+		# made the way ERPNext makes them: every doctype, not a default
+		row = frappe.db.get_value(
+			"User Permission",
+			{"user": self.plain, "allow": "Employee"},
+			["apply_to_all_doctypes", "is_default", "applicable_for"],
+			as_dict=True,
+		)
+		self.assertEqual((row.apply_to_all_doctypes, row.is_default, row.applicable_for), (1, 0, None))
+		comment = frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": SETTINGS},
+			fields=["content"],
+			order_by="creation desc",
+			limit=1,
+		)[0]
+		self.assertIn("Restore User Permissions", comment.content)
+		self.assertIn("not reverted", comment.content)
+		# restore also works once the switch is off again (the way back)
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		self._as("Administrator")
+		self._enable(0)
+		self._as(self.hr_manager)
+		self.assertGreaterEqual(switch.restore(dry_run=0)["users"], 2)
+		self._as("Administrator")
+		self.assertEqual(self._self_perms(self.plain), self._both(self.plain_emp))
+
+	def test_new_employee_gets_no_user_permission_while_on(self):
+		# baseline: switch off, ERPNext makes both
+		before = ts._user("hireoff", ["Employee"])
+		emp = ts._emp("HireOff", user_id=before)
+		self.assertEqual(self._self_perms(before), self._both(emp))
+		self.assertEqual(self._flag(emp), 1)
+		self._enable(1)
+		after = ts._user("hireon", ["Employee"])
+		emp = ts._emp("HireOn", user_id=after)
+		self.assertEqual(self._self_perms(after), set())
+		self.assertEqual(self._flag(emp), 0)
+		# the RM's team view keeps working for the new hire
+		self._as(self.hr_manager)
+		switch.switch_to_scope(dry_run=0)
+		self._as("Administrator")
+		frappe.db.set_value("Employee", emp, "leave_approver", self.manager)
+		new_att = _insert(
+			"Attendance",
+			employee=emp,
+			attendance_date=nowdate(),
+			status="Present",
+			company=test_seed.COMPANY,
+			docstatus=1,
+		).name
+		settings.clear_cache()
+		self.assertIn(new_att, set(frappe.get_list("Attendance", user=self.manager, pluck="name", limit=0)))
+
+	def test_switch_refused_when_disabled_or_not_hr(self):
+		self._enable(0)
+		before = self._state()
+		with self.assertRaisesRegex(frappe.ValidationError, "Turn on Employee Access"):
+			switch.switch_to_scope(dry_run=1)
+		self._enable(1)
+		for user in (self.plain, self.hr):  # HR User is unrestricted but may not switch
+			self._as(user)
+			for call in (switch.switch_to_scope, switch.restore):
+				with self.assertRaises(frappe.PermissionError):
+					call(dry_run=0)
+		self._as("Administrator")
+		self.assertEqual(self._state(), before)
+		# a new hire while the switch is off is untouched
+		self._enable(0)
+		doc = frappe.get_doc({"doctype": "Employee", "create_user_permission": 1})
+		switch.before_employee_insert(doc, "before_insert")
+		self.assertEqual(doc.create_user_permission, 1)
+
+	def test_team_view_appears_after_switch(self):
+		self._enable(1)
+		# switch on but User Permissions still there: own only (safe)
+		self.assertEqual(
+			set(frappe.get_list("Attendance", user=self.manager, pluck="name", limit=0)),
+			{self.attendance[self.manager_emp]},
+		)
+		self._as(self.hr_manager)  # HR Manager, not System Manager
+		switch.switch_to_scope(dry_run=0)
+		self._as("Administrator")
+		self.assertEqual(
+			set(frappe.get_list("Attendance", user=self.manager, pluck="name", limit=0)),
+			set(self.attendance.values()),
+		)
+		self.assertEqual(
+			set(frappe.get_list("Attendance", user=self.plain, pluck="name", limit=0)),
+			{self.attendance[self.plain_emp]},
+		)
+
+	def test_seeding_passes_salary_privacy_only_inside_the_switch(self):
+		self._enable(1)
+		salary_privacy.ensure_setup()
+		frappe.db.set_single_value(salary_privacy.SETTINGS, "enabled", 1)
+		frappe.clear_cache(doctype=salary_privacy.SETTINGS)
+		salary_privacy.clear_memo()
+		row = {"parent": "Salary Slip", "role": "Employee", "permlevel": 0, "if_owner": 0}
+		frappe.permissions.setup_custom_perms("Salary Slip")  # as Administrator
+		employee_row = frappe.db.get_value("Custom DocPerm", row)
+		hr_row = frappe.db.get_value("Custom DocPerm", {**row, "role": "HR Manager"})
+		self.assertTrue(employee_row and hr_row)
+		self._as(self.hr_manager)  # not a custodian
+		# outside the switch, the same edit is refused
+		with self.assertRaises(frappe.PermissionError):
+			update_custom_docperm(employee_row, {"report": 1})
+		switch.switch_to_scope(dry_run=0)
+		self.assertEqual(frappe.db.get_value("Custom DocPerm", employee_row, "report"), 1)
+		self.assertFalse(frappe.flags.get(switch.SEEDING_FLAG))
+		# the flag passes the Employee roles' rows only: another role's row stays guarded
+		frappe.flags[switch.SEEDING_FLAG] = True
+		with self.assertRaises(frappe.PermissionError):
+			update_custom_docperm(hr_row, {"export": 1})

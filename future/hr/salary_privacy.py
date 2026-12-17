@@ -287,7 +287,8 @@ def on_validate(doc, method=None):
 	elif doctype == "Role" and doc.name == settings.viewer_role:
 		_require_custodian(_("change the {0} role").format(doc.name), doc)
 	elif doctype == "Custom DocPerm" and doc.parent in _permission_guarded(settings):
-		_require_custodian(_("change permissions of {0}").format(doc.parent), doc)
+		if not _access_seeding(doc):
+			_require_custodian(_("change permissions of {0}").format(doc.parent), doc)
 	elif doctype == "DocShare" and settings.block_sharing and doc.share_doctype in settings.protected:
 		_log_blocked(frappe.session.user, doc.share_doctype, doc.share_name, "share blocked", alert=True)
 		frappe.throw(_("Salary documents cannot be shared."), frappe.PermissionError, title=_("Salary privacy"))
@@ -307,6 +308,25 @@ def on_trash(doc, method=None):
 			or (doctype == "Custom DocPerm" and doc.parent in _permission_guarded(settings)) \
 			or doctype in settings.locked:
 		_require_custodian(_("delete a {0}").format(doctype), doc)
+
+
+def _access_seeding(doc):
+	"""Employee Access's "Switch to scope rules" (future.hr.access.switch, HR Manager / System Manager only)
+	seeds the employee roles' rights as a system action while it sets the flag. Only its own edits pass:
+	rows of the employee roles, and the unchanged copies of the standard rows setup_custom_perms makes."""
+	from future.hr.access.seed import SHARE_ROLES
+	from future.hr.access.switch import SEEDING_FLAG
+
+	if not frappe.flags.get(SEEDING_FLAG):
+		return False
+	if doc.role in SHARE_ROLES:
+		return True
+	if not doc.is_new():
+		return False
+	from frappe.permissions import rights
+
+	standard = {"parent": doc.parent, "role": doc.role, "permlevel": doc.permlevel, "if_owner": doc.if_owner}
+	return bool(frappe.db.exists("DocPerm", {**standard, **{right: doc.get(right) or 0 for right in rights}}))
 
 
 def _shadowed(settings):

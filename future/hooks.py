@@ -216,6 +216,8 @@ doc_events = {
     "Employee": {
         # Employee ID from the Group (Future HR Settings > Employee ID by Group), e.g. FTR00376.
         "autoname": "future.hr.employee_id.autoname",
+        # Employee Access: no self User Permissions for a new hire while the switch is on
+        "before_insert": "future.hr.access.switch.before_employee_insert",
         "validate": [
             "future.mobile.utils.approvers.validate_employee_routing",
             # a Group change that changes the Employee ID goes through change_group (form popup)
