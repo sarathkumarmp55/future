@@ -1,0 +1,200 @@
+"""Employee Access settings (Future HR Settings > Employee Access): the switch, the unrestricted roles, the
+per-doctype rules, the report rules and the profile edit lists, read once per request.
+
+A user is restricted only while the switch is on, and only when they are neither Administrator nor
+Guest and hold none of the unrestricted roles. Everything else in future.hr.access starts from here."""
+
+import frappe
+
+SETTINGS = "Future HR Settings"
+CACHE_KEY = "employee_access_settings"
+SCOPE_CACHE_KEY = "employee_access_scope"
+NEVER_RESTRICTED = ("Administrator", "Guest")
+
+DEFAULT_UNRESTRICTED_ROLES = ("System Manager", "HR Manager", "HR User")
+
+RULE_FLAGS = ("own_create", "own_write", "own_submit", "own_cancel", "team_read")
+# (ref_doctype, employee_field, own_create, own_write, own_submit, own_cancel, team_read, approver_field)
+# design §5 with the §13 approver fields; Holiday List's employee is derived, so it has no field
+DEFAULT_RULES = (
+	("Employee", "name", 0, 1, 0, 0, 0, ""),
+	("Attendance", "employee", 0, 0, 0, 0, 1, ""),
+	("Attendance Request", "employee", 1, 1, 1, 1, 1, "custom_current_approver"),
+	("Compensatory Leave Request", "employee", 1, 1, 1, 1, 1, "custom_current_approver"),
+	("Employee Checkin", "employee", 1, 0, 0, 0, 1, ""),
+	("Shift Request", "employee", 1, 1, 0, 0, 1, "approver"),
+	("Leave Application", "employee", 1, 1, 0, 0, 1, "leave_approver"),
+	("Holiday List", "", 0, 0, 0, 0, 1, ""),
+	("Expense Claim", "employee", 0, 0, 0, 0, 0, "expense_approver"),
+	("Employee Advance", "employee", 0, 0, 0, 0, 0, "expense_approver"),
+	("Salary Structure Assignment", "employee", 0, 0, 0, 0, 0, ""),
+	("Employee Tax Exemption Declaration", "employee", 1, 1, 1, 0, 0, ""),
+	("Employee Tax Exemption Proof Submission", "employee", 1, 1, 1, 0, 0, ""),
+	("Appraisal", "employee", 0, 0, 0, 0, 0, ""),
+)
+# governed by their own module hooks (Salary Slip isolation, Performance, Goals, Resignation, Tenure, Referral)
+HANDLED_ELSEWHERE = (
+	"Salary Slip",
+	"Performance Appraisal",
+	"Goal",
+	"Goal Update",
+	"Goal Assignment",
+	"Resignation",
+	"Tenure Review",
+	"Employee Referral",
+)
+# (report, employee_filter, team_allowed, refused); Income Tax Deductions has no employee filter (§13)
+DEFAULT_REPORTS = (
+	("Monthly Attendance Sheet", "employee", 1, 0),
+	("Shift Attendance", "employee", 1, 0),
+	("Employee Leave Balance", "employee", 1, 0),
+	("Employee Leave Balance Summary", "employee", 1, 0),
+	("Leave Ledger", "employee", 1, 0),
+	("Employee CTC Break-up", "employee", 0, 0),
+	("Income Tax Computation", "employee", 0, 0),
+	("Income Tax Deductions", "", 0, 1),
+)
+# design §7, until the client sends its list
+DEFAULT_SELF_EDIT_FIELDS = (
+	"cell_number",
+	"personal_email",
+	"current_address",
+	"current_accommodation_type",
+	"person_to_be_contacted",
+	"emergency_phone_number",
+	"relation",
+	"image",
+)
+# design §7: never requestable (bank details stay requestable)
+DEFAULT_PROFILE_REQUEST_BLOCKLIST = (
+	"status",
+	"company",
+	"department",
+	"designation",
+	"reports_to",
+	"leave_approver",
+	"user_id",
+	"date_of_joining",
+	"employment_type",
+	"employee_number",
+	"custom_payroll_group",
+	"custom_old_employee_code",
+)
+
+
+def _lines(value: str | None) -> list[str]:
+	return [line.strip() for line in (value or "").splitlines() if line.strip()]
+
+
+def _row(row) -> frappe._dict:
+	return frappe._dict(row.as_dict(no_default_fields=True))
+
+
+def access_settings() -> frappe._dict:
+	"""The Employee Access settings, read once per request (frappe.local is fresh on every request)."""
+	cached = getattr(frappe.local, CACHE_KEY, None)
+	if cached is not None:
+		return cached
+	doc = frappe.get_cached_doc(SETTINGS)
+	roles = {row.role for row in doc.get("access_unrestricted_roles") or [] if row.role}
+	conf = frappe._dict(
+		enabled=bool(doc.get("employee_access_enabled")),
+		# an emptied table must never put HR under the rules: fall back to the defaults
+		unrestricted_roles=roles or set(DEFAULT_UNRESTRICTED_ROLES),
+		rules={row.ref_doctype: _row(row) for row in doc.get("access_rules") or [] if row.ref_doctype},
+		reports={row.report: _row(row) for row in doc.get("access_reports") or [] if row.report},
+		self_edit_fields=_lines(doc.get("employee_self_edit_fields")),
+		profile_request_blocklist=_lines(doc.get("profile_request_blocklist")),
+	)
+	setattr(frappe.local, CACHE_KEY, conf)
+	return conf
+
+
+def clear_cache() -> None:
+	"""Forget the settings and scope read in this request (tests, and a settings save)."""
+	for key in (CACHE_KEY, SCOPE_CACHE_KEY):
+		if hasattr(frappe.local, key):
+			delattr(frappe.local, key)
+	frappe.clear_document_cache(SETTINGS, SETTINGS)
+
+
+def is_restricted(user: str) -> bool:
+	if not user or user in NEVER_RESTRICTED:
+		return False
+	conf = access_settings()
+	if not conf.enabled:
+		return False
+	return not conf.unrestricted_roles.intersection(frappe.get_roles(user))
+
+
+def rule_for(doctype: str) -> frappe._dict | None:
+	return access_settings().rules.get(doctype)
+
+
+def report_rule(report: str) -> frappe._dict | None:
+	return access_settings().reports.get(report)
+
+
+def seed_defaults() -> None:
+	"""after_migrate: fill each Employee Access table and text field with the defaults, only while it is
+	empty (HR's edits are never overwritten). Rows naming a DocType or Report the site lacks are skipped.
+	Seeds settings only: no DocPerm, Report role or User Permission changes here."""
+	seeded = _seed_table(
+		"Employee Access Role",
+		"access_unrestricted_roles",
+		[{"role": role} for role in DEFAULT_UNRESTRICTED_ROLES if frappe.db.exists("Role", role)],
+	)
+	rules = [
+		{
+			"ref_doctype": doctype,
+			"employee_field": field,
+			**dict(zip(RULE_FLAGS, flags, strict=True)),
+			"approver_field": approver,
+			"handled_elsewhere": 0,
+		}
+		for doctype, field, *flags, approver in DEFAULT_RULES
+	]
+	rules += [
+		{"ref_doctype": doctype, "employee_field": "employee", "handled_elsewhere": 1}
+		for doctype in HANDLED_ELSEWHERE
+	]
+	seeded |= _seed_table(
+		"Employee Access Rule",
+		"access_rules",
+		[row for row in rules if frappe.db.exists("DocType", row["ref_doctype"])],
+	)
+	seeded |= _seed_table(
+		"Employee Access Report",
+		"access_reports",
+		[
+			{"report": report, "employee_filter": field, "team_allowed": team, "refused": refused}
+			for report, field, team, refused in DEFAULT_REPORTS
+			if frappe.db.exists("Report", report)
+		],
+	)
+	for fieldname, values in (
+		("employee_self_edit_fields", DEFAULT_SELF_EDIT_FIELDS),
+		("profile_request_blocklist", DEFAULT_PROFILE_REQUEST_BLOCKLIST),
+	):
+		if not (frappe.db.get_single_value(SETTINGS, fieldname) or "").strip():
+			frappe.db.set_single_value(SETTINGS, fieldname, "\n".join(values))
+			seeded = True
+	if seeded:
+		clear_cache()
+
+
+def _seed_table(child: str, parentfield: str, rows: list[dict]) -> bool:
+	if frappe.db.exists(child, {"parent": SETTINGS, "parenttype": SETTINGS, "parentfield": parentfield}):
+		return False
+	for idx, row in enumerate(rows, start=1):
+		frappe.get_doc(
+			{
+				"doctype": child,
+				"parent": SETTINGS,
+				"parenttype": SETTINGS,
+				"parentfield": parentfield,
+				"idx": idx,
+				**row,
+			}
+		).db_insert()
+	return bool(rows)

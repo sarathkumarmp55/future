@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-16 12:00:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",
@@ -276,6 +276,60 @@
    "options": "MRF TAT Rule",
    "label": "MRF TAT Rules",
    "description": "A row without a designation gives the category's default days."
+  },
+  {
+   "fieldname": "section_employee_access",
+   "fieldtype": "Section Break",
+   "label": "Employee Access",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "employee_access_enabled",
+   "fieldtype": "Check",
+   "label": "Enable Employee Access Rules",
+   "default": "0",
+   "reqd": 0,
+   "description": "Restricted users (anyone without an unrestricted role) see only their own HR records, plus a read-only team view where the rule allows. Off: no change."
+  },
+  {
+   "fieldname": "access_unrestricted_roles",
+   "fieldtype": "Table",
+   "options": "Employee Access Role",
+   "label": "Unrestricted Roles",
+   "reqd": 0
+  },
+  {
+   "fieldname": "access_rules",
+   "fieldtype": "Table",
+   "options": "Employee Access Rule",
+   "label": "Access Rules",
+   "reqd": 0,
+   "description": "Any other doctype with an Employee link is own-only for restricted users."
+  },
+  {
+   "fieldname": "access_reports",
+   "fieldtype": "Table",
+   "options": "Employee Access Report",
+   "label": "Reports",
+   "reqd": 0
+  },
+  {
+   "fieldname": "column_break_employee_access",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "employee_self_edit_fields",
+   "fieldtype": "Small Text",
+   "label": "Employee Self-Edit Fields",
+   "reqd": 0,
+   "description": "Employee fields a restricted user may change on their own profile, one fieldname per line."
+  },
+  {
+   "fieldname": "profile_request_blocklist",
+   "fieldtype": "Small Text",
+   "label": "Profile Request Blocklist",
+   "reqd": 0,
+   "description": "Employee fields that cannot be asked for in a profile request, one fieldname per line."
   }
  ],
  "permissions": [
@@ -334,6 +388,14 @@
   "appraisal_quantitative_weight",
   "appraisal_reminder_days",
   "appraisal_show_appraiser_before_completed",
-  "mrf_tat_rules"
+  "mrf_tat_rules",
+  "section_employee_access",
+  "employee_access_enabled",
+  "access_unrestricted_roles",
+  "access_rules",
+  "access_reports",
+  "column_break_employee_access",
+  "employee_self_edit_fields",
+  "profile_request_blocklist"
  ]
 }

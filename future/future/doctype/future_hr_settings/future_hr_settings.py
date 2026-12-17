@@ -33,6 +33,9 @@ class FutureHRSettings(Document):
 			self.tenure_start_from = today()
 
 	def on_update(self):
+		from future.hr.access.settings import clear_cache
+
+		clear_cache()
 		if self.has_value_changed("performance_management_role"):
 			from future.hr.performance.policy import ensure_management_access
 

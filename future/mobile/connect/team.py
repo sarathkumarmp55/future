@@ -25,6 +25,7 @@ from hrms.utils.holiday_list import (
 	resolve_holiday_list_assignment,
 )
 
+from future.hr.access.scope import team_members
 from future.hr.consultant import policy
 from future.hr.consultant.policy import consultant_group
 from future.mobile.api.v1.attendance import calendar_for
@@ -53,26 +54,10 @@ def team_of(user: str) -> list[str]:
 	if own:
 		base["name"] = ("not in", own)
 
-	members: set[str] = set()
 	if get_settings().team_hr_sees_all and "HR Manager" in frappe.get_roles(user):
-		members.update(frappe.get_all("Employee", filters=base, pluck="name"))
+		members = set(frappe.get_all("Employee", filters=base, pluck="name"))
 	else:
-		if own:
-			members.update(
-				frappe.get_all("Employee", filters={**base, "reports_to": ("in", own)}, pluck="name")
-			)
-		members.update(frappe.get_all("Employee", filters={**base, "leave_approver": user}, pluck="name"))
-		if own:
-			bounds = frappe.get_all("Department", filters={"custom_hod": ("in", own)}, fields=["lft", "rgt"])
-			for bound in bounds:
-				departments = frappe.get_all(
-					"Department", filters={"lft": (">=", bound.lft), "rgt": ("<=", bound.rgt)}, pluck="name"
-				)
-				members.update(
-					frappe.get_all(
-						"Employee", filters={**base, "department": ("in", departments)}, pluck="name"
-					)
-				)
+		members = team_members(user, own, base)
 	if not members:
 		return []
 	return frappe.get_all(

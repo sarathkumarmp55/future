@@ -1,0 +1,60 @@
+{
+ "actions": [],
+ "creation": "2026-12-17 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "report",
+  "employee_filter",
+  "team_allowed",
+  "refused"
+ ],
+ "fields": [
+  {
+   "fieldname": "report",
+   "fieldtype": "Link",
+   "options": "Report",
+   "label": "Report",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "employee_filter",
+   "fieldtype": "Data",
+   "label": "Employee Filter",
+   "default": "employee",
+   "reqd": 0,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "team_allowed",
+   "fieldtype": "Check",
+   "label": "Team Allowed",
+   "default": "0",
+   "in_list_view": 1,
+   "reqd": 0
+  },
+  {
+   "fieldname": "refused",
+   "fieldtype": "Check",
+   "label": "Refused",
+   "default": "0",
+   "in_list_view": 1,
+   "description": "Restricted users may not run this report.",
+   "reqd": 0
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-17 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "name": "Employee Access Report",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
