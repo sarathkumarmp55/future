@@ -8,7 +8,7 @@ automatic "Completed" at 100% is held at "In Progress" until an HOD or HR closes
 
 import frappe
 from frappe import _
-from frappe.utils import flt, today
+from frappe.utils import cstr, flt, getdate, today
 
 from future.hr.goals import policy
 from future.hr.performance.policy import require_enabled
@@ -79,6 +79,7 @@ def _create_missing(doc) -> list[str]:
 				**{field: doc.get(source) for field, source in SYNCED.items()},
 			}
 		)
+		goal.flags.via_goals_flow = True
 		goal.insert(ignore_permissions=True)
 		created.append(goal.name)
 	return created
@@ -96,6 +97,7 @@ def _sync_open_goals(doc) -> None:
 				goal.set(field, doc.get(source))
 				changed = True
 		if changed:
+			goal.flags.via_goals_flow = True
 			goal.save(ignore_permissions=True)
 
 
@@ -119,6 +121,7 @@ def add_update(goal: str, value: float, note: str) -> None:
 		frappe.throw(_("The value cannot be negative."))
 	doc.append("custom_updates", {"date": today(), "value": value, "note": note, "by": user})
 	doc.custom_achieved_value = value
+	doc.flags.via_goals_flow = True
 	doc.save(ignore_permissions=True)
 
 
@@ -147,6 +150,7 @@ def close(goal: str, remarks: str, final_value: float | None = None) -> None:
 	doc.custom_closure_remarks = remarks
 	doc.status = COMPLETED
 	doc.flags.closing = True
+	doc.flags.via_goals_flow = True
 	doc.save(ignore_permissions=True)
 
 
@@ -154,8 +158,12 @@ def close(goal: str, remarks: str, final_value: float | None = None) -> None:
 
 
 def on_goal_validate(doc, method=None) -> None:
+	before = doc.get_doc_before_save()
+	_guard_flow_fields(doc, before)
+	known = {row.name for row in before.get("custom_updates") or []} if before else set()
 	for row in doc.get("custom_updates") or []:
-		row.by = row.by or frappe.session.user
+		if not row.name or row.name not in known:
+			row.by = frappe.session.user  # a new row is always by whoever enters it
 		row.date = row.date or today()
 	if not _ours(doc):
 		return
@@ -166,6 +174,47 @@ def on_goal_validate(doc, method=None) -> None:
 		progress = min(flt(doc.custom_achieved_value) / target * 100, 100)
 		doc.progress = flt(max(progress, 0), doc.precision("progress"))
 	_hold_status(doc)
+
+
+# set only by the goals flow (add_update, close, assignments); custom_achieved_value is not among them:
+# auto sources (Task 4) write it directly, and a Manual goal's value comes from its update rows anyway
+FLOW_FIELDS = ("custom_assignment", "custom_assigned_by", "custom_closure_remarks")
+
+
+def _privileged(user: str) -> bool:
+	return policy.base.is_hr(user) or "System Manager" in frappe.get_roles(user)
+
+
+def _rows(doc) -> list[tuple]:
+	"""The update rows, normalised (a client sends dates and numbers as strings)."""
+	return [
+		(row.name, str(getdate(row.date)) if row.date else "", flt(row.value), cstr(row.note), cstr(row.by))
+		for row in doc.get("custom_updates") or []
+	]
+
+
+def _guard_flow_fields(doc, before) -> None:
+	"""Outside the flow, only HR / System Managers may set the assignment, assigned-by, closure remarks or
+	the update rows: role rights let an employee create and write goals over /api/resource, and the
+	read-only flags are only for the form."""
+	if doc.flags.via_goals_flow or _privileged(frappe.session.user):
+		return
+	if before is None:
+		changed = [f for f in FLOW_FIELDS if doc.get(f)] + (
+			["custom_updates"] if doc.get("custom_updates") else []
+		)
+	else:
+		changed = [f for f in FLOW_FIELDS if (doc.get(f) or None) != (before.get(f) or None)]
+		if _rows(doc) != _rows(before):
+			changed.append("custom_updates")
+	if changed:
+		labels = ", ".join(_(doc.meta.get_label(f)) for f in changed)
+		frappe.throw(
+			_("{0} can only be changed through goal assignments, progress updates and closure.").format(
+				labels
+			),
+			frappe.PermissionError,
+		)
 
 
 def _ours(doc) -> bool:

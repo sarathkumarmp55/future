@@ -324,3 +324,81 @@ class TestGoals(PerformanceTestCase):
 		doc.progress = 100
 		doc.save(ignore_permissions=True)
 		self.assertEqual(doc.status, "Completed")
+
+	# flow-only fields (review fix round 1)
+
+	def _as(self, user, fn):
+		frappe.set_user(user)
+		try:
+			return fn()
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_direct_insert_with_closure_remarks_refused(self):
+		goal = frappe.get_doc(
+			{
+				"doctype": "Goal",
+				"goal_name": "Forged",
+				"employee": self.emp,
+				"start_date": today(),
+				"custom_target_value": 5,
+				"custom_closure_remarks": "Closed by me",
+			}
+		)
+		with self.assertRaises(frappe.PermissionError):
+			self._as(self.emp_user, lambda: goal.insert(ignore_permissions=True))
+		self.assertFalse(frappe.db.exists("Goal", {"goal_name": "Forged", "employee": self.emp}))
+
+	def test_direct_assignment_link_refused(self):
+		assignment = self._assign(self.rm_user, "Individual", employee=self.emp3)
+		goal = frappe.get_doc(
+			{
+				"doctype": "Goal",
+				"goal_name": "Hijack",
+				"employee": self.emp,
+				"start_date": today(),
+				"custom_target_value": 5,
+				"custom_assignment": assignment.name,
+			}
+		)
+		with self.assertRaises(frappe.PermissionError):
+			self._as(self.emp_user, lambda: goal.insert(ignore_permissions=True))
+		# nor on an existing goal of their own
+		plain = frappe.get_doc(
+			{"doctype": "Goal", "goal_name": "Own", "employee": self.emp, "start_date": today()}
+		).insert(ignore_permissions=True)
+		plain.custom_assignment = assignment.name
+		with self.assertRaises(frappe.PermissionError):
+			self._as(self.emp_user, lambda: plain.save(ignore_permissions=True))
+		self.assertEqual(set(self._goals(assignment.name)), {self.emp3})
+
+	def test_direct_update_row_refused(self):
+		goal = self._goal()
+		doc = frappe.get_doc("Goal", goal)
+		doc.append("custom_updates", {"value": 8, "note": "typed in", "by": self.rm_user})
+		with self.assertRaises(frappe.PermissionError):
+			self._as(self.emp_user, lambda: doc.save(ignore_permissions=True))
+		self.assertEqual(frappe.get_doc("Goal", goal).custom_updates, [])
+		# HR may, and the row is theirs whatever "by" says
+		doc = frappe.get_doc("Goal", goal)
+		doc.append("custom_updates", {"value": 3, "note": "HR fix", "by": self.rm_user})
+		self._as(self.hr_user, lambda: doc.save(ignore_permissions=True))
+		row = frappe.get_doc("Goal", goal).custom_updates[0]
+		self.assertEqual((row.value, row.by), (3, self.hr_user))
+
+	def test_flow_update_still_records_session_user(self):
+		goal = self._goal()
+		self._update_as(self.rm_user, goal, 2, "by RM")
+		self._update_as(self.emp_user, goal, 3, "by me")
+		rows = frappe.get_doc("Goal", goal).custom_updates
+		self.assertEqual([(r.value, r.by) for r in rows], [(2, self.rm_user), (3, self.emp_user)])
+
+	def test_auto_source_achieved_written_directly(self):
+		goal = self._goal(source="Admissions")
+		doc = frappe.get_doc("Goal", goal)
+		doc.custom_achieved_value = 7
+		self._as(self.emp_user, lambda: doc.save(ignore_permissions=True))
+		doc = frappe.get_doc("Goal", goal)
+		self.assertEqual(doc.custom_achieved_value, 7)
+		self.assertEqual(doc.progress, 70)
+		self.assertEqual(doc.status, "In Progress")
