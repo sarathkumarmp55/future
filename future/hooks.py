@@ -252,6 +252,7 @@ _SLIP_CHILD_CONDITIONS = "future.mobile.utils.payslip_access.child_query_conditi
 permission_query_conditions = {
     "*": "future.hr.salary_privacy.query_conditions",
     "HR Policy": "future.future.doctype.hr_policy.hr_policy.query_conditions",
+    "Employee Referral": "future.hr.referral.query_conditions",
     "Lead": "future.permissions.visibility.lead_query_conditions",
     "Opportunity": "future.permissions.visibility.opportunity_query_conditions",
     "Contact": "future.permissions.visibility.contact_query_conditions",
@@ -294,6 +295,7 @@ has_permission = {
     "Performance Appraisal": "future.hr.performance.permissions.has_permission",
     "Goal": "future.hr.goals.permissions.goal_has_permission",
     "Goal Assignment": "future.hr.goals.permissions.assignment_has_permission",
+    "Employee Referral": "future.hr.referral.has_permission",
 }
 
 scheduler_events = {
@@ -446,6 +448,8 @@ after_migrate = [
 override_doctype_class = {
     # Attendance for pay runs from the 24th to the 23rd (Future HR Settings).
     "Salary Slip": "future.hr.salary_slip.FutureSalarySlip",
+    # a referral from the app has no email: the one-per-email check applies only when there is one.
+    "Employee Referral": "future.hr.referral.FutureEmployeeReferral",
 }
 
 # Document Events

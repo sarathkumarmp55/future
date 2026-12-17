@@ -216,6 +216,20 @@
    "description": "Manpower Requisition Forms in Future Connect."
   },
   {
+   "fieldname": "jobs_enabled",
+   "fieldtype": "Check",
+   "label": "Enable Job Openings",
+   "default": "0",
+   "description": "Published, open Job Openings in Future Connect."
+  },
+  {
+   "fieldname": "referrals_enabled",
+   "fieldtype": "Check",
+   "label": "Enable Employee Referral",
+   "default": "0",
+   "description": "The referral form (candidate and CV to HR) in Future Connect."
+  },
+  {
    "fieldname": "performance_management_role",
    "fieldtype": "Link",
    "options": "Role",
@@ -312,6 +326,8 @@
   "performance_enabled",
   "goals_enabled",
   "mrf_enabled",
+  "jobs_enabled",
+  "referrals_enabled",
   "performance_management_role",
   "mrf_requester_role",
   "column_break_performance",

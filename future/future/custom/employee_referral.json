@@ -1,0 +1,88 @@
+{
+ "custom_fields": [
+  {
+   "doctype": "Custom Field",
+   "dt": "Employee Referral",
+   "name": "Employee Referral-custom_applied_designation",
+   "fieldname": "custom_applied_designation",
+   "fieldtype": "Data",
+   "label": "Applied Designation",
+   "insert_after": "for_designation",
+   "module": "future",
+   "creation": "2026-12-17 20:00:00.000000",
+   "modified": "2026-12-17 20:00:00.000000",
+   "modified_by": "Administrator",
+   "owner": "Administrator",
+   "is_system_generated": 0
+  },
+  {
+   "doctype": "Custom Field",
+   "dt": "Employee Referral",
+   "name": "Employee Referral-custom_preferred_location",
+   "fieldname": "custom_preferred_location",
+   "fieldtype": "Data",
+   "label": "Preferred Work Location",
+   "insert_after": "custom_applied_designation",
+   "module": "future",
+   "creation": "2026-12-17 20:00:00.000000",
+   "modified": "2026-12-17 20:00:00.000000",
+   "modified_by": "Administrator",
+   "owner": "Administrator",
+   "is_system_generated": 0
+  }
+ ],
+ "custom_perms": [],
+ "doctype": "Employee Referral",
+ "links": [],
+ "property_setters": [
+  {
+   "doctype": "Property Setter",
+   "name": "Employee Referral-last_name-reqd",
+   "doc_type": "Employee Referral",
+   "doctype_or_field": "DocField",
+   "field_name": "last_name",
+   "property": "reqd",
+   "property_type": "Check",
+   "value": "0",
+   "module": "future",
+   "creation": "2026-12-17 20:00:00.000000",
+   "modified": "2026-12-17 20:00:00.000000",
+   "modified_by": "Administrator",
+   "owner": "Administrator",
+   "is_system_generated": 0
+  },
+  {
+   "doctype": "Property Setter",
+   "name": "Employee Referral-email-reqd",
+   "doc_type": "Employee Referral",
+   "doctype_or_field": "DocField",
+   "field_name": "email",
+   "property": "reqd",
+   "property_type": "Check",
+   "value": "0",
+   "module": "future",
+   "creation": "2026-12-17 20:00:00.000000",
+   "modified": "2026-12-17 20:00:00.000000",
+   "modified_by": "Administrator",
+   "owner": "Administrator",
+   "is_system_generated": 0
+  },
+  {
+   "doctype": "Property Setter",
+   "name": "Employee Referral-for_designation-reqd",
+   "doc_type": "Employee Referral",
+   "doctype_or_field": "DocField",
+   "field_name": "for_designation",
+   "property": "reqd",
+   "property_type": "Check",
+   "value": "0",
+   "module": "future",
+   "creation": "2026-12-17 20:00:00.000000",
+   "modified": "2026-12-17 20:00:00.000000",
+   "modified_by": "Administrator",
+   "owner": "Administrator",
+   "is_system_generated": 0
+  }
+ ],
+ "sync_on_migrate": 1
+}

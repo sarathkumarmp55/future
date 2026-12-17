@@ -1,0 +1,55 @@
+{
+ "custom_fields": [
+  {
+   "doctype": "Custom Field",
+   "dt": "Job Opening",
+   "name": "Job Opening-custom_qualification",
+   "fieldname": "custom_qualification",
+   "fieldtype": "Small Text",
+   "label": "Qualification",
+   "insert_after": "designation",
+   "module": "future",
+   "creation": "2026-12-17 20:00:00.000000",
+   "modified": "2026-12-17 20:00:00.000000",
+   "modified_by": "Administrator",
+   "owner": "Administrator",
+   "is_system_generated": 0
+  },
+  {
+   "doctype": "Custom Field",
+   "dt": "Job Opening",
+   "name": "Job Opening-custom_experience",
+   "fieldname": "custom_experience",
+   "fieldtype": "Data",
+   "label": "Experience",
+   "insert_after": "custom_qualification",
+   "module": "future",
+   "creation": "2026-12-17 20:00:00.000000",
+   "modified": "2026-12-17 20:00:00.000000",
+   "modified_by": "Administrator",
+   "owner": "Administrator",
+   "is_system_generated": 0
+  },
+  {
+   "doctype": "Custom Field",
+   "dt": "Job Opening",
+   "name": "Job Opening-custom_work_location",
+   "fieldname": "custom_work_location",
+   "fieldtype": "Link",
+   "label": "Work Location",
+   "insert_after": "custom_experience",
+   "options": "Work Location",
+   "module": "future",
+   "creation": "2026-12-17 20:00:00.000000",
+   "modified": "2026-12-17 20:00:00.000000",
+   "modified_by": "Administrator",
+   "owner": "Administrator",
+   "is_system_generated": 0
+  }
+ ],
+ "custom_perms": [],
+ "doctype": "Job Opening",
+ "links": [],
+ "property_setters": [],
+ "sync_on_migrate": 1
+}

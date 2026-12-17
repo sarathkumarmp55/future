@@ -1,17 +1,19 @@
-"""Performance, Goals and MRF: settings, feature switches, who is who, and the after_migrate seeding."""
+"""Performance, Goals, MRF, Job Openings and Referrals: settings, feature switches, who is who, and the after_migrate seeding."""
 
 import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
 SETTINGS = "Future HR Settings"
-FEATURES = ("performance", "goals", "mrf")
+FEATURES = ("performance", "goals", "mrf", "jobs", "referrals")
 HR_ROLES = ("HR Manager", "HR User")
 # the Future HR Settings fields of this feature (their defaults apply when nothing is stored)
 OWNED = (
 	"performance_enabled",
 	"goals_enabled",
 	"mrf_enabled",
+	"jobs_enabled",
+	"referrals_enabled",
 	"performance_management_role",
 	"mrf_requester_role",
 	"appraisal_quantitative_weight",

@@ -64,14 +64,19 @@ def bootstrap() -> dict:
 
 
 def services(user: str) -> dict:
-	"""Which Performance / Goals / MRF sections the app shows: each only while switched on in Future HR
-	Settings, and the team and MRF ones only for users with that scope. team_*: HR, management, or an RM
-	(reportees) or HOD (a department); team_performance also for anyone named appraiser. mrf: whoever may
-	raise one (management, the requester role, an HOD)."""
+	"""Which Performance / Goals / MRF / Job Openings / Referral sections the app shows: each only while
+	switched on in Future HR Settings, and the team and MRF ones only for users with that scope. team_*:
+	HR, management, or an RM (reportees) or HOD (a department); team_performance also for anyone named
+	appraiser. mrf: whoever may raise one (management, the requester role, an HOD). jobs and referral:
+	every employee."""
 	conf = hr_policy.settings()
 	on = {feature: bool(cint(conf.get(f"{feature}_enabled"))) for feature in hr_policy.FEATURES}
-	flags = dict.fromkeys(("performance", "team_performance", "goals", "team_goals", "mrf"), False)
-	if not any(on.values()):
+	flags = dict.fromkeys(
+		("performance", "team_performance", "goals", "team_goals", "mrf", "jobs", "referral"), False
+	)
+	flags["jobs"] = on["jobs"]
+	flags["referral"] = on["referrals"]
+	if not any(on[feature] for feature in ("performance", "goals", "mrf")):
 		return flags
 	departments = goals_policy.hod_departments(user)
 	team = goals_policy.unrestricted(user) or bool(departments) or bool(goals_policy.reportees(user))

@@ -202,7 +202,7 @@ class TestServicesFlags(PerformanceTestCase):
 			frappe.set_user("Administrator")
 
 	def test_services_flags_by_role_and_setting(self):
-		keys = {"performance", "team_performance", "goals", "team_goals", "mrf"}
+		keys = {"performance", "team_performance", "goals", "team_goals", "mrf", "jobs", "referral"}
 		off = dict.fromkeys(keys, False)
 		self.set_settings(performance_enabled=0, goals_enabled=0, mrf_enabled=0)
 		for user in (self.emp_user, self.rm_user, self.hod_user, self.hr_user):
