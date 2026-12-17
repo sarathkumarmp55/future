@@ -102,6 +102,8 @@ doc_events = {
     "Leave Allocation": {"validate": "future.mobile.connect.allocations.set_comp_off_expiry"},
     # Performance: the cycle going In Progress creates the scorecards (future/hr/performance/flow.py).
     "Appraisal Cycle": {"on_update": "future.hr.performance.flow.on_cycle_update"},
+    # Goals: progress from target/achieved; HRMS's auto-Completed held until closed (future/hr/goals/flow.py).
+    "Goal": {"validate": "future.hr.goals.flow.on_goal_validate"},
     "Version": {"before_insert": "future.hr.resignation.permissions.strip_private_changes"},
     "Program Enrollment": {
         "validate": "future.admissions.enrollment_validate",
@@ -264,6 +266,8 @@ permission_query_conditions = {
     "Resignation": "future.hr.resignation.permissions.query_conditions",
     "Tenure Review": "future.hr.tenure.permissions.query_conditions",
     "Performance Appraisal": "future.hr.performance.permissions.query_conditions",
+    "Goal": "future.hr.goals.permissions.goal_query_conditions",
+    "Goal Assignment": "future.hr.goals.permissions.assignment_query_conditions",
 }
 
 has_permission = {
@@ -283,6 +287,8 @@ has_permission = {
     "Resignation": "future.hr.resignation.permissions.has_permission",
     "Tenure Review": "future.hr.tenure.permissions.has_permission",
     "Performance Appraisal": "future.hr.performance.permissions.has_permission",
+    "Goal": "future.hr.goals.permissions.goal_has_permission",
+    "Goal Assignment": "future.hr.goals.permissions.assignment_has_permission",
 }
 
 scheduler_events = {

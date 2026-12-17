@@ -1,0 +1,56 @@
+{
+ "actions": [],
+ "creation": "2026-12-16 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "name": "Goal Update",
+ "fields": [
+  {
+   "fieldname": "date",
+   "fieldtype": "Date",
+   "label": "Date",
+   "in_list_view": 1,
+   "default": "Today"
+  },
+  {
+   "fieldname": "value",
+   "fieldtype": "Float",
+   "label": "Value",
+   "in_list_view": 1,
+   "reqd": 1,
+   "description": "The new achieved total"
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "By",
+   "in_list_view": 1,
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "date",
+  "value",
+  "note",
+  "by"
+ ],
+ "permissions": []
+}

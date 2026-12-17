@@ -1,0 +1,199 @@
+{
+ "actions": [],
+ "creation": "2026-12-16 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "GA-.YYYY.-.#####",
+ "naming_rule": "Expression (old style)",
+ "track_changes": 1,
+ "title_field": "goal_name",
+ "show_title_field_in_link": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "HR User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Employee",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1
+  }
+ ],
+ "name": "Goal Assignment",
+ "fields": [
+  {
+   "fieldname": "goal_name",
+   "fieldtype": "Data",
+   "label": "Goal",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "scope",
+   "fieldtype": "Select",
+   "label": "Assign To",
+   "options": "Individual\nTeam\nDepartment\nDesignation",
+   "default": "Individual",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Team = your direct reportees. Every person in scope gets their own goal with this target."
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "options": "Employee",
+   "label": "Employee",
+   "depends_on": "eval:doc.scope=='Individual'",
+   "mandatory_depends_on": "eval:doc.scope=='Individual'"
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Employee Name",
+   "fetch_from": "employee.employee_name",
+   "read_only": 1,
+   "depends_on": "eval:doc.scope=='Individual'"
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "options": "Department",
+   "label": "Department",
+   "depends_on": "eval:doc.scope=='Department'",
+   "mandatory_depends_on": "eval:doc.scope=='Department'"
+  },
+  {
+   "fieldname": "designation",
+   "fieldtype": "Link",
+   "options": "Designation",
+   "label": "Designation",
+   "depends_on": "eval:doc.scope=='Designation'",
+   "mandatory_depends_on": "eval:doc.scope=='Designation'"
+  },
+  {
+   "fieldname": "column_break_scope",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "start_date",
+   "fieldtype": "Date",
+   "label": "Start Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "end_date",
+   "fieldtype": "Date",
+   "label": "Deadline",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "created_by_user",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Created By",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_target",
+   "fieldtype": "Section Break",
+   "label": "Target"
+  },
+  {
+   "fieldname": "target_value",
+   "fieldtype": "Float",
+   "label": "Target Value",
+   "reqd": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "unit",
+   "fieldtype": "Select",
+   "label": "Unit",
+   "options": "Number\nAmount (₹)\nPercent",
+   "default": "Number",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_target",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Source",
+   "options": "Manual\nAdmissions\nFee Revenue",
+   "default": "Manual",
+   "reqd": 1,
+   "description": "Manual: progress updates by the employee, RM or HOD. Admissions / Fee Revenue: filled from ERP."
+  },
+  {
+   "fieldname": "measurement",
+   "fieldtype": "Small Text",
+   "label": "Measurement"
+  }
+ ],
+ "field_order": [
+  "goal_name",
+  "scope",
+  "employee",
+  "employee_name",
+  "department",
+  "designation",
+  "column_break_scope",
+  "start_date",
+  "end_date",
+  "created_by_user",
+  "section_target",
+  "target_value",
+  "unit",
+  "column_break_target",
+  "source",
+  "measurement"
+ ]
+}
