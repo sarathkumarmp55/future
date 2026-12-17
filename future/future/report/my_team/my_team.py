@@ -10,7 +10,6 @@ from frappe import _
 
 from future.hr.access import scope
 from future.hr.access.settings import is_restricted
-from future.mobile.connect.team import team_of
 
 FIELDS = (
 	"name",
@@ -37,7 +36,10 @@ def _names(user: str) -> list[str] | None:
 	if is_restricted(user):
 		return scope.team_employees(user)
 	if is_restricted(user, ignore_switch=True):
-		return team_of(user)  # switch off: the Connect team
+		# switch off: the Connect rule (reporting manager, leave approver, HOD subtree), any status so the
+		# Status filter behaves as it does with the switch on
+		own = scope.own_employees(user)
+		return sorted(scope.team_members(user, own, {"name": ("not in", own)} if own else {}))
 	return None
 
 

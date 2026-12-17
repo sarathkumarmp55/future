@@ -798,6 +798,7 @@ def run_report(
 		report_name, filters, js_filters, are_default_filters
 	)
 	guard_report(report_name, filters)
+	custom_columns = access_reports.fixed_columns(report_name, custom_columns)
 	return run(
 		report_name, filters=filters, user=user, ignore_prepared_report=ignore_prepared_report or run_live,
 		custom_columns=custom_columns, is_tree=is_tree, parent_field=parent_field,
@@ -813,6 +814,9 @@ def export_report():
 
 	# the guarded filters go into form_dict, which export_query copies (and queues) as they are
 	access_reports.guard_export(frappe.local.form_dict)
+	if access_reports.self_scoped(frappe.local.form_dict.get("report_name")):
+		access_reports.fixed_columns(frappe.local.form_dict.get("report_name"), None)
+		frappe.local.form_dict.pop("custom_columns", None)
 	guard_report(frappe.local.form_dict.get("report_name"), frappe.local.form_dict.get("filters"))
 
 	return export_query()

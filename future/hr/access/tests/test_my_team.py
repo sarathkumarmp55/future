@@ -87,11 +87,12 @@ class TestMyTeam(IntegrationTestCase):
 		frappe.db.set_single_value(SETTINGS, "employee_access_enabled", on)
 		settings.clear_cache()
 
-	def _run(self, user, **filters):
+	def _run(self, user, custom_columns=None, **filters):
 		frappe.set_user(user)
 		settings.clear_cache()
 		filters.setdefault("status", "Active")
-		result = salary_privacy.run_report(REPORT, json.dumps(filters))
+		result = salary_privacy.run_report(REPORT, json.dumps(filters), custom_columns=custom_columns)
+		self.columns = result["columns"]
 		return result["result"], [c["fieldname"] for c in result["columns"]]
 
 	def _ids(self, rows):
@@ -102,6 +103,7 @@ class TestMyTeam(IntegrationTestCase):
 		rows, columns = self._run(self.manager)
 		self.assertEqual(columns, COLUMNS)
 		self.assertFalse(PRIVATE & set(columns))
+		self.assertEqual(next(c for c in self.columns if c["fieldname"] == "employee")["fieldtype"], "Data")
 		for row in rows:
 			self.assertEqual(set(row), set(COLUMNS))
 		self.assertIn(self.reportee, self._ids(rows))
@@ -150,3 +152,34 @@ class TestMyTeam(IntegrationTestCase):
 		frappe.db.set_value("Employee", self.reportee, "status", "Inactive")
 		self.assertNotIn(self.reportee, self._ids(self._run(self.manager)[0]))
 		self.assertIn(self.reportee, self._ids(self._run(self.manager, status="Inactive")[0]))
+
+	def test_switch_off_status_filter_matches_switch_on(self):
+		frappe.db.set_value("Employee", self.reportee, "status", "Inactive")
+		for on in (0, 1):
+			self._enable(on)
+			self.assertNotIn(self.reportee, self._ids(self._run(self.manager)[0]))
+			self.assertIn(self.reportee, self._ids(self._run(self.manager, status="Inactive")[0]))
+
+	def test_my_team_not_governed_by_guard(self):
+		from future.hr.access import reports
+
+		self._enable(1)
+		self.assertEqual(frappe.db.get_value("Report", REPORT, "ref_doctype"), "Employee")
+		self.assertFalse(reports.governed(REPORT))
+		self.assertEqual(self._run(self.manager)[1], COLUMNS)
+
+	def test_my_team_ignores_custom_columns(self):
+		custom = [
+			{
+				"doctype": "Employee",
+				"fieldname": "date_of_birth",
+				"link_field": {"fieldname": "employee"},
+				"insert_after_index": 0,
+			}
+		]
+		for on in (0, 1):
+			self._enable(on)
+			for user in (self.manager, self.hr):
+				_rows, columns = self._run(user, custom_columns=custom)
+				self.assertNotIn("date_of_birth", columns)
+				self.assertEqual(columns, COLUMNS)

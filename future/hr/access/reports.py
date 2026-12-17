@@ -23,6 +23,8 @@ from future.hr.access.settings import is_restricted, report_rule
 # Salary Privacy lets a restricted user run these for their own employee (spec §13 call 2)
 OWN_SALARY_REPORTS = frozenset(("Employee CTC Break-up", "Income Tax Computation"))
 MAX_REPORT_CHAIN = 10
+# reports that enforce their own scope and have fixed columns (the guard leaves them alone)
+SELF_SCOPED_REPORTS = frozenset(("My Team",))
 
 
 def _refuse(message: str):
@@ -95,6 +97,8 @@ def _employee_filter(report_name: str) -> str:
 
 def _hr_report(report: frappe._dict) -> bool:
 	"""An unlisted report restricted users may not run: on a governed doctype, or from the HRMS app."""
+	if report.name in SELF_SCOPED_REPORTS:
+		return False
 	if report.ref_doctype and frappe.db.exists("DocType", report.ref_doctype) and _target(report.ref_doctype):
 		return True
 	return frappe.local.module_app.get(frappe.scrub(report.module or "")) == HRMS
@@ -155,6 +159,22 @@ def _stored_filters(report_name: str) -> dict:
 	return dict(stored) if isinstance(stored, dict) else {}
 
 
+def self_scoped(report_name: str | None) -> bool:
+	"""Whether the report is (or is a Custom Report built on) a self-scoped report with fixed columns."""
+	report = _report(report_name) if report_name else None
+	return bool(report) and report.name in SELF_SCOPED_REPORTS
+
+
+def fixed_columns(report_name: str | None, custom_columns):
+	"""custom_columns for run_report: dropped for a self-scoped report (its columns are fixed), whoever
+	runs it. A Custom Report built on one is refused, since its stored columns would add fields."""
+	if not self_scoped(report_name):
+		return custom_columns
+	if report_name not in SELF_SCOPED_REPORTS:
+		_not_available()
+	return None
+
+
 def guard_run(report_name: str, filters, js_filters, are_default_filters):
 	"""run_report's (filters, js_filters, run_live, are_default_filters). Untouched for unrestricted users and
 	reports the guard does not govern. For a restricted user's governed report: a Custom Report's saved
@@ -208,6 +228,8 @@ def save_report(reference_report: str, report_name: str, columns: str | list, fi
 	governed (listed, refused or HR) report, whose stored filters would otherwise outlive the guard."""
 	from frappe.desk.query_report import save_report as original
 
+	if self_scoped(reference_report):
+		_not_available()
 	if is_restricted(frappe.session.user):
 		# frappe updates an existing Custom Report of that name instead of the reference: check both
 		existing = frappe.db.exists(
