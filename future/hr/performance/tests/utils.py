@@ -57,6 +57,24 @@ def demo_rows(rated: bool = True) -> list[dict]:
 	return rows
 
 
+def private_file(user: str, file_url: str, attached_to: tuple[str, str] | None = None) -> str:
+	"""A private File row owned by the user at file_url (no content on disk: the flow checks the row)."""
+	doc = frappe.get_doc(
+		{
+			"doctype": "File",
+			"file_name": file_url.rsplit("/", 1)[-1],
+			"file_url": file_url,
+			"is_private": 1,
+			"attached_to_doctype": attached_to and attached_to[0],
+			"attached_to_name": attached_to and attached_to[1],
+		}
+	)
+	doc.set_new_name()
+	doc.db_insert()
+	frappe.db.set_value("File", doc.name, "owner", user, update_modified=False)  # db_insert sets the session user
+	return doc.name
+
+
 class PerformanceTestCase(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -138,6 +156,8 @@ class PerformanceTestCase(IntegrationTestCase):
 			frappe.delete_doc("Employee", name, force=True, ignore_permissions=True)
 		for dept in reversed(self.departments):
 			frappe.delete_doc("Department", dept, force=True, ignore_permissions=True)
+		if self.users:
+			frappe.db.delete("File", {"owner": ("in", self.users)})
 		for user in self.users:
 			frappe.delete_doc("User", user, force=True, ignore_permissions=True)
 		for role in self.roles:

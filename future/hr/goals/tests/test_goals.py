@@ -312,6 +312,41 @@ class TestGoals(PerformanceTestCase):
 		self.assertFalse(permissions.assignment_has_permission(assignment, "read", self.emp_user))
 		self.assertEqual(permissions.assignment_query_conditions(self.hr_user), "")
 
+	def test_goal_update_rows_follow_goal_visibility(self):
+		from frappe.model.db_query import DatabaseQuery
+
+		goal = self._goal()
+		other = self._goal(employee=self.emp3)
+		self._update_as(self.rm_user, goal, 2)
+		self._update_as(self.rm_user, other, 3)
+		args = {"filters": {"parent": ("in", (goal, other))}, "fields": ["parent", "value"]}
+
+		def seen(user):
+			parents = set()
+			frappe.set_user(user)
+			try:
+				for parent_doctype in ("Goal", None):
+					for fetch in (
+						lambda parent_doctype=parent_doctype: frappe.get_list(
+							"Goal Update", parent_doctype=parent_doctype, **args
+						),
+						lambda parent_doctype=parent_doctype: DatabaseQuery("Goal Update").execute(
+							parent_doctype=parent_doctype, user=user, **args
+						),
+					):
+						try:
+							parents.update(r.parent for r in fetch())
+						except frappe.PermissionError:
+							pass
+			finally:
+				frappe.set_user("Administrator")
+			return parents
+
+		self.assertEqual(seen(self.emp_user), {goal})
+		self.assertEqual(seen(self.other_user), set())
+		self.assertEqual(seen(self.rm_user), {goal, other})
+		self.assertEqual(seen(self.hr_user), {goal, other})
+
 	def test_plain_hrms_goal_keeps_hrms_behaviour(self):
 		"""A goal with no assignment and no target (HRMS's own use) completes at 100% as before."""
 		doc = frappe.get_doc(
@@ -371,6 +406,15 @@ class TestGoals(PerformanceTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			self._as(self.emp_user, lambda: plain.save(ignore_permissions=True))
 		self.assertEqual(set(self._goals(assignment.name)), {self.emp3})
+
+	def test_assignment_creator_cannot_be_changed(self):
+		assignment = self._assign(self.rm_user, "Individual", employee=self.emp3)
+		self.assertEqual(assignment.created_by_user, self.rm_user)
+		assignment.reload()
+		assignment.created_by_user = self.emp_user
+		with self.assertRaisesRegex(frappe.ValidationError, "cannot be changed"):
+			assignment.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value(ASSIGNMENT, assignment.name, "created_by_user"), self.rm_user)
 
 	def test_direct_update_row_refused(self):
 		goal = self._goal()

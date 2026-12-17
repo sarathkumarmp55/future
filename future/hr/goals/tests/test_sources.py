@@ -207,6 +207,7 @@ class TestGoalSources(PerformanceTestCase):
 	# refresh, daily
 
 	def test_refresh_sets_goal_value_and_progress(self):
+		self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[sources.refresh], ["POST"])
 		one = self._log(self._lead(self.emp_user)).name
 		self._log(self._lead(self.emp_user))
 		self._invoice(one, 150000)

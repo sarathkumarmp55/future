@@ -33,6 +33,17 @@ def goal_query_conditions(user: str | None = None) -> str:
 	return "(" + " or ".join(parts) + ")"
 
 
+def update_query_conditions(user: str | None = None, doctype: str | None = None) -> str:
+	"""Goal Update (progress rows): only the rows of goals the user may read."""
+	condition = goal_query_conditions(user)
+	if not condition:
+		return ""
+	return (
+		"(`tabGoal Update`.`parenttype` = 'Goal' and `tabGoal Update`.`parent` in "
+		f"(select `name` from `tabGoal` where {condition}))"
+	)
+
+
 def _goal_in_scope(employee: str, user: str) -> bool:
 	own = policy.own_employees(user)
 	if not own or not employee:

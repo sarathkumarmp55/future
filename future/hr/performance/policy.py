@@ -2,7 +2,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, cstr, flt
 
 SETTINGS = "Future HR Settings"
 FEATURES = ("performance", "goals", "mrf", "jobs", "referrals")
@@ -73,13 +73,18 @@ def is_management(user: str | None = None) -> bool:
 	return bool(role) and role in _roles(user)
 
 
+def _active(employee: str | None) -> bool:
+	return bool(employee) and frappe.db.get_value("Employee", employee, "status") == "Active"
+
+
 def appraiser_for(employee: str) -> str | None:
-	"""The employee's reporting manager; else the HOD of their department, walking up the department
-	tree past departments with no HOD (or whose HOD is the employee). Never the employee themself."""
+	"""The employee's Active reporting manager; else the Active HOD of their department, walking up the
+	department tree past departments with no Active HOD (or whose HOD is the employee). Never the
+	employee themself."""
 	row = frappe.db.get_value("Employee", employee, ["reports_to", "department"], as_dict=True)
 	if not row:
 		return None
-	if row.reports_to and row.reports_to != employee:
+	if row.reports_to and row.reports_to != employee and _active(row.reports_to):
 		return row.reports_to
 	department, seen = row.department, set()
 	while department and department not in seen:
@@ -89,7 +94,7 @@ def appraiser_for(employee: str) -> str | None:
 		)
 		if not dept:
 			break
-		if dept.custom_hod and dept.custom_hod != employee:
+		if dept.custom_hod and dept.custom_hod != employee and _active(dept.custom_hod):
 			return dept.custom_hod
 		department = dept.parent_department
 	return None
@@ -159,17 +164,28 @@ def ensure_management_access(role: str | None) -> None:
 		frappe.clear_cache(doctype=doctype)
 
 
+def _clean_location(value) -> str:
+	"""Whitespace (non-breaking spaces too) trimmed and runs of it made one space."""
+	return " ".join(cstr(value).replace("\u00a0", " ").split())
+
+
 def seed_work_locations() -> None:
-	"""One Work Location per distinct (trimmed) Employee.custom_work_location not yet in the master."""
+	"""One Work Location per distinct (cleaned) Employee.custom_work_location not yet in the master. A
+	value that cannot be made one is logged and skipped: odd employee data never fails a migrate."""
 	values = frappe.db.sql_list(
-		"select distinct trim(custom_work_location) from tabEmployee "
-		"where ifnull(trim(custom_work_location), '') != ''"
+		"select distinct custom_work_location from tabEmployee where ifnull(custom_work_location, '') != ''"
 	)
-	for location in values:
-		if not frappe.db.exists("Work Location", location):
+	for location in dict.fromkeys(filter(None, map(_clean_location, values))):
+		if frappe.db.exists("Work Location", location):
+			continue
+		frappe.db.savepoint("seed_work_location")
+		try:
 			frappe.get_doc({"doctype": "Work Location", "location": location, "enabled": 1}).insert(
 				ignore_permissions=True
 			)
+		except Exception:  # noqa: BLE001 - odd employee data never fails a migrate
+			frappe.db.rollback(save_point="seed_work_location")
+			frappe.log_error(title=f"Performance: could not seed Work Location {location!r}")
 
 
 def seed_tat_rules() -> None:

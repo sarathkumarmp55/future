@@ -9,6 +9,7 @@ from frappe.utils import cstr, nowdate
 from future.hr.performance.policy import require_enabled
 from future.hr.resignation import notify as base
 from future.mobile.connect.context import connect_api, current_employee
+from future.mobile.utils.files import own_private_file
 
 FEATURE = "referrals"
 MAX_CV_BYTES = 10 * 1024 * 1024
@@ -23,14 +24,7 @@ def _required(label: str, value) -> str:
 
 def _check_cv(cv_url: str) -> None:
 	"""The CV must be the caller's own private PDF of at most 10 MB."""
-	row = frappe.db.get_value(
-		"File",
-		{"file_url": cv_url, "owner": frappe.session.user, "is_private": 1},
-		["name", "file_name", "file_size"],
-		as_dict=True,
-	)
-	if not row:
-		frappe.throw(_("Upload your CV as a private file first."), frappe.ValidationError)
+	row = own_private_file(cv_url, message=_("Upload your CV as a private file first."))
 	if not (row.file_name or cv_url).lower().endswith(".pdf"):
 		frappe.throw(_("The CV must be a PDF."), frappe.ValidationError)
 	if (row.file_size or 0) > MAX_CV_BYTES:

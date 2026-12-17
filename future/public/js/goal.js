@@ -1,7 +1,9 @@
 // Goals: an Admissions / Fee Revenue goal is calculated from approved Payment Approval Logs and their
 // Sales Invoices (future.hr.goals.sources). "Refresh" recalculates now; "Calculated from" lists them.
+// Shown only while Goals is switched on (frappe.boot.goals_enabled, future.hr.performance.desk).
 frappe.ui.form.on("Goal", {
 	refresh(frm) {
+		if (!frappe.boot.goals_enabled) return;
 		if (frm.is_new() || !["Admissions", "Fee Revenue"].includes(frm.doc.custom_source)) return;
 		frm.add_custom_button(__("Refresh"), () => {
 			frappe

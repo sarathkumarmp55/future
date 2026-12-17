@@ -1,3 +1,5 @@
+from unittest import mock
+
 import frappe
 
 from future.hr.performance import permissions, policy, scoring
@@ -96,6 +98,12 @@ class TestScoring(PerformanceTestCase):
 		# no department and no RM
 		self.assertIsNone(policy.appraiser_for(self.rm_emp))
 		self.assertIsNone(policy.appraiser_for("No Such Employee"))
+		# only an Active RM or HOD: an inactive one is passed over (the walk goes on up)
+		frappe.db.set_value("Employee", self.emp, "reports_to", self.rm_emp)
+		frappe.db.set_value("Employee", self.rm_emp, "status", "Left")
+		self.assertEqual(policy.appraiser_for(self.emp), self.hod_emp)
+		frappe.db.set_value("Employee", self.hod_emp, "status", "Inactive")
+		self.assertIsNone(policy.appraiser_for(self.emp))
 
 	def test_raw_status_write_refused_without_flow(self):
 		self._org()
@@ -208,9 +216,22 @@ class TestScoring(PerformanceTestCase):
 		self._emp("Kochi", custom_work_location="  Perftest Kochi ")
 		self._emp("Kochi Two", custom_work_location="Perftest Kochi")
 		self._emp("Calicut", custom_work_location="Perftest Calicut")
-		self.work_locations += ["Perftest Kochi", "Perftest Calicut"]
+		self._emp("Calicut Two", custom_work_location="\u00a0Perftest\u00a0 Calicut\u00a0")
+		self._emp("Broken", custom_work_location="Perftest Broken")
+		self.work_locations += ["Perftest Kochi", "Perftest Calicut", "Perftest Broken"]
 		frappe.db.delete("MRF TAT Rule", {"parent": SETTINGS, "parenttype": SETTINGS})
-		policy.after_migrate()
+		real_get_doc = frappe.get_doc
+
+		def get_doc(*args, **kwargs):
+			if args and isinstance(args[0], dict) and args[0].get("location") == "Perftest Broken":
+				raise frappe.ValidationError("odd data")
+			return real_get_doc(*args, **kwargs)
+
+		# one location that cannot be made is logged and skipped; the migrate goes on
+		with mock.patch("frappe.get_doc", side_effect=get_doc), mock.patch("frappe.log_error") as logged:
+			policy.after_migrate()
+		logged.assert_called_once()
+		self.assertFalse(frappe.db.exists("Work Location", "Perftest Broken"))
 		self.assertTrue(frappe.db.exists("Role", "Perftest Management"))
 		self.assertTrue(frappe.db.exists("Role", "Perftest Requester"))
 		self.assertTrue(frappe.db.get_value("Work Location", "Perftest Kochi", "enabled"))
@@ -232,7 +253,8 @@ class TestScoring(PerformanceTestCase):
 		self.assertEqual(
 			frappe.db.get_value("MRF TAT Rule", {"parent": SETTINGS, "category": "Managerial"}, "days"), 60
 		)
-		self.assertEqual(frappe.db.count("Work Location", {"name": ("like", "Perftest%")}), 2)
+		# (the one skipped before is made now)
+		self.assertEqual(frappe.db.count("Work Location", {"name": ("like", "Perftest%")}), 3)
 		self.assertEqual(policy.settings().mrf_tat_rules[2].days, 60)
 
 	def test_settings_defaults(self):
@@ -284,6 +306,47 @@ class TestScoring(PerformanceTestCase):
 			self._move(mine, status)
 			self.assertEqual(self._visible(self.emp_user, names), {mine.name}, status)
 			self.assertTrue(self._can(self.emp_user, mine.name), status)
+
+	def _rows_seen(self, user, names):
+		"""The parents of the Performance Appraisal Rows the user can list, by every list path."""
+		from frappe.model.db_query import DatabaseQuery
+
+		doctype = "Performance Appraisal Row"
+		args = {"filters": {"parent": ("in", names)}, "fields": ["parent", "appraiser_rating"]}
+		seen = set()
+		frappe.set_user(user)
+		try:
+			for parent_doctype in ("Performance Appraisal", None):
+				for fetch in (
+					lambda parent_doctype=parent_doctype: frappe.get_list(
+						doctype, parent_doctype=parent_doctype, **args
+					),
+					lambda parent_doctype=parent_doctype: DatabaseQuery(doctype).execute(
+						parent_doctype=parent_doctype, user=user, **args
+					),
+				):
+					try:
+						seen.update(r.parent for r in fetch())
+					except frappe.PermissionError:
+						pass
+		finally:
+			frappe.set_user("Administrator")
+		return seen
+
+	def test_appraisal_rows_follow_appraisal_visibility(self):
+		self._org()
+		self.set_settings(appraisal_show_appraiser_before_completed=0)
+		mine = self._appraisal(self.emp, appraiser=self.rm_emp, rows=demo_rows())
+		theirs = self._appraisal(self.other_emp, rows=demo_rows())
+		names = [mine.name, theirs.name]
+		self._move(mine, "Appraiser Submitted")
+		# the appraisee sees no rows (and so no appraiser ratings) before Completed, never another's
+		self.assertEqual(self._rows_seen(self.emp_user, names), set())
+		self.assertEqual(self._rows_seen(self.other_user, names), set())
+		self.assertEqual(self._rows_seen(self.rm_user, names), {mine.name})
+		self.assertEqual(self._rows_seen(self.hr_user, names), set(names))
+		self._move(mine, "Completed")
+		self.assertEqual(self._rows_seen(self.emp_user, names), {mine.name})
 
 	def test_management_role_from_settings(self):
 		self._org()

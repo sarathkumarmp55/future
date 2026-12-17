@@ -8,6 +8,7 @@ from future.hr.performance.tests.utils import (
 	DEMO_QUALITATIVE,
 	DEMO_QUANTITATIVE,
 	PerformanceTestCase,
+	private_file,
 )
 from future.mobile.connect import home
 from future.mobile.connect import performance as api
@@ -42,6 +43,7 @@ class TestConnectPerformance(PerformanceTestCase):
 		frappe.db.set_value("Appraisal Cycle", self.cycle, "status", "In Progress")
 		flow.create_scorecards(self.cycle)
 		self.name = frappe.db.get_value("Performance Appraisal", {"employee": self.emp})
+		private_file(self.emp_user, REPORT)
 
 	# helpers
 

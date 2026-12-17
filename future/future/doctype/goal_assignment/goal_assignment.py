@@ -33,6 +33,8 @@ class GoalAssignment(Document):
 				frappe.throw(_("Who the goal is assigned to cannot be changed. Make a new assignment."))
 			if before.source != self.source:
 				frappe.throw(_("The source cannot be changed. Make a new assignment."))
+			if before.created_by_user != self.created_by_user:
+				frappe.throw(_("Who made the assignment cannot be changed."))
 		elif not policy.can_create(frappe.session.user, self.scope, self.get(used) if used else None):
 			frappe.throw(
 				_("You cannot assign goals to this {0}.").format(_(self.scope)), frappe.PermissionError

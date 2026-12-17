@@ -38,6 +38,7 @@ from future.hr.performance.tests.utils import (
 	DEMO_QUANTITATIVE,
 	TAT_COLUMNS,
 	demo_rows,
+	private_file,
 )
 from future.mobile.api.v1 import approvals
 from future.mobile.connect import ess, goals, home, mrf, performance, salary
@@ -247,6 +248,9 @@ def _build() -> dict:
 		None,
 	)
 	written["performance.mine.open"] = _as(staff_user, performance.mine)
+	# the self-appraisal report each uploads (the flow takes only the caller's own private file)
+	for user in (third_user, second_user):
+		private_file(user, REPORT)
 	# Arjun: self-submitted, waiting for the HOD
 	_as(third_user, performance.save, card[third], ratings(card[third], "self"), SELF_COMMENTS, REPORT)
 	_as(third_user, performance.submit, card[third])

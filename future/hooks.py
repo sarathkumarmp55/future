@@ -272,7 +272,10 @@ permission_query_conditions = {
     "Resignation": "future.hr.resignation.permissions.query_conditions",
     "Tenure Review": "future.hr.tenure.permissions.query_conditions",
     "Performance Appraisal": "future.hr.performance.permissions.query_conditions",
+    # child tables listed on their own (no parent_doctype join) follow their parent's rule
+    "Performance Appraisal Row": "future.hr.performance.permissions.row_query_conditions",
     "Goal": "future.hr.goals.permissions.goal_query_conditions",
+    "Goal Update": "future.hr.goals.permissions.update_query_conditions",
     "Goal Assignment": "future.hr.goals.permissions.assignment_query_conditions",
 }
 
@@ -552,7 +555,11 @@ before_request = ["future.hr.salary_privacy.before_request"]
 # (before_request runs while the user is still Guest for bearer/token calls).
 auth_hooks = ["future.mobile.connect.gate.before_request"]
 on_login = "future.hr.salary_privacy.on_login"
-boot_session = ["future.hr.salary_privacy.boot_session", "future.hr.tenure.desk.boot_session"]
+boot_session = [
+    "future.hr.salary_privacy.boot_session",
+    "future.hr.tenure.desk.boot_session",
+    "future.hr.performance.desk.boot_session",
+]
 
 # override_whitelisted_methods = {
 # 	"frappe.desk.doctype.event.event.get_events": "future.event.get_events"

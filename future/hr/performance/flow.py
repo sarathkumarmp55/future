@@ -11,6 +11,7 @@ from frappe import _
 from frappe.utils import cint, getdate, now_datetime, nowdate
 
 from future.hr.performance import notify, policy, scoring
+from future.mobile.utils.files import own_private_file
 
 DOCTYPE = "Performance Appraisal"
 NOT_STARTED = "Not Started"
@@ -89,14 +90,37 @@ def _apply(doc, who: str, ratings: dict | None, comments: dict | None) -> None:
 	for row_name, value in (ratings or {}).items():
 		if row_name not in rows:
 			frappe.throw(_("Row {0} is not on this appraisal.").format(row_name))
-		rating = cint(value) if value not in (None, "") else 0
-		if rating and rating not in scoring.RATINGS:
-			frappe.throw(_("A rating is from 1 to 5."))
+		rating = _rating(value)
 		rows[row_name].set(f"{who}_rating", rating)
 	for key, value in (comments or {}).items():
 		if key not in COMMENTS:
 			frappe.throw(_("Unknown comment: {0}").format(key))
 		doc.set(f"{who}_{key}", (value or "").strip())
+
+
+def _attachment(doc, field: str, url: str) -> str:
+	"""A report URL from the caller: their own private upload, unattached or already on this appraisal
+	(the value already there is kept as is); empty clears it."""
+	url = (url or "").strip()
+	if url and url != doc.get(field):
+		own_private_file(
+			url, (DOCTYPE, doc.name), _("Attach a file you uploaded yourself as a private file.")
+		)
+	return url
+
+
+def _rating(value) -> int:
+	"""A whole number from 1 to 5 (4.0 and "4" too); 0, None or empty clears (0). A fraction such as
+	3.7 is refused, not cut down."""
+	if value in (None, ""):
+		return 0
+	try:
+		number = float(value)
+	except (TypeError, ValueError):
+		number = 0.5  # not a number: refused below
+	if not number.is_integer() or (number and int(number) not in scoring.RATINGS):
+		frappe.throw(_("A rating is a whole number from 1 to 5."))
+	return int(number)
 
 
 def _require_complete(doc, who: str) -> None:
@@ -117,10 +141,21 @@ def create_scorecards(cycle: str) -> dict:
 	the new ones when the cycle is already In Progress."""
 	policy.require_enabled("performance")
 	_require_hr()
+	return _create_and_open(cycle, announce_not_started=False)
+
+
+def _create_and_open(cycle: str, announce_not_started: bool) -> dict:
+	"""Create, then announce the window: to every appraisee not yet started when the cycle has just gone
+	In Progress, else to the new ones while it is In Progress."""
 	result = _create(cycle)
-	if frappe.db.get_value("Appraisal Cycle", cycle, "status") == IN_PROGRESS:
-		for name in result["created"]:
-			notify.window_open(frappe.get_doc(DOCTYPE, name))
+	if announce_not_started:
+		names = frappe.get_all(DOCTYPE, {"appraisal_cycle": cycle, "status": NOT_STARTED}, pluck="name")
+	elif frappe.db.get_value("Appraisal Cycle", cycle, "status") == IN_PROGRESS:
+		names = result["created"]
+	else:
+		names = []
+	for name in names:
+		notify.window_open(frappe.get_doc(DOCTYPE, name))
 	return result
 
 
@@ -166,21 +201,57 @@ def _create(cycle: str) -> dict:
 	return result
 
 
+def queue_scorecards(cycle: str) -> None:
+	"""Desk "Create Scorecards": the same as create_scorecards, in the background (a large cycle makes
+	hundreds of documents and notifications). HR only; the result comes to HR on screen when done."""
+	policy.require_enabled("performance")
+	_require_hr()
+	_enqueue(cycle, announce_not_started=False)
+
+
 def on_cycle_update(doc, method=None) -> None:
 	"""Appraisal Cycle on_update: going In Progress creates the scorecards and opens the window for every
-	appraisee not yet started. Does nothing while Performance is switched off (the cycle still saves)."""
+	appraisee not yet started, in the background. Does nothing while Performance is switched off (the
+	cycle still saves)."""
 	if doc.status != IN_PROGRESS or not doc.has_value_changed("status"):
 		return
 	if not cint(policy.settings().performance_enabled):
 		return
-	result = _create(doc.name)
-	for name in frappe.get_all(DOCTYPE, {"appraisal_cycle": doc.name, "status": NOT_STARTED}, pluck="name"):
-		notify.window_open(frappe.get_doc(DOCTYPE, name))
-	_report(result)
+	_enqueue(doc.name, announce_not_started=True)
 
 
-def _report(result: dict) -> None:
-	"""Tell HR on screen who got no scorecard or no appraiser."""
+def _enqueue(cycle: str, announce_not_started: bool) -> None:
+	"""After the cycle's save commits; one job per cycle at a time (creating is idempotent anyway).
+	Run at once in tests."""
+	now = bool(frappe.flags.in_test)
+	frappe.enqueue(
+		"future.hr.performance.flow.build_scorecards",
+		queue="long",
+		job_id=f"performance-scorecards::{cycle}",
+		deduplicate=not now,
+		enqueue_after_commit=not now,
+		now=now,
+		cycle=cycle,
+		user=frappe.session.user,
+		announce_not_started=announce_not_started,
+	)
+	frappe.msgprint(
+		_("Scorecards are being created. You will see the result here when it is done."),
+		title=_("Scorecards"),
+		indicator="blue",
+	)
+
+
+def build_scorecards(cycle: str, user: str, announce_not_started: bool = False) -> dict:
+	"""The background job of queue_scorecards and on_cycle_update; tells user the result."""
+	result = _create_and_open(cycle, announce_not_started)
+	_report(result, user)
+	return result
+
+
+def _report(result: dict, user: str) -> None:
+	"""Tell the user (HR, on their open Desk) how many scorecards were made and who got none or no
+	appraiser."""
 	lines = [_("{0} scorecard(s) created.").format(len(result["created"]))]
 	if result["no_template"]:
 		lines.append(
@@ -192,7 +263,8 @@ def _report(result: dict) -> None:
 				", ".join(result["no_appraiser"])
 			)
 		)
-	frappe.msgprint("<br>".join(lines), title=_("Scorecards"))
+	message = {"message": "<br>".join(lines), "title": _("Scorecards")}
+	frappe.publish_realtime("msgprint", message, user=user, after_commit=True)
 
 
 # the employee
@@ -206,7 +278,7 @@ def save_self(name: str, ratings: dict[str, int], comments: dict, report: str | 
 	_require_window(doc)
 	_apply(doc, "self", ratings, comments)
 	if report is not None:
-		doc.self_report = report
+		doc.self_report = _attachment(doc, "self_report", report)
 	_save(doc)
 
 
@@ -236,7 +308,7 @@ def save_appraiser(name: str, ratings: dict[str, int], comments: dict, document:
 	_require_window(doc)
 	_apply(doc, "appraiser", ratings, comments)
 	if document is not None:
-		doc.appraiser_document = document
+		doc.appraiser_document = _attachment(doc, "appraiser_document", document)
 	_save(doc)
 
 
@@ -300,14 +372,19 @@ def set_appraiser(name: str, employee: str) -> None:
 	_require_hr()
 	doc = _load(name)
 	_require_status(doc, NOT_STARTED, SELF_SUBMITTED)
-	if not employee or not frappe.db.exists("Employee", employee):
+	row = employee and frappe.db.get_value("Employee", employee, ["status", "user_id"], as_dict=True)
+	if not row:
 		frappe.throw(_("Employee {0} not found.").format(employee or ""))
+	if row.status != "Active":
+		frappe.throw(_("{0} is not an active employee.").format(employee))
+	if not row.user_id:
+		frappe.throw(_("{0} has no user to sign in with, so cannot appraise.").format(employee))
 	if employee == doc.employee:
 		frappe.throw(_("An employee cannot appraise themself."))
 	if employee == doc.appraiser:
 		return
 	doc.appraiser = employee
-	doc.appraiser_user = frappe.db.get_value("Employee", employee, "user_id")
+	doc.appraiser_user = row.user_id
 	_save(doc)
 	doc.add_comment("Comment", _("Appraiser set to {0}.").format(employee))
 	if doc.status == SELF_SUBMITTED:

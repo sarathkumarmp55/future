@@ -7,12 +7,23 @@ from frappe.utils import cint
 from future.hr.performance import flow, policy
 
 
-@frappe.whitelist()
-def create_scorecards(cycle: str) -> dict:
+@frappe.whitelist(methods=["POST"])
+def create_scorecards(cycle: str) -> None:
+	"""Queued: the result reaches the caller on screen when the job is done."""
 	frappe.get_doc("Appraisal Cycle", cycle).check_permission("write")
-	result = flow.create_scorecards(cycle)
-	flow._report(result)
-	return result
+	flow.queue_scorecards(cycle)
+
+
+def boot_session(bootinfo) -> None:
+	"""The Desk buttons of Performance (Appraisal Cycle "Create Scorecards") and Goals (Goal "Refresh",
+	"Calculated from") show only while the feature is switched on."""
+	try:
+		conf = policy.settings()
+		bootinfo.performance_enabled = 1 if cint(conf.performance_enabled) else 0
+		bootinfo.goals_enabled = 1 if cint(conf.goals_enabled) else 0
+	except Exception:  # noqa: BLE001 - never break the desk boot over a settings problem
+		frappe.log_error(title="Performance: could not read the feature switches for boot")
+		bootinfo.performance_enabled = bootinfo.goals_enabled = 0
 
 
 @frappe.whitelist()

@@ -88,7 +88,7 @@ def update_goal(doc) -> dict:
 	return result
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def refresh(goal: str) -> dict:
 	"""The goal's "Refresh": anyone who may read the goal."""
 	return update_goal(_readable(goal))
