@@ -52,6 +52,7 @@
   "leave_codes",
   "show_regularisation_balance",
   "show_comp_off_on_dashboard",
+  "holidays_enabled",
   "section_ess",
   "ess_min_app_version",
   "ess_latest_app_version"
@@ -318,6 +319,13 @@
    "default": "0"
   },
   {
+   "default": "1",
+   "description": "Show Holidays (own holidays per Holiday List period and the upcoming holiday) in Future Connect and Future ESS.",
+   "fieldname": "holidays_enabled",
+   "fieldtype": "Check",
+   "label": "Enable Holidays"
+  },
+  {
    "fieldname": "section_ess",
    "fieldtype": "Section Break",
    "label": "Future ESS App"
@@ -335,7 +343,7 @@
    "description": "Newest Future ESS version released. Leave blank for none."
   }
  ],
- "modified": "2026-12-16 12:00:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "permissions": [

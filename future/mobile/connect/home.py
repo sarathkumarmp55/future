@@ -18,7 +18,7 @@ from future.hr.consultant import policy
 from future.hr.goals import policy as goals_policy
 from future.hr.mrf import permissions as mrf_permissions
 from future.hr.performance import policy as hr_policy
-from future.mobile.connect import codes, community, social
+from future.mobile.connect import codes, community, holidays, social
 from future.mobile.connect.context import connect_api, current_employee, get_settings
 from future.mobile.connect.gate import pending_policies
 from future.mobile.connect.rules import regularisations_used
@@ -70,13 +70,14 @@ def services(user: str) -> dict:
 	HR, management, or an RM (reportees) or HOD (a department); team_performance also for anyone named
 	appraiser. mrf: whoever may raise one (management, the requester role, an HOD). mrf_approve: an HR
 	Manager, the only role that decides MRFs (Future ESS's MRF Approve). jobs and referral: every
-	employee."""
+	employee. holidays: every employee, while Future Connect Settings has it on."""
 	conf = hr_policy.settings()
 	on = {feature: bool(cint(conf.get(f"{feature}_enabled"))) for feature in hr_policy.FEATURES}
 	flags = dict.fromkeys(
 		("performance", "team_performance", "goals", "team_goals", "mrf", "mrf_approve", "jobs", "referral"),
 		False,
 	)
+	flags["holidays"] = holidays.enabled()
 	flags["jobs"] = on["jobs"]
 	flags["referral"] = on["referrals"]
 	if not any(on[feature] for feature in ("performance", "goals", "mrf")):
