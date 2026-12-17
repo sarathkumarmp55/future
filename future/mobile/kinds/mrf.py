@@ -4,7 +4,8 @@ HR Managers approve, reject (reason) or ask the requester a clarification (quest
 Approvals (future.hr.mrf.flow does each). Like Resignation, the kind has an approvals queue and nothing
 else: it is not the employee's request in the app (`in_my_requests` False; the requester has
 connect.mrf), and nothing is withdrawn here. The kind only shows while MRF is switched on in Future HR
-Settings. The queue is the Pending requisitions; one waiting for the requester's answer is not in it.
+Settings, and only in Future ESS (`X-Future-App: ess`). The queue is the Pending requisitions; one
+waiting for the requester's answer is not in it.
 
 `detail` carries everything ESSP §5.4's approved-MRF dashboard lists (department, designation, MRF type,
 work location, JD, vacancies, TAT, requester, status) plus the clarifications and the TAT tracking."""
@@ -17,6 +18,7 @@ from frappe.utils import cint
 
 from future.hr.mrf import flow, permissions
 from future.hr.performance.policy import SETTINGS
+from future.mobile.connect.context import client_app
 from future.mobile.kinds.base import (
 	DECIDE_OWN_REQUEST,
 	Kind,
@@ -172,7 +174,10 @@ class MrfKind(Kind):
 		return permissions.is_decider(user) and self._enabled()
 
 	def has_queue(self, user: str) -> bool:
-		return permissions.is_decider(user) and self._enabled()
+		"""Only Future ESS shows an MRF Approvals tab (design §14): Future Connect, which sends
+		`X-Future-App: connect` or (1.0.3) nothing, gets no queue, count or tab. get and act go by
+		can_decide, so a requisition still opens and is decided from ESS."""
+		return client_app() == "ess" and permissions.is_decider(user) and self._enabled()
 
 	def queue(self, user: str) -> list:
 		if not self.has_queue(user):

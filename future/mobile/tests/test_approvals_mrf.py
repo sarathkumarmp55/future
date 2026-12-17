@@ -1,5 +1,8 @@
 """The `mrf` approvals kind: HR Managers approve, reject or ask about a manpower requisition from the app.
-Every user, employee and requisition is the test's own."""
+Every user, employee and requisition is the test's own. The kind's tab is Future ESS's only, so these
+tests call as ESS (test_connect_ess covers Future Connect getting none)."""
+
+from unittest import mock
 
 import frappe
 from frappe.utils import add_days, getdate, today
@@ -17,6 +20,12 @@ ACTIONS = [
 
 
 class TestApprovalsMrf(MrfTestCase):
+	def setUp(self):
+		super().setUp()
+		patcher = mock.patch("future.mobile.kinds.mrf.client_app", return_value="ess")
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
 	def _status(self, name):
 		return frappe.db.get_value("Job Requisition", name, "status")
 

@@ -16,6 +16,7 @@ from future.mobile.api.v1 import approvals, leave
 from future.mobile.api.v1.bootstrap import _employee
 from future.hr.consultant import policy
 from future.hr.goals import policy as goals_policy
+from future.hr.mrf import permissions as mrf_permissions
 from future.hr.performance import policy as hr_policy
 from future.mobile.connect import codes, community, social
 from future.mobile.connect.context import connect_api, current_employee, get_settings
@@ -67,12 +68,14 @@ def services(user: str) -> dict:
 	"""Which Performance / Goals / MRF / Job Openings / Referral sections the app shows: each only while
 	switched on in Future HR Settings, and the team and MRF ones only for users with that scope. team_*:
 	HR, management, or an RM (reportees) or HOD (a department); team_performance also for anyone named
-	appraiser. mrf: whoever may raise one (management, the requester role, an HOD). jobs and referral:
-	every employee."""
+	appraiser. mrf: whoever may raise one (management, the requester role, an HOD). mrf_approve: an HR
+	Manager, the only role that decides MRFs (Future ESS's MRF Approve). jobs and referral: every
+	employee."""
 	conf = hr_policy.settings()
 	on = {feature: bool(cint(conf.get(f"{feature}_enabled"))) for feature in hr_policy.FEATURES}
 	flags = dict.fromkeys(
-		("performance", "team_performance", "goals", "team_goals", "mrf", "jobs", "referral"), False
+		("performance", "team_performance", "goals", "team_goals", "mrf", "mrf_approve", "jobs", "referral"),
+		False,
 	)
 	flags["jobs"] = on["jobs"]
 	flags["referral"] = on["referrals"]
@@ -95,6 +98,7 @@ def services(user: str) -> dict:
 			or bool(requester and requester in frappe.get_roles(user))
 			or bool(departments)
 		)
+		flags["mrf_approve"] = mrf_permissions.is_decider(user)
 	return flags
 
 

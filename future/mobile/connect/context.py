@@ -56,3 +56,16 @@ def connect_api(fn=None, **whitelist_kwargs):
 		return frappe.whitelist(**whitelist_kwargs)(guarded)
 
 	return decorate(fn) if fn else decorate
+
+
+APP_HEADER = "X-Future-App"
+
+
+def client_app() -> str:
+	"""Which app is calling: "ess" when the request carries `X-Future-App: ess` (Future ESS), else
+	"connect" (Future Connect sends `connect`; 1.0.3 and older send nothing; no request at all, as in a
+	background job, is "connect" too)."""
+	request = getattr(frappe.local, "request", None)
+	headers = getattr(request, "headers", None) if request else None
+	value = headers.get(APP_HEADER) if headers is not None else None
+	return "ess" if (value or "").strip().lower() == "ess" else "connect"

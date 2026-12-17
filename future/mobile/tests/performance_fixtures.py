@@ -1,26 +1,34 @@
-"""Real responses of the Performance, Goals and MRF endpoints, as JSON fixtures for the Flutter app:
+"""Real responses of the Performance, Goals and MRF endpoints and of Future ESS's own endpoints, as JSON
+fixtures for the Future ESS app:
 
     bench --site futuretest.local execute future.mobile.tests.performance_fixtures.dump \\
-        --kwargs "{'out_dir': '<dir>'}"
+        --kwargs "{'out_dir': '<repo>/ESSP_App/test/fixtures/performance', \\
+                   'ess_dir': '<repo>/ESSP_App/test/fixtures/ess'}"
 
 It makes its own throwaway users, employees, department, designations, scorecard template, appraisal
 cycle, goals and requisitions, switches the three features on, calls the real endpoints as the staff
 member, the HOD (who is also their reporting manager and the appraiser) and an HR Manager, then rolls the
-whole transaction back (nothing in these flows commits) and checks that nothing it made is left. Test
-sites only.
+whole transaction back (nothing in these flows commits) and checks that nothing it made is left and that
+Future HR Settings (its stored values and MRF TAT Rule rows) is exactly as before. Test sites only.
+Calls are made as Future ESS (header `X-Future-App: ess`), except approvals.tabs.connect.
 
 Files: bootstrap.services, performance.mine.open, performance.mine.completed, performance.history,
 performance.evaluations, performance.get.evaluate, goals.mine, goals.get.manual, goals.get.admissions,
 goals.team, goals.dashboard, goals.scopes, mrf.options, mrf.jd, mrf.mine, mrf.get.clarification,
-approvals.list.mrf, approvals.get.mrf."""
+approvals.list.mrf, approvals.get.mrf.
+ESS files (ess_dir): ess.home, salary.structure, salary.structure.hidden (the 403 body a refused
+structure gets, frappe's v1 error shape for a non-system user: exc_type and _server_messages),
+approvals.tabs.ess, approvals.tabs.connect (no mrf)."""
 
+import json
 import os
 import random
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from unittest import mock
 
 import frappe
-from frappe.utils import add_days, today
+from frappe.utils import add_days, get_first_day, getdate, today
+from werkzeug.datastructures import Headers
 
 from future.hr.goals import sources
 from future.hr.mrf import flow as mrf_flow
@@ -28,10 +36,12 @@ from future.hr.performance import flow as appraisal_flow
 from future.hr.performance.tests.utils import (
 	DEMO_QUALITATIVE,
 	DEMO_QUANTITATIVE,
+	TAT_COLUMNS,
 	demo_rows,
 )
 from future.mobile.api.v1 import approvals
-from future.mobile.connect import goals, home, mrf, performance
+from future.mobile.connect import ess, goals, home, mrf, performance, salary
+from future.mobile.connect.compoff import _leave_period
 from future.mobile.tests import seed
 
 SETTINGS = "Future HR Settings"
@@ -45,6 +55,28 @@ TEMPLATE = "Perffixture Counsellor Scorecard"
 CYCLE = "Perffixture 2026 H2"
 LOCATION = "Perffixture Kochi Campus"
 REPORT = "/private/files/self-appraisal-report.pdf"
+STRUCTURE = "Perffixture Monthly"
+# the ESS design board's Salary Structure: (component, abbr, Earning/Deduction, amount). Special Allowance
+# is the base less the other earnings (a formula on `base` only: a formula on a payment-days component
+# is refused by HRMS when the row also depends on payment days).
+SALARY_ROWS = (
+	("Basic", "B", "Earning", 25000),
+	("House Rent Allowance", "HRA", "Earning", 7500),
+	("Conveyance Allowance", "PFXCA", "Earning", 1600),
+	("Medical Allowance", "PFXMA", "Earning", 1000),
+	("Special Allowance", "PFXSA", "Earning", None),
+	("Provident Fund", "PF", "Deduction", 3000),
+	("Professional Tax", "PT", "Deduction", 200),
+)
+SALARY_BASE = 39000
+ANNOUNCEMENTS = (
+	(
+		"Annual Performance Review 2026 - Guidelines Released",
+		"<p>Dear Team, please find the detailed guidelines for the Annual Performance Review.</p>",
+	),
+	("Self appraisal window opens", "<p>Submit your self appraisal in Future ESS before the 31st.</p>"),
+	("Year-end holiday list", "<p>The holiday list for next year is now in the app.</p>"),
+)
 DEMO = {i: (s, a) for i, _w, s, a in (*DEMO_QUANTITATIVE, *DEMO_QUALITATIVE)}
 SELF_COMMENTS = {
 	"key_achievements": "Closed 40 admissions in the cycle; best conversion in the team.",
@@ -58,25 +90,35 @@ APPRAISER_COMMENTS = {
 }
 
 
-def dump(out_dir: str) -> list[str]:
+def dump(out_dir: str, ess_dir: str | None = None) -> list[str]:
 	if not seed.seed_allowed():
 		frappe.throw("The performance fixtures can only be made on a test site.", frappe.PermissionError)
 	seed.run()
 	frappe.db.commit()  # the seed is the site's own test data; everything after is rolled back
-	os.makedirs(out_dir, exist_ok=True)
-	written = {}
+	before = _settings_snapshot()
+	written, ess_written = {}, {}
 	with ExitStack() as stack:
 		stack.enter_context(mock.patch("future.mobile.push.sender._enqueue"))
 		# the report paths are not real files: no File record (its error log would commit on its own)
 		stack.enter_context(mock.patch("frappe.core.doctype.file.utils.attach_files_to_document"))
 		try:
 			frappe.set_user("Administrator")
-			written = _build()
+			written, ess_written = _build()
 		finally:
 			frappe.set_user("Administrator")
 			frappe.db.rollback()
 			frappe.clear_document_cache(SETTINGS, SETTINGS)
 			_check_nothing_left()
+			if _settings_snapshot() != before:
+				frappe.throw("The performance fixtures changed Future HR Settings or its MRF TAT rules.")
+	paths = _write(out_dir, written)
+	if ess_dir:
+		paths += _write(ess_dir, ess_written)
+	return paths
+
+
+def _write(out_dir: str, written: dict) -> list[str]:
+	os.makedirs(out_dir, exist_ok=True)
 	paths = []
 	for key, value in written.items():
 		path = os.path.join(out_dir, f"{key}.json")
@@ -87,10 +129,33 @@ def dump(out_dir: str) -> list[str]:
 	return paths
 
 
+def _settings_snapshot() -> tuple:
+	"""Future HR Settings' stored values and its MRF TAT Rule rows, as the database has them."""
+	singles = frappe.db.sql(
+		"select field, value from tabSingles where doctype=%s order by field", SETTINGS, as_list=True
+	)
+	tat = frappe.db.sql(
+		f"select {', '.join(TAT_COLUMNS)} from `tabMRF TAT Rule` where parent=%s and parenttype=%s "
+		"order by idx, name",
+		(SETTINGS, SETTINGS),
+		as_list=True,
+	)
+	return [tuple(r) for r in singles], [tuple(r) for r in tat]
+
+
+@contextmanager
+def _app(name: str):
+	"""A request carrying `X-Future-App: name`, as the app sends it."""
+	request = frappe._dict(path="/api/method/x", headers=Headers({"X-Future-App": name}), method="GET")
+	with mock.patch.object(frappe.local, "request", request, create=True):
+		yield
+
+
 def _as(user, fn, *args, **kwargs):
 	frappe.set_user(user)
 	try:
-		return fn(*args, **kwargs)
+		with _app("ess"):
+			return fn(*args, **kwargs)
 	finally:
 		frappe.set_user("Administrator")
 
@@ -101,7 +166,7 @@ def _build() -> dict:
 
 	# the org: the HOD heads the department and is the staff's reporting manager (so the appraiser)
 	hr = w.user("Hrmanager", ("Employee", "HR Manager"))
-	w.employee("Hrmanager", hr)
+	hr_emp = w.employee("Hrmanager", hr)
 	hod_user = w.user("Anita", ("Employee",))
 	hod = w.employee("Anita", hod_user, designation=MANAGER)
 	dept = w.department(hod)
@@ -301,7 +366,152 @@ def _build() -> dict:
 	_as(hod_user, mrf.answer, asked, "No: both campuses need a new counsellor each.")
 	written["approvals.list.mrf"] = _as(hr, approvals.list, "mrf")
 	written["approvals.get.mrf"] = _as(hr, approvals.get, "mrf", asked)
-	return written
+
+	# Future ESS: the HR Manager's home, salary structure and Approvals tabs (asked is Pending again)
+	ess_written = {}
+	_salary(hr_emp)
+	_home_records(hr_emp)
+	ess_written["ess.home"] = _as(hr, ess.home)
+	ess_written["salary.structure"] = _as(hr, salary.structure)
+	ess_written["salary.structure.hidden"] = _refused(hr, salary.structure)
+	ess_written["approvals.tabs.ess"] = _as(hr, approvals.counts)
+	frappe.set_user(hr)
+	try:
+		with _app("connect"):
+			ess_written["approvals.tabs.connect"] = approvals.counts()
+	finally:
+		frappe.set_user("Administrator")
+	if "mrf" not in ess_written["approvals.tabs.ess"] or "mrf" in ess_written["approvals.tabs.connect"]:
+		frappe.throw("The MRF tab must be in ESS's Approvals tabs only.")
+	return written, ess_written
+
+
+def _refused(user, fn) -> dict:
+	"""The JSON body frappe answers (v1, 403) when `fn` refuses `user` the salary (salary privacy's
+	read check made to say no)."""
+	frappe.local.message_log = []
+	try:
+		with mock.patch("future.mobile.connect.salary._readable", return_value=False):
+			_as(user, fn)
+	except frappe.PermissionError as e:
+		return {
+			"exc_type": type(e).__name__,
+			"_server_messages": json.dumps(
+				[json.dumps(m, separators=(",", ":")) for m in frappe.local.message_log],
+				separators=(",", ":"),
+			),
+		}
+	finally:
+		frappe.local.message_log = []
+	frappe.throw("The refused salary structure was not refused.")
+
+
+def _salary(employee: str) -> None:
+	"""The board's Salary Structure as a submitted structure, assigned to `employee` from this month."""
+	for component, abbr, kind, _value in SALARY_ROWS:
+		if not frappe.db.exists("Salary Component", component):
+			frappe.get_doc(
+				{
+					"doctype": "Salary Component",
+					"salary_component": component,
+					"salary_component_abbr": abbr,
+					"type": kind,
+				}
+			).insert(ignore_permissions=True)
+	company_currency = frappe.db.get_value("Company", seed.COMPANY, "default_currency")
+	doc = frappe.get_doc(
+		{
+			"doctype": "Salary Structure",
+			"__newname": STRUCTURE,
+			"company": seed.COMPANY,
+			"currency": company_currency,
+			"payroll_frequency": "Monthly",
+			"is_active": "Yes",
+		}
+	)
+	fixed = sum(v for _c, _a, kind, v in SALARY_ROWS if kind == "Earning" and v is not None)
+	for component, _abbr, kind, value in SALARY_ROWS:
+		row = (
+			{"amount_based_on_formula": 1, "formula": f"base - {fixed}"}
+			if value is None
+			else {"amount": value}
+		)
+		doc.append("earnings" if kind == "Earning" else "deductions", {"salary_component": component, **row})
+	doc.insert(ignore_permissions=True)
+	doc.submit()
+	ssa = frappe.get_doc(
+		{
+			"doctype": "Salary Structure Assignment",
+			"employee": employee,
+			"salary_structure": STRUCTURE,
+			"company": seed.COMPANY,
+			"currency": company_currency,
+			"from_date": get_first_day(today()),
+			"base": SALARY_BASE,
+		}
+	)
+	ssa.insert(ignore_permissions=True)
+	ssa.submit()
+
+
+def _home_records(employee: str) -> None:
+	"""This month's attendance (working days before today: Present, one Half Day, two Work From Home),
+	an 18-day Annual Leave allocation for the leave year, one approved 2-day leave and the board's
+	announcements."""
+	start, end = _leave_period(seed.COMPANY)
+	allocation = frappe.get_doc(
+		{
+			"doctype": "Leave Allocation",
+			"employee": employee,
+			"leave_type": "Annual Leave",
+			"from_date": start,
+			"to_date": end,
+			"new_leaves_allocated": 18,
+		}
+	)
+	allocation.insert(ignore_permissions=True)
+	allocation.submit()
+	first, now = getdate(get_first_day(today())), getdate(today())
+	days = [getdate(add_days(first, i)) for i in range((now - first).days)]
+	working = [d for d in days if d.weekday() not in (4, 5)]  # the seed company's week off: Fri, Sat
+	leave_days, worked = working[:2], working[2:]
+	if len(leave_days) == 2:
+		leave = frappe.get_doc(
+			{
+				"doctype": "Leave Application",
+				"employee": employee,
+				"leave_type": "Annual Leave",
+				"from_date": leave_days[0],
+				"to_date": leave_days[1],
+				"status": "Approved",
+				"company": seed.COMPANY,
+			}
+		)
+		leave.insert(ignore_permissions=True)
+		leave.submit()
+	statuses = {0: "Half Day", 1: "Work From Home", 2: "Work From Home"}
+	for i, day in enumerate(worked):
+		frappe.get_doc(
+			{
+				"doctype": "Attendance",
+				"employee": employee,
+				"attendance_date": day,
+				"status": statuses.get(i, "Present"),
+				"docstatus": 1,
+				"company": seed.COMPANY,
+			}
+		).db_insert()
+	for i, (title, body) in enumerate(ANNOUNCEMENTS):
+		frappe.get_doc(
+			{
+				"doctype": "Institution Update",
+				"title": title,
+				"update_type": "Announcement",
+				"body": body,
+				"published": 1,
+				"published_on": add_days(today(), -i),
+			}
+		).insert(ignore_permissions=True)
 
 
 def _credit_admissions(user: str, count: int) -> None:
@@ -400,6 +610,10 @@ def _check_nothing_left() -> None:
 		"Work Location": frappe.db.count("Work Location", {"name": LOCATION}),
 		"Lead": frappe.db.count("Lead", {"first_name": ("like", f"{LAST_NAME}%")}),
 		"Job Requisition": frappe.db.count("Job Requisition", {"designation": ("in", (COUNSELLOR, MANAGER))}),
+		"Salary Structure": frappe.db.count("Salary Structure", {"name": STRUCTURE}),
+		"Institution Update": frappe.db.count(
+			"Institution Update", {"title": ("in", [t for t, _b in ANNOUNCEMENTS])}
+		),
 	}
 	left = {k: v for k, v in left.items() if v}
 	if left:
