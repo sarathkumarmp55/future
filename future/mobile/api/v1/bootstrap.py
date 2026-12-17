@@ -59,9 +59,10 @@ def _employee() -> dict | None:
 	name = get_session_employee(required=False)
 	if not name:
 		return None
-	employee = frappe.db.get_value(
-		"Employee", name, [*EMPLOYEE_FIELDS, *CONTACT_FIELDS, "reports_to"], as_dict=True
-	)
+	contact = [*CONTACT_FIELDS]
+	if frappe.get_meta("Employee").has_field("custom_work_location"):
+		contact.append("custom_work_location")
+	employee = frappe.db.get_value("Employee", name, [*EMPLOYEE_FIELDS, *contact, "reports_to"], as_dict=True)
 	# Site-relative (or the photo endpoint for a private file), like every other in-app image, so a
 	# base-URL/host_name mismatch cannot blank the header avatar, ID card or profile photo.
 	employee["image"] = image_url(name, employee.image)

@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import getdate
+from frappe.utils import get_datetime, getdate
 
 
 def parse_date(value):
@@ -17,3 +17,8 @@ def parse_date(value):
 	if not day:
 		frappe.throw(_("Invalid date."), frappe.ValidationError)
 	return day
+
+
+def fmt_datetime(value) -> str:
+	"""Site-timezone datetime as 'YYYY-MM-DD HH:MM:SS' (no microseconds)."""
+	return get_datetime(value).strftime("%Y-%m-%d %H:%M:%S")

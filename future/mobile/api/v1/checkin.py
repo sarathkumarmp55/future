@@ -12,6 +12,7 @@ from hrms.hr.doctype.employee_checkin.employee_checkin import CheckinRadiusExcee
 from hrms.hr.doctype.shift_assignment.shift_assignment import get_actual_start_end_datetime_of_shift
 
 from future.mobile.geofence import active_shift_location, distance_m
+from future.mobile.utils.dates import fmt_datetime as _fmt
 from future.mobile.utils.dates import parse_date
 from future.mobile.utils.session import get_session_employee, run_locked
 
@@ -173,11 +174,6 @@ def _shift(employee: str, at) -> dict | None:
 		"start": _fmt(timings.start_datetime) if timings.start_datetime else None,
 		"end": _fmt(timings.end_datetime) if timings.end_datetime else None,
 	}
-
-
-def _fmt(value) -> str:
-	"""Site-timezone datetime as 'YYYY-MM-DD HH:MM:SS' (no microseconds)."""
-	return get_datetime(value).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _num(value) -> float | None:

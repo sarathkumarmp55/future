@@ -190,6 +190,14 @@ class TestApiV1(IntegrationTestCase):
 		self.assertIn("reports_to", employee)
 		self.assertIsNone(employee["reports_to"])
 
+	def test_bootstrap_employee_has_work_location(self):
+		frappe.set_user("fatma@alnoor.test")
+		name = self.seed["employee"]
+		before = frappe.db.get_value("Employee", name, "custom_work_location")
+		self.addCleanup(frappe.db.set_value, "Employee", name, "custom_work_location", before)
+		frappe.db.set_value("Employee", name, "custom_work_location", "Kochi")
+		self.assertEqual(bootstrap.get()["employee"]["custom_work_location"], "Kochi")
+
 	def test_profile_has_date_of_joining(self):
 		from future.mobile.connect import home
 

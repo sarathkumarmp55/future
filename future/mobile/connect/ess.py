@@ -11,10 +11,11 @@ The figures are view only, for the session employee:
   leave.balances, HRMS's figures), unpaid leave types left out as on Future Connect's Home.
 
 announcements are the first entries of Future Connect's published updates (connect.community.updates),
-in the same shape; services is connect.home.services."""
+in the same shape; services is connect.home.services; server_time is the site's current time in
+check-in's format ('YYYY-MM-DD HH:MM:SS')."""
 
 import frappe
-from frappe.utils import flt, get_first_day, getdate, nowdate
+from frappe.utils import flt, get_first_day, getdate, now_datetime, nowdate
 from hrms.hr.doctype.leave_application.leave_application import get_number_of_leave_days
 
 from future.mobile.api.v1 import leave as v1_leave
@@ -22,13 +23,14 @@ from future.mobile.connect import calendar, community
 from future.mobile.connect import home as connect_home
 from future.mobile.connect.compoff import _leave_period
 from future.mobile.connect.context import connect_api, current_employee
+from future.mobile.utils.dates import fmt_datetime
 
 ANNOUNCEMENTS = 3
 
 
 @connect_api(methods=["GET"])
 def home() -> dict:
-	"""{days_present_month, leave_taken_year, leave_balance, announcements, services}."""
+	"""{days_present_month, leave_taken_year, leave_balance, announcements, services, server_time}."""
 	employee = current_employee()
 	today = getdate(nowdate())
 	return {
@@ -37,6 +39,7 @@ def home() -> dict:
 		"leave_balance": _number(_leave_balance()),
 		"announcements": community.updates(0, ANNOUNCEMENTS)[:ANNOUNCEMENTS],
 		"services": connect_home.services(frappe.session.user),
+		"server_time": fmt_datetime(now_datetime()),
 	}
 
 

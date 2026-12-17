@@ -91,7 +91,15 @@ class TestEssApp(MrfTestCase):
 			out = ess.home()
 			self.assertNotIn("mrf", approvals.counts())
 		self.assertEqual(
-			set(out), {"days_present_month", "leave_taken_year", "leave_balance", "announcements", "services"}
+			set(out),
+			{
+				"days_present_month",
+				"leave_taken_year",
+				"leave_balance",
+				"announcements",
+				"services",
+				"server_time",
+			},
 		)
 		self.assertFalse(any(out["services"].values()), out["services"])
 		self.assertIn("mrf_approve", out["services"])
@@ -304,6 +312,14 @@ class TestEssSalaryAndHome(IntegrationTestCase):
 		self.assertEqual(out["announcements"], community.updates(0, ess.ANNOUNCEMENTS))
 		self.assertLessEqual(len(out["announcements"]), 3)
 		self.assertIsInstance(out["services"], dict)
+
+	def test_ess_home_has_server_time(self):
+		from datetime import datetime
+
+		out = ess.home()
+		self.assertIn("server_time", out)
+		parsed = datetime.strptime(out["server_time"], "%Y-%m-%d %H:%M:%S")
+		self.assertLess(abs((parsed - frappe.utils.now_datetime().replace(tzinfo=None)).total_seconds()), 60)
 
 	def test_home_leave_straddling_the_year_counts_its_days_inside(self):
 		start, _end = _leave_period(seed.COMPANY)
