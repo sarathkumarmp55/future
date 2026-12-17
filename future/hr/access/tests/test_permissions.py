@@ -1,0 +1,359 @@
+"""Employee Access: the "*" permission dispatcher (future.hr.access.permissions) as each user sees it
+through frappe.get_list / frappe.has_permission. The test users' User Permissions are removed (they are
+ANDed with the hooks; Task 4 removes them for real), so what is narrowed here is narrowed by the hooks."""
+
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, nowdate
+
+from future.hr import salary_privacy
+from future.hr.access import permissions, settings
+from future.hr.access.tests import test_scope as ts
+from future.mobile.connect.context import clear_settings_cache
+from future.mobile.tests import seed
+
+SETTINGS = "Future HR Settings"
+QC_PATH = "future.hr.access.permissions.query_conditions"
+HP_PATH = "future.hr.access.permissions.has_permission"
+
+
+def _insert(doctype, **fields):
+	"""A raw row (no validation): the hooks only read the employee and approver fields."""
+	doc = frappe.get_doc({"doctype": doctype, "name": f"TACC-{frappe.generate_hash(length=10)}", **fields})
+	doc.db_insert()
+	return frappe.get_doc(doctype, doc.name)
+
+
+class TestAccessPermissions(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		seed.run()
+		frappe.db.commit()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.addCleanup(self._rollback)
+		if not frappe.db.exists("Employee Access Rule", {"parent": SETTINGS}):
+			settings.seed_defaults()
+		self.manager = ts._user("manager", ["Employee", "Leave Approver"])
+		self.plain = ts._user("plain", ["Employee"])
+		self.approver = ts._user("approver", ["Employee", "Leave Approver"])
+		self.users = (self.manager, self.plain, self.approver)
+
+		self.manager_emp = ts._emp("Manager", user_id=self.manager)
+		hod_dept = ts._dept("Access P", hod=self.manager_emp)
+		child_dept = ts._dept("Access C", parent=hod_dept)
+		other = ts._dept("Access S")
+		self.plain_emp = ts._emp("Plain", user_id=self.plain, reports_to=self.manager_emp, department=other)
+		self.approver_emp = ts._emp("Approver", user_id=self.approver, department=other)
+		self.dept_emp = ts._emp("InChild", department=child_dept)
+		self.assigned_emp = ts._emp("Assigned", leave_approver=self.manager, department=other)
+		self.outsider = ts._emp("Outsider", department=other)
+		self.outsider2 = ts._emp("Outsider2", department=other)
+		self.team = (self.plain_emp, self.dept_emp, self.assigned_emp)
+		# the self User Permissions ERPNext made for the users above are ANDed with the hooks
+		frappe.db.delete("User Permission", {"user": ("in", self.users)})
+		for user in self.users:
+			frappe.cache.hdel("user_permissions", user)
+			frappe.clear_cache(user=user)
+
+		self.attendance = {
+			emp: _insert(
+				"Attendance",
+				employee=emp,
+				attendance_date=nowdate(),
+				status="Present",
+				company=seed.COMPANY,
+				docstatus=1,
+			).name
+			for emp in (self.manager_emp, self.approver_emp, self.outsider, *self.team)
+		}
+		self.leave = {
+			emp: self._leave(emp, approver=None).name
+			for emp in (self.manager_emp, self.plain_emp, self.dept_emp, self.outsider)
+		}
+		settings.clear_cache()
+
+	def _rollback(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		settings.clear_cache()
+		clear_settings_cache()
+
+	def _enable(self, on=1):
+		frappe.db.set_single_value(SETTINGS, "employee_access_enabled", on)
+		settings.clear_cache()
+
+	def _leave(self, employee, approver):
+		return _insert(
+			"Leave Application",
+			employee=employee,
+			leave_type="Annual Leave",
+			from_date=add_days(nowdate(), 10),
+			to_date=add_days(nowdate(), 10),
+			status="Open",
+			leave_approver=approver,
+			company=seed.COMPANY,
+			docstatus=0,
+		)
+
+	def _list(self, doctype, user, **kwargs):
+		return set(frappe.get_list(doctype, user=user, pluck="name", limit=0, **kwargs))
+
+	def _can(self, doctype, name, ptype, user):
+		doc = frappe.get_doc(doctype, name) if isinstance(name, str) else name
+		return frappe.has_permission(doctype, ptype, doc=doc, user=user)
+
+	def test_own_only_by_default_for_attendance_and_leave(self):
+		self._enable(1)
+		self.assertEqual(self._list("Attendance", self.plain), {self.attendance[self.plain_emp]})
+		self.assertEqual(self._list("Leave Application", self.plain), {self.leave[self.plain_emp]})
+		self.assertTrue(self._can("Attendance", self.attendance[self.plain_emp], "read", self.plain))
+		self.assertFalse(self._can("Attendance", self.attendance[self.outsider], "read", self.plain))
+		self.assertFalse(self._can("Leave Application", self.leave[self.manager_emp], "read", self.plain))
+		# own leave: the rule allows write (the role's DocPerm too); never another's
+		self.assertTrue(self._can("Leave Application", self.leave[self.plain_emp], "write", self.plain))
+		self.assertFalse(self._can("Leave Application", self.leave[self.outsider], "write", self.plain))
+
+	def test_team_read_for_rm_hod_leave_approver(self):
+		self._enable(1)
+		expected = {self.attendance[emp] for emp in (self.manager_emp, *self.team)}
+		self.assertEqual(self._list("Attendance", self.manager), expected)
+		for emp in self.team:  # reportee (RM), HOD subtree, leave approver of
+			self.assertTrue(self._can("Attendance", self.attendance[emp], "read", self.manager), emp)
+			self.assertTrue(self._can("Attendance", self.attendance[emp], "print", self.manager), emp)
+		self.assertFalse(self._can("Attendance", self.attendance[self.outsider], "read", self.manager))
+		self.assertEqual(
+			self._list("Leave Application", self.manager),
+			{self.leave[emp] for emp in (self.manager_emp, self.plain_emp, self.dept_emp)},
+		)
+
+	def test_team_cannot_write_submit_cancel_delete(self):
+		request = _insert(
+			"Attendance Request",
+			employee=self.plain_emp,
+			from_date=nowdate(),
+			to_date=nowdate(),
+			reason="On Duty",
+			company=seed.COMPANY,
+			docstatus=0,
+		)
+		team_leave = self.leave[self.plain_emp]
+		# switched off (and no User Permissions): the role's DocPerms alone let the RM write and delete
+		self._enable(0)
+		self.assertTrue(self._can("Attendance Request", request, "write", self.manager))
+		self.assertTrue(self._can("Leave Application", team_leave, "cancel", self.manager))
+		self._enable(1)
+		self.assertTrue(self._can("Attendance Request", request, "read", self.manager))
+		for ptype in ("write", "submit", "cancel", "delete", "amend"):
+			self.assertFalse(self._can("Attendance Request", request, ptype, self.manager), ptype)
+			self.assertFalse(self._can("Leave Application", team_leave, ptype, self.manager), ptype)
+		# the owner still may, where the rule allows
+		self.assertTrue(self._can("Attendance Request", request, "write", self.plain))
+
+	def test_unlisted_employee_doctype_defaults_to_own(self):
+		self.assertIsNone(settings.rule_for("Employee Promotion"))
+		promotions = {
+			emp: _insert(
+				"Employee Promotion",
+				employee=emp,
+				promotion_date=nowdate(),
+				company=seed.COMPANY,
+				docstatus=1,
+			).name
+			for emp in (self.plain_emp, self.manager_emp, self.outsider)
+		}
+		self._enable(0)
+		self.assertTrue(set(promotions.values()) <= self._list("Employee Promotion", self.plain))
+		self._enable(1)
+		self.assertEqual(self._list("Employee Promotion", self.plain), {promotions[self.plain_emp]})
+		# no team read on an unlisted doctype, even for the reportee's manager
+		self.assertEqual(self._list("Employee Promotion", self.manager), {promotions[self.manager_emp]})
+		self.assertFalse(self._can("Employee Promotion", promotions[self.plain_emp], "read", self.manager))
+		# read-own only (PF-2): no create / write / submit even on one's own
+		own = frappe.get_doc("Employee Promotion", promotions[self.plain_emp])
+		self.assertTrue(permissions.has_permission(own, "read", user=self.plain))
+		for ptype in ("write", "create", "submit", "cancel", "delete"):
+			self.assertFalse(permissions.has_permission(own, ptype, user=self.plain), ptype)
+		# handled elsewhere, ungoverned and child doctypes are left to their own rules
+		for doctype in ("Salary Slip", "Goal", "Resignation", "Tenure Review", "Performance Appraisal"):
+			self.assertEqual(permissions.query_conditions(self.plain, doctype=doctype), "", doctype)
+			doc = frappe.new_doc(doctype)
+			doc.employee = self.outsider
+			self.assertIs(permissions.has_permission(doc, "read", user=self.plain), True, doctype)
+		for doctype in ("Company", "HR Policy", "Holiday", "Training Event Employee"):
+			self.assertEqual(permissions.query_conditions(self.plain, doctype=doctype), "", doctype)
+
+	def test_leave_approver_keeps_approval_only_on_own_queue(self):
+		self._enable(1)
+		queued = self._leave(self.outsider, approver=self.approver).name
+		elsewhere = self._leave(self.outsider2, approver=self.manager).name
+		visible = self._list("Leave Application", self.approver)
+		self.assertIn(queued, visible)
+		self.assertNotIn(elsewhere, visible)
+		self.assertNotIn(self.leave[self.outsider], visible)  # the same employee's leave, not routed to them
+		for ptype in ("read", "write", "submit"):
+			self.assertTrue(self._can("Leave Application", queued, ptype, self.approver), ptype)
+		for ptype in ("cancel", "delete"):
+			self.assertFalse(self._can("Leave Application", queued, ptype, self.approver), ptype)
+		self.assertFalse(self._can("Leave Application", elsewhere, "read", self.approver))
+		# switched off the same approver could cancel and delete (Leave Approver DocPerm)
+		self._enable(0)
+		self.assertTrue(self._can("Leave Application", queued, "cancel", self.approver))
+		self._enable(1)
+
+		# Connect: an approval-chain request routed to a restricted approver stays listed to them
+		for doctype in ("Attendance Request", "Compensatory Leave Request"):
+			self.assertTrue(frappe.get_meta(doctype).has_field("custom_current_approver"), doctype)
+		routed = _insert(
+			"Attendance Request",
+			employee=self.outsider,
+			from_date=nowdate(),
+			to_date=nowdate(),
+			reason="On Duty",
+			company=seed.COMPANY,
+			custom_current_approver=self.approver,
+			docstatus=0,
+		).name
+		self.assertEqual(
+			self._list(
+				"Attendance Request",
+				self.approver,
+				filters={"docstatus": 0, "custom_current_approver": self.approver},
+			),
+			{routed},
+		)
+		self.assertTrue(self._can("Attendance Request", routed, "write", self.approver))
+		self.assertFalse(self._can("Attendance Request", routed, "cancel", self.approver))
+		# the hook lets the approver submit; the Employee role's DocPerm decides (it has no submit)
+		routed_doc = frappe.get_doc("Attendance Request", routed)
+		self.assertTrue(permissions.has_permission(routed_doc, "submit", user=self.approver))
+		self.assertFalse(permissions.has_permission(routed_doc, "delete", user=self.approver))
+
+	def test_checkin_create_follows_mobile_punching_setting(self):
+		self._enable(1)
+		own = frappe.get_doc({"doctype": "Employee Checkin", "employee": self.plain_emp, "log_type": "IN"})
+		team = frappe.get_doc({"doctype": "Employee Checkin", "employee": self.plain_emp, "log_type": "IN"})
+		frappe.db.set_single_value("HR Settings", "allow_employee_checkin_from_mobile_app", 0)
+		self.assertFalse(self._can("Employee Checkin", own, "create", self.plain))
+		frappe.db.set_single_value("HR Settings", "allow_employee_checkin_from_mobile_app", 1)
+		self.assertTrue(self._can("Employee Checkin", own, "create", self.plain))
+		# never for a team member, whatever the setting
+		self.assertFalse(self._can("Employee Checkin", team, "create", self.manager))
+
+	def test_restricted_user_cannot_share(self):
+		own = self.attendance[self.plain_emp]
+		self._enable(0)
+		self.assertTrue(self._can("Attendance", own, "share", self.plain))
+		self._enable(1)
+		self.assertTrue(self._can("Attendance", own, "read", self.plain))
+		self.assertFalse(self._can("Attendance", own, "share", self.plain))
+
+	def test_employee_record_own_only_no_team(self):
+		self._enable(1)
+		self.assertEqual(self._list("Employee", self.manager), {self.manager_emp})
+		self.assertEqual(self._list("Employee", self.plain), {self.plain_emp})
+		self.assertTrue(self._can("Employee", self.manager_emp, "read", self.manager))
+		for emp in self.team:  # the team uses the My Team report, not the Employee form (§14)
+			self.assertFalse(self._can("Employee", emp, "read", self.manager), emp)
+		own = frappe.get_doc("Employee", self.plain_emp)
+		self.assertTrue(permissions.has_permission(own, "write", user=self.plain))  # field limits: Task 5
+		self.assertFalse(permissions.has_permission(own, "create", user=self.plain))
+		self.assertFalse(permissions.has_permission(own, "delete", user=self.plain))
+
+	def test_holiday_list_only_assigned(self):
+		def holiday_list(label):
+			return _insert(
+				"Holiday List",
+				holiday_list_name=f"TACC {label} {frappe.generate_hash(length=6)}",
+				from_date=f"{frappe.utils.getdate().year}-01-01",
+				to_date=f"{frappe.utils.getdate().year}-12-31",
+			).name
+
+		assigned, legacy, team_list, unrelated = (
+			holiday_list(label) for label in ("assigned", "legacy", "team", "unrelated")
+		)
+		_insert(
+			"Holiday List Assignment",
+			applicable_for="Employee",
+			assigned_to=self.plain_emp,
+			holiday_list=assigned,
+			from_date=add_days(nowdate(), -30),
+			docstatus=1,
+		)
+		frappe.db.set_value("Employee", self.plain_emp, "holiday_list", legacy)
+		frappe.db.set_value("Employee", self.dept_emp, "holiday_list", team_list)
+		company_default = frappe.db.get_value("Company", seed.COMPANY, "default_holiday_list")
+		for user in (self.plain, self.manager):
+			frappe.get_doc("User", user).add_roles("Employee Self Service")  # Holiday List read
+		self._enable(1)
+
+		ours = {assigned, legacy, team_list, unrelated}
+		mine = self._list("Holiday List", self.plain)
+		self.assertEqual(mine & ours, {assigned, legacy})
+		if company_default:
+			self.assertIn(company_default, mine)
+		self.assertTrue(self._can("Holiday List", assigned, "read", self.plain))
+		self.assertFalse(self._can("Holiday List", unrelated, "read", self.plain))
+		self.assertFalse(self._can("Holiday List", team_list, "read", self.plain))
+		# the manager reads the team's lists too (team_read on the Holiday List rule)
+		self.assertEqual(self._list("Holiday List", self.manager) & ours, {assigned, legacy, team_list})
+		self.assertTrue(self._can("Holiday List", team_list, "read", self.manager))
+		# reading only: nobody restricted edits a holiday list
+		doc = frappe.get_doc("Holiday List", assigned)
+		self.assertFalse(permissions.has_permission(doc, "write", user=self.plain))
+
+	def test_switch_off_identical_behaviour(self):
+		self._enable(0)
+		for user in (*self.users, "Administrator", "Guest"):
+			for doctype in (
+				"Attendance",
+				"Leave Application",
+				"Employee",
+				"Employee Promotion",
+				"Holiday List",
+			):
+				self.assertEqual(permissions.query_conditions(user, doctype=doctype), "", (user, doctype))
+		doc = frappe.get_doc("Attendance", self.attendance[self.outsider])
+		for ptype in ("read", "write", "create", "submit", "cancel", "delete", "share", "amend", "print"):
+			self.assertIs(permissions.has_permission(doc, ptype, user=self.plain), True, ptype)
+		self.assertTrue(set(self.attendance.values()) <= self._list("Attendance", self.plain))
+		# on, unrestricted users are untouched too
+		self._enable(1)
+		frappe.get_doc("User", self.plain).add_roles("HR User")
+		self.assertEqual(permissions.query_conditions(self.plain, doctype="Attendance"), "")
+		self.assertIs(permissions.has_permission(doc, "share", user=self.plain), True)
+		self.assertEqual(permissions.query_conditions("Administrator", doctype="Attendance"), "")
+
+	def test_unsaved_doc_without_employee_does_not_crash(self):
+		self._enable(1)
+		for doctype in ("Leave Application", "Employee Promotion", "Employee", "Holiday List", "Attendance"):
+			doc = frappe.new_doc(doctype)
+			for ptype in ("read", "create", "write", "submit", "print", None):
+				self.assertIsInstance(permissions.has_permission(doc, ptype, user=self.plain), bool)
+		# nothing to leak on a blank new form; what it may become is checked when the employee is set
+		self.assertTrue(
+			permissions.has_permission(frappe.new_doc("Leave Application"), "create", user=self.plain)
+		)
+		self.assertFalse(
+			permissions.has_permission(frappe.new_doc("Employee Promotion"), "create", user=self.plain)
+		)
+		self.assertFalse(permissions.has_permission(frappe.new_doc("Employee"), "create", user=self.plain))
+
+	def test_salary_privacy_star_hook_still_runs(self):
+		hooks = frappe.get_hooks("permission_query_conditions")["*"]
+		self.assertEqual(hooks, ["future.hr.salary_privacy.query_conditions", QC_PATH])
+		hooks = frappe.get_hooks("has_permission")["*"]
+		self.assertEqual(hooks, ["future.hr.salary_privacy.has_permission", HP_PATH])
+		self._enable(1)
+		own = self.attendance[self.plain_emp]
+		with patch.object(salary_privacy, "has_permission", return_value=False) as privacy:
+			self.assertFalse(self._can("Attendance", own, "read", self.plain))
+			self.assertTrue(privacy.called)
+		with patch.object(salary_privacy, "query_conditions", return_value="1=0") as privacy:
+			self.assertEqual(self._list("Attendance", self.plain), set())
+			self.assertTrue(privacy.called)
+		self.assertEqual(self._list("Attendance", self.plain), {own})

@@ -250,7 +250,11 @@ doc_events = {
 # working them and their managers. See future/permissions/visibility.py.
 _SLIP_CHILD_CONDITIONS = "future.mobile.utils.payslip_access.child_query_conditions"
 permission_query_conditions = {
-    "*": "future.hr.salary_privacy.query_conditions",
+    # Salary Privacy first; Employee Access (future.hr.access) narrows employee-linked doctypes
+    "*": [
+        "future.hr.salary_privacy.query_conditions",
+        "future.hr.access.permissions.query_conditions",
+    ],
     "HR Policy": "future.future.doctype.hr_policy.hr_policy.query_conditions",
     "Employee Referral": "future.hr.referral.query_conditions",
     "Lead": "future.permissions.visibility.lead_query_conditions",
@@ -280,7 +284,10 @@ permission_query_conditions = {
 }
 
 has_permission = {
-    "*": "future.hr.salary_privacy.has_permission",
+    "*": [
+        "future.hr.salary_privacy.has_permission",
+        "future.hr.access.permissions.has_permission",
+    ],
     "Lead": "future.permissions.visibility.lead_has_permission",
     "Opportunity": "future.permissions.visibility.opportunity_has_permission",
     "Contact": "future.permissions.visibility.contact_has_permission",
