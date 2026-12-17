@@ -151,6 +151,35 @@ class TestConnectHolidays(PerformanceTestCase):
 		self.assertEqual(later["period"], out["periods"][1]["key"])
 		self.assertEqual([h["description"] for h in later["holidays"]], ["Later B"])
 
+	def test_default_period_is_latest_started(self):
+		# today is in no period: A ended, B started before today but ended, C is in the future
+		a = self.holiday_list("LsA", days(-100), days(-60), [(-70, "Old A")])
+		b = self.holiday_list("LsB", days(-50), days(-10), [(-20, "Old B")])
+		c = self.holiday_list("LsC", days(10), days(90), [(20, "Future C")])
+		self.assign(a, days(-100))
+		self.assign(b, days(-50))
+		self.assign(c, days(10))
+		out = self.call()
+		self.assertEqual([p["holiday_list"] for p in out["periods"]], [a, b, c])
+		self.assertEqual(out["period"], out["periods"][1]["key"])
+		self.assertEqual([h["description"] for h in out["holidays"]], ["Old B"])
+
+	def test_default_period_first_future_when_none_started(self):
+		c = self.holiday_list("LsF", days(10), days(90), [(20, "Future F")])
+		self.assign(c, days(10))
+		out = self.call()
+		self.assertEqual(out["period"], out["periods"][0]["key"])
+
+	def test_no_window_stub_period(self):
+		# a list that ended long ago, starting before the lookback window: its clipped stub is dropped
+		old = self.holiday_list("Stub", days(-500), days(-300), [(-310, "Ancient")])
+		cur = self.holiday_list("StubCur", days(-30), days(100), [(5, "Now")])
+		self.assign(old, days(-500))
+		self.assign(cur, days(-30))
+		out = self.call()
+		self.assertEqual([p["holiday_list"] for p in out["periods"]], [cur])
+		self.assertNotIn(days(-365), [p["from_date"] for p in out["periods"]])
+
 	def test_unknown_period_is_a_validation_error(self):
 		self.two_lists()
 		with self.assertRaises(frappe.ValidationError):

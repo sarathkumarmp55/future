@@ -8,7 +8,6 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, cstr, getdate, nowdate, strip_html_tags
 from frappe.utils.data import now_datetime
-from hrms.utils.holiday_list import get_holiday_list_ranges_for_employee
 
 from future.mobile.connect.context import connect_api, current_employee, get_settings
 from future.mobile.utils.dates import fmt_datetime
@@ -25,9 +24,12 @@ def enabled() -> bool:
 
 def _periods(employee: str, today) -> list[dict]:
 	"""One period per resolved range, each limited to its Holiday List's own dates."""
+	from hrms.utils.holiday_list import get_holiday_list_ranges_for_employee
+
+	window_start = add_days(today, -WINDOW_DAYS)
 	ranges = get_holiday_list_ranges_for_employee(
 		employee,
-		add_days(today, -WINDOW_DAYS),
+		window_start,
 		add_days(today, WINDOW_DAYS),
 		raise_exception=False,
 	)
@@ -40,6 +42,9 @@ def _periods(employee: str, today) -> list[dict]:
 		if list_end:
 			end = min(end, getdate(list_end))
 		if start > end:
+			continue
+		# a range cut only by the lookback window would get a new key every day: leave it out
+		if start == getdate(window_start) and list_start and getdate(list_start) < start and end < today:
 			continue
 		periods.append(
 			{
@@ -106,7 +111,14 @@ def list(period: str | None = None) -> dict:
 		if chosen is None:
 			frappe.throw(_("Unknown period."), frappe.ValidationError)
 	else:
-		chosen = next((p for p in periods if p["current"]), periods[0] if periods else None)
+		chosen = (
+			next((p for p in periods if p["current"]), None)
+			or next(
+				(p for p in reversed(periods) if getdate(p["from_date"]) <= today),
+				None,
+			)
+			or (periods[0] if periods else None)
+		)
 	if chosen is None:
 		return result
 	result["period"] = chosen["key"]
