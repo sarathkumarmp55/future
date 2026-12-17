@@ -5,9 +5,10 @@ permissions, and applies the client's `filters` to any Employee column and its `
 Employee's search_fields) to the txt LIKE. A restricted user could then binary-search CTC, date of birth
 or bank details of every employee through the results. While the switch is on, a restricted user's
 Employee search may filter only on ALLOWED_FILTER_FIELDS and search only by name / employee_name (and
-only while Employee's search_fields stay within employee_name); anything else is refused. The search entry points (search_link, search_widget, validate_link_and_fetch) are wrapped
-too, because search_widget calls a `query` directly, past override_whitelisted_methods. Unrestricted
-users, and everyone while the switch is off, get the originals unchanged."""
+only while Employee's search_fields and title_field stay within employee_name); anything else is
+refused. The search entry points (search_link, search_widget, validate_link_and_fetch) are wrapped too,
+because search_widget calls a `query` directly, past override_whitelisted_methods. Unrestricted users, and
+everyone while the switch is off, get the originals unchanged."""
 
 import frappe
 from frappe import _
@@ -67,15 +68,24 @@ def _blank(value) -> bool:
 
 def guard_searchfield(searchfield, user: str | None = None) -> None:
 	"""Refuse a restricted user's Employee search by any column but name / employee_name, and any search
-	while Employee's search_fields (added to the txt LIKE) reach beyond employee_name."""
+	while Employee's search_fields or title_field (added to the txt LIKE) reach beyond employee_name."""
 	if not is_restricted(user or frappe.session.user):
 		return
 	if not _blank(searchfield) and str(searchfield).strip() not in ALLOWED_SEARCHFIELDS:
 		frappe.throw(_("You cannot search employees by this field."), frappe.PermissionError)
+	if not name_only_search_meta():
+		frappe.throw(_("Employee search is not available to you."), frappe.PermissionError)
+
+
+def name_only_search_meta() -> bool:
+	"""Whether Employee's search_fields and title_field (both added to frappe's search LIKE, the title field
+	shown as the label too) stay within employee_name."""
 	meta = frappe.get_meta(EMPLOYEE)
 	search_fields = {f.strip() for f in (meta.search_fields or "").split(",") if f.strip()}
-	if not search_fields <= ALLOWED_SEARCH_FIELDS:
-		frappe.throw(_("Employee search is not available to you."), frappe.PermissionError)
+	title_field = (meta.title_field or "").strip()
+	return search_fields <= ALLOWED_SEARCH_FIELDS and (
+		not title_field or title_field in ALLOWED_SEARCH_FIELDS
+	)
 
 
 def guard_query(filters, searchfield, user: str | None = None) -> None:

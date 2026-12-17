@@ -18,6 +18,7 @@ import frappe
 from frappe.utils import cint, sbool
 
 from future.hr.access import scope
+from future.hr.access.employee_search import name_only_search_meta
 from future.hr.access.settings import DERIVED_EMPLOYEE_DOCTYPE, HANDLED_ELSEWHERE, is_restricted, rule_for
 
 EMPLOYEE = "Employee"
@@ -31,7 +32,6 @@ APPROVER_PTYPES = READ_PTYPES | {"write", "submit"}
 HRMS = "hrms"
 # Desk link-field calls that may search Employee past the own-only rule (T2-b)
 PICKER_METHODS = frozenset(("frappe.desk.search.search_link", "frappe.client.validate_link_and_fetch"))
-PICKER_SEARCH_FIELDS = frozenset(("employee_name",))
 PICKER_MAX_PAGE_LENGTH = 50
 # the rule flag that lets the owner use each right; any right not here is refused to restricted users
 OWN_FLAG = {
@@ -85,8 +85,8 @@ def employee_picker() -> bool:
 	Lead.custom_employee_id): its search and its validation see every employee (T2-b). Only the bare
 	search_link / validate_link_and_fetch call qualifies: no custom query (search_widget runs any
 	whitelisted one, T2-c), no fields to fetch, no filters, no other search field, a page of at most
-	PICKER_MAX_PAGE_LENGTH, and Employee's search fields limited to employee_name, so the picker shows only
-	ID and name and cannot be used to read or probe other Employee fields."""
+	PICKER_MAX_PAGE_LENGTH, and Employee's search fields and title field limited to employee_name, so the
+	picker shows only ID and name and cannot be used to read or probe other Employee fields."""
 	form = getattr(frappe.local, "form_dict", None) or {}
 	if form.get("cmd") not in PICKER_METHODS or form.get("doctype") != EMPLOYEE or form.get("query"):
 		return False
@@ -99,9 +99,7 @@ def employee_picker() -> bool:
 	page_length = form.get("page_length")
 	if not 1 <= (10 if page_length in (None, "") else cint(page_length)) <= PICKER_MAX_PAGE_LENGTH:
 		return False
-	meta = frappe.get_meta(EMPLOYEE)
-	search_fields = {f.strip() for f in (meta.search_fields or "").split(",") if f.strip()}
-	if not search_fields <= PICKER_SEARCH_FIELDS:
+	if not name_only_search_meta():
 		return False
 	reference, fieldname = form.get("reference_doctype"), form.get("link_fieldname")
 	if not reference or not fieldname:

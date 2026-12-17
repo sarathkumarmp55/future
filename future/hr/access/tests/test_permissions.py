@@ -662,6 +662,40 @@ class TestAccessPermissions(IntegrationTestCase):
 		finally:
 			frappe.set_user("Administrator")
 
+	def test_employee_search_refused_when_title_field_widened(self):
+		"""frappe adds Employee's title_field to the search's LIKE and shows it as the label: any title field
+		but employee_name would let a restricted user probe or read it (deferred from Task 2)."""
+		self._enable(1)
+		meta = frappe.get_meta("Employee")
+		with patch.object(meta, "title_field", "date_of_birth"):
+			self.assertNotEqual(self._picker_conditions(page_length=10), "")
+			frappe.set_user(self.plain)
+			try:
+				with self.assertRaises(frappe.PermissionError):
+					employee_search.guard_searchfield("name")
+				with self.assertRaises(frappe.PermissionError):
+					self._employee_query({})
+				with self.assertRaises(frappe.PermissionError):
+					employee_search.search_link("Employee", "19")
+			finally:
+				frappe.set_user("Administrator")
+		for title_field in ("employee_name", "", None):
+			with patch.object(meta, "title_field", title_field):
+				self.assertEqual(self._picker_conditions(page_length=10), "", title_field)
+				frappe.set_user(self.plain)
+				try:
+					employee_search.guard_searchfield("name")
+				finally:
+					frappe.set_user("Administrator")
+		# switched off, or unrestricted: unchanged
+		self._enable(0)
+		with patch.object(meta, "title_field", "date_of_birth"):
+			frappe.set_user(self.plain)
+			try:
+				employee_search.guard_searchfield("name")
+			finally:
+				frappe.set_user("Administrator")
+
 	def test_employee_query_refused_when_search_fields_widened(self):
 		self._enable(1)
 		meta = frappe.get_meta("Employee")
