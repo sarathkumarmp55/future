@@ -29,8 +29,16 @@ def set_inclusive_item_taxes(invoice):
 
 
 class PaymentApprovalLog(Document):
+	def stamp_credit(self):
+		"""Goals (Admissions / Fee Revenue): the admission is credited to the Lead Owner at approval."""
+		owner = (
+			frappe.db.get_value("Lead", self.lead_reference, "lead_owner") if self.lead_reference else None
+		)
+		self.db_set({"credited_to": owner, "approved_on": frappe.utils.today()}, update_modified=False)
+
 	def on_submit(self):
 		if self.payment_status == "Approved":
+			self.stamp_credit()
 			try:
 				if self.from_opportunity ==1:
 					try:

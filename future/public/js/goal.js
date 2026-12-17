@@ -1,0 +1,55 @@
+// Goals: an Admissions / Fee Revenue goal is calculated from approved Payment Approval Logs and their
+// Sales Invoices (future.hr.goals.sources). "Refresh" recalculates now; "Calculated from" lists them.
+frappe.ui.form.on("Goal", {
+	refresh(frm) {
+		if (frm.is_new() || !["Admissions", "Fee Revenue"].includes(frm.doc.custom_source)) return;
+		frm.add_custom_button(__("Refresh"), () => {
+			frappe
+				.call({ method: "future.hr.goals.sources.refresh", args: { goal: frm.doc.name }, freeze: true })
+				.then(() => frm.reload_doc());
+		});
+		frm.add_custom_button(__("Calculated from"), () => {
+			frappe
+				.call({ method: "future.hr.goals.sources.trace", args: { goal: frm.doc.name } })
+				.then((r) => show_trace(r.message));
+		});
+	},
+});
+
+function show_trace(data) {
+	const esc = frappe.utils.escape_html;
+	const link = (doctype, name) =>
+		`<a href="/app/${frappe.router.slug(doctype)}/${encodeURIComponent(name)}">${esc(name)}</a>`;
+	const logs = data.logs
+		.map(
+			(r) =>
+				`<tr><td>${link("Payment Approval Log", r.name)}</td><td>${esc(r.student_name || "")}</td>` +
+				`<td>${r.lead_reference ? link("Lead", r.lead_reference) : ""}</td>` +
+				`<td>${frappe.datetime.str_to_user(r.approved_on) || ""}</td></tr>`,
+		)
+		.join("");
+	const invoices = data.invoices
+		.map(
+			(r) =>
+				`<tr><td>${link("Sales Invoice", r.name)}${r.is_return ? ` (${__("Return")})` : ""}</td>` +
+				`<td>${esc(r.customer_name || "")}</td><td>${frappe.datetime.str_to_user(r.posting_date)}</td>` +
+				`<td class="text-right">${format_currency(r.grand_total)}</td></tr>`,
+		)
+		.join("");
+	const table = (head, body) =>
+		body
+			? `<table class="table table-sm"><thead><tr>${head.map((h) => `<th>${__(h)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`
+			: `<p class="text-muted">${__("None")}</p>`;
+	const dialog = new frappe.ui.Dialog({
+		title: __("Calculated from {0} admissions / {1} invoices", [data.logs.length, data.invoices.length]),
+		size: "large",
+		fields: [{ fieldtype: "HTML", fieldname: "body" }],
+	});
+	dialog.fields_dict.body.$wrapper.html(
+		`<h6>${__("Approved admissions")}</h6>` +
+			table(["Payment Approval Log", "Student", "Lead", "Approved On"], logs) +
+			`<h6>${__("Sales Invoices")}</h6>` +
+			table(["Invoice", "Customer", "Date", "Amount"], invoices),
+	);
+	dialog.show();
+}

@@ -67,6 +67,8 @@
   "section_break_jkdr",
   "date",
   "student",
+  "credited_to",
+  "approved_on",
   "column_break_lkwr",
   "attach",
   "amended_from",
@@ -480,6 +482,22 @@
    "label": "Discount Id",
    "options": "Discount",
    "read_only": 1
+  },
+  {
+   "description": "Lead Owner when the payment was approved (Goals: Admissions / Fee Revenue).",
+   "fieldname": "credited_to",
+   "fieldtype": "Link",
+   "label": "Credited To",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Date",
+   "label": "Approved On",
+   "no_copy": 1,
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
@@ -498,7 +516,7 @@
    "link_fieldname": "custom_payment_approval_log"
   }
  ],
- "modified": "2026-09-25 21:22:39.491094",
+ "modified": "2026-12-17 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "name": "Payment Approval Log",

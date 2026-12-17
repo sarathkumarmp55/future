@@ -311,6 +311,8 @@ scheduler_events = {
         "future.hr.resignation.exit.daily",
         "future.hr.tenure.daily.run",
         "future.hr.performance.daily.run",
+        # Goals: Admissions / Fee Revenue figures from approved Payment Approval Logs (future/hr/goals/sources.py).
+        "future.hr.goals.daily.run",
     ],
 }
 
@@ -468,6 +470,8 @@ doctype_js = {
     "Expense Claim" : "public/js/connect_chain.js",
     # Performance: "Create Scorecards" on the HRMS Appraisal Cycle.
     "Appraisal Cycle" : "public/js/appraisal_cycle.js",
+    # Goals: "Refresh" and "Calculated from" on Admissions / Fee Revenue goals.
+    "Goal" : "public/js/goal.js",
     
 }
 
