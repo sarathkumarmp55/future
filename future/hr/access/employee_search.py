@@ -1,10 +1,11 @@
 """Employee search entry points, wrapped for Employee Access (override_whitelisted_methods).
 
 ERPNext's employee_query drops the permission (match) conditions when the link field ignores user
-permissions, and applies the client's `filters` to any Employee column. A restricted user could then
-binary-search CTC, date of birth or bank details of every employee through the result count. While the
-switch is on, a restricted user's Employee search may filter only on ALLOWED_FILTER_FIELDS; anything else
-is refused. The search entry points (search_link, search_widget, validate_link_and_fetch) are wrapped
+permissions, and applies the client's `filters` to any Employee column and its `searchfield` (plus
+Employee's search_fields) to the txt LIKE. A restricted user could then binary-search CTC, date of birth
+or bank details of every employee through the results. While the switch is on, a restricted user's
+Employee search may filter only on ALLOWED_FILTER_FIELDS and search only by name / employee_name (and
+only while Employee's search_fields stay within employee_name); anything else is refused. The search entry points (search_link, search_widget, validate_link_and_fetch) are wrapped
 too, because search_widget calls a `query` directly, past override_whitelisted_methods. Unrestricted
 users, and everyone while the switch is off, get the originals unchanged."""
 
@@ -19,6 +20,8 @@ ALLOWED_FILTER_FIELDS = frozenset(
 )
 ERPNEXT_EMPLOYEE_QUERY = "erpnext.controllers.queries.employee_query"
 PAYROLL_EMPLOYEE_QUERY = "hrms.payroll.doctype.payroll_entry.payroll_entry.employee_query"
+ALLOWED_SEARCHFIELDS = frozenset(("name", "employee_name"))
+ALLOWED_SEARCH_FIELDS = frozenset(("employee_name",))
 # queries that read Employee whatever doctype the search names
 EMPLOYEE_QUERIES = frozenset((ERPNEXT_EMPLOYEE_QUERY, PAYROLL_EMPLOYEE_QUERY))
 
@@ -58,14 +61,39 @@ def guard_filters(filters, user: str | None = None) -> None:
 		frappe.throw(_("You cannot filter employees on these fields."), frappe.PermissionError)
 
 
-def _guard_search(doctype, query, filters) -> None:
-	if (doctype == EMPLOYEE and query) or (query and str(query) in EMPLOYEE_QUERIES):
+def _blank(value) -> bool:
+	return value is None or (isinstance(value, str) and value.strip() in ("", "null", "undefined"))
+
+
+def guard_searchfield(searchfield, user: str | None = None) -> None:
+	"""Refuse a restricted user's Employee search by any column but name / employee_name, and any search
+	while Employee's search_fields (added to the txt LIKE) reach beyond employee_name."""
+	if not is_restricted(user or frappe.session.user):
+		return
+	if not _blank(searchfield) and str(searchfield).strip() not in ALLOWED_SEARCHFIELDS:
+		frappe.throw(_("You cannot search employees by this field."), frappe.PermissionError)
+	meta = frappe.get_meta(EMPLOYEE)
+	search_fields = {f.strip() for f in (meta.search_fields or "").split(",") if f.strip()}
+	if not search_fields <= ALLOWED_SEARCH_FIELDS:
+		frappe.throw(_("Employee search is not available to you."), frappe.PermissionError)
+
+
+def guard_query(filters, searchfield, user: str | None = None) -> None:
+	guard_filters(filters, user)
+	guard_searchfield(searchfield, user)
+
+
+def _guard_search(doctype, query, filters, searchfield=None) -> None:
+	employee_query = bool(query) and str(query) in EMPLOYEE_QUERIES
+	if doctype == EMPLOYEE or employee_query:
+		guard_searchfield(searchfield)
+	if (doctype == EMPLOYEE and query) or employee_query:
 		guard_filters(filters)
 
 
 @frappe.whitelist()
 def employee_query(doctype, txt, searchfield, start, page_len, filters, **kwargs):
-	guard_filters(filters)
+	guard_query(filters, searchfield)
 	return frappe.call(
 		ERPNEXT_EMPLOYEE_QUERY,
 		doctype=doctype,
@@ -80,7 +108,7 @@ def employee_query(doctype, txt, searchfield, start, page_len, filters, **kwargs
 
 @frappe.whitelist()
 def payroll_employee_query(doctype, txt, searchfield, start, page_len, filters, **kwargs):
-	guard_filters(filters)
+	guard_query(filters, searchfield)
 	return frappe.call(
 		PAYROLL_EMPLOYEE_QUERY,
 		doctype=doctype,
@@ -97,7 +125,7 @@ def payroll_employee_query(doctype, txt, searchfield, start, page_len, filters, 
 def search_link(doctype, txt, query=None, filters=None, **kwargs):
 	from frappe.desk.search import search_link as original
 
-	_guard_search(doctype, query, filters)
+	_guard_search(doctype, query, filters, kwargs.get("searchfield"))
 	return frappe.call(original, doctype=doctype, txt=txt, query=query, filters=filters, **kwargs)
 
 
@@ -105,7 +133,7 @@ def search_link(doctype, txt, query=None, filters=None, **kwargs):
 def search_widget(doctype, txt, query=None, filters=None, **kwargs):
 	from frappe.desk.search import search_widget as original
 
-	_guard_search(doctype, query, filters)
+	_guard_search(doctype, query, filters, kwargs.get("searchfield"))
 	return frappe.call(original, doctype=doctype, txt=txt, query=query, filters=filters, **kwargs)
 
 
@@ -113,7 +141,7 @@ def search_widget(doctype, txt, query=None, filters=None, **kwargs):
 def validate_link_and_fetch(doctype, docname, fields_to_fetch=None, query=None, filters=None, **kwargs):
 	from frappe.client import validate_link_and_fetch as original
 
-	_guard_search(doctype, query, filters)
+	_guard_search(doctype, query, filters, kwargs.get("searchfield"))
 	return frappe.call(
 		original,
 		doctype=doctype,

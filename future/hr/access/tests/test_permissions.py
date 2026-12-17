@@ -488,11 +488,11 @@ class TestAccessPermissions(IntegrationTestCase):
 		with patch.object(meta, "search_fields", ""):
 			self.assertEqual(self._picker_conditions(page_length=10), "")
 
-	def _employee_query(self, filters, **kwargs):
+	def _employee_query(self, filters, searchfield="name", **kwargs):
 		return employee_search.employee_query(
 			"Employee",
 			"",
-			"name",
+			searchfield,
 			0,
 			50,
 			filters,
@@ -599,3 +599,101 @@ class TestAccessPermissions(IntegrationTestCase):
 		ours, theirs = both(self.manager)
 		self.assertEqual(list(ours), list(theirs))
 		self.assertTrue(ours)
+
+	def test_employee_query_refuses_hidden_searchfield(self):
+		year = str(frappe.utils.getdate().year - 30)
+		self._enable(1)
+		frappe.set_user(self.plain)
+		try:
+			for searchfield in ("date_of_birth", "ctc", "bank_ac_no", "`tabEmployee`.date_of_birth"):
+				with self.assertRaises(frappe.PermissionError, msg=searchfield):
+					employee_search.employee_query(
+						"Employee",
+						year,
+						searchfield,
+						0,
+						50,
+						{"name": self.outsider},
+						reference_doctype="Lead",
+						ignore_user_permissions=1,
+					)
+			with self.assertRaises(frappe.PermissionError):
+				employee_search.search_link(
+					"Employee",
+					year,
+					query=employee_search.ERPNEXT_EMPLOYEE_QUERY,
+					searchfield="date_of_birth",
+					reference_doctype="Lead",
+					ignore_user_permissions=1,
+				)
+			for entry in (employee_search.search_link, employee_search.search_widget):  # no query too
+				with self.assertRaises(frappe.PermissionError):
+					entry("Employee", year, searchfield="date_of_birth")
+			with self.assertRaises(frappe.PermissionError):
+				employee_search.validate_link_and_fetch(
+					"Employee", self.outsider, searchfield="date_of_birth"
+				)
+			with self.assertRaises(frappe.PermissionError):
+				employee_search.payroll_employee_query("Employee", year, "date_of_birth", 0, 20, {})
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_employee_query_name_searchfield_still_works(self):
+		self._enable(1)
+		frappe.set_user(self.plain)
+		try:
+			for searchfield in ("name", "employee_name"):
+				rows = self._employee_query({"status": "Active"}, searchfield=searchfield)
+				self.assertIsInstance(rows, list | tuple, searchfield)
+			# blank searchfields, as frappe sends them, pass the guard (search_widget then uses name)
+			for searchfield in ("", None, "null", "undefined", " "):
+				employee_search.guard_searchfield(searchfield)
+			rows = employee_search.employee_query(
+				"Employee",
+				self.outsider,
+				"name",
+				0,
+				50,
+				{},
+				reference_doctype="Lead",
+				ignore_user_permissions=1,
+			)
+			self.assertIn(self.outsider, [row[0] for row in rows])
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_employee_query_refused_when_search_fields_widened(self):
+		self._enable(1)
+		meta = frappe.get_meta("Employee")
+		frappe.set_user(self.plain)
+		try:
+			with patch.object(meta, "search_fields", "employee_name, date_of_birth"):
+				with self.assertRaises(frappe.PermissionError):
+					self._employee_query({})
+				with self.assertRaises(frappe.PermissionError):
+					employee_search.search_link("Employee", "19")
+			with patch.object(meta, "search_fields", ""):
+				self.assertIsInstance(self._employee_query({}), list | tuple)
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_employee_query_searchfield_unchanged_when_off(self):
+		from erpnext.controllers.queries import employee_query as original
+
+		args = ("Employee", "19", "date_of_birth", 0, 50, {"name": self.outsider})
+		kwargs = {"reference_doctype": "Lead", "ignore_user_permissions": 1}
+		meta = frappe.get_meta("Employee")
+		for on, user in ((0, self.plain), (1, self.hr_user())):
+			self._enable(on)
+			frappe.set_user(user)
+			try:
+				with patch.object(meta, "search_fields", "employee_name, date_of_birth"):
+					self.assertEqual(
+						list(employee_search.employee_query(*args, **kwargs)), list(original(*args, **kwargs))
+					)
+			finally:
+				frappe.set_user("Administrator")
+
+	def hr_user(self):
+		frappe.get_doc("User", self.manager).add_roles("HR User")
+		return self.manager
