@@ -151,7 +151,7 @@ class TestAccessReports(IntegrationTestCase):
 		for report in ("General Ledger", "Goal Achievement"):
 			if frappe.db.exists("Report", report):
 				self.assertEqual(reports.guard(report, {"x": 1}), {"x": 1}, report)
-				self.assertFalse(reports.guard_run(report, '{"x": 1}', None)[2], report)
+				self.assertFalse(reports.guard_run(report, '{"x": 1}', None, True)[2], report)
 
 	def test_export_with_out_of_scope_employee_refused(self):
 		self._enable(1)
@@ -254,6 +254,103 @@ class TestAccessReports(IntegrationTestCase):
 		self._enable(0)
 		with self.assertRaisesRegex(frappe.PermissionError, "salary"):
 			salary_privacy.run_report(CTC, filters={"employee": self.plain_emp})
+
+	def _custom_report(self, reference, filters):
+		"""A Custom Report saved by Administrator (unrestricted) with stored filters."""
+		from frappe.desk.query_report import save_report
+
+		name = f"Probe {frappe.generate_hash(length=6)}"
+		self._as("Administrator")
+		return save_report(reference, name, json.dumps([]), json.dumps(filters))
+
+	def test_custom_report_saved_filters_cannot_widen(self):
+		self._enable(1)
+		seed.grant_access()
+		custom = self._custom_report(ATTENDANCE_SHEET, self._attendance_filters(employee=self.outsider))
+		self._as(self.manager)
+		# the stored outsider filter sits under the client's: missing -> refused, never swapped back in
+		with self.assertRaises(frappe.PermissionError):
+			salary_privacy.run_report(custom, filters={})
+		with patch("frappe.desk.query_report.run") as run:
+			salary_privacy.run_report(custom, filters={"employee": self.manager_emp})
+		self.assertEqual(run.call_args.kwargs["filters"]["employee"], self.manager_emp)
+		self.assertEqual(run.call_args.kwargs["filters"]["company"], test_seed.COMPANY)
+		self.assertFalse(run.call_args.kwargs["are_default_filters"])
+		self.assertTrue(run.call_args.kwargs["ignore_prepared_report"])
+		# end to end: frappe keeps the guarded filters (it reports custom_filters only when it swaps them in)
+		result = salary_privacy.run_report(
+			custom,
+			filters=json.dumps(self._attendance_filters(employee=self.manager_emp)),
+			js_filters=JS_EMPLOYEE_FILTER,
+		)
+		self.assertNotIn("custom_filters", result)
+		# a team member is still team-allowed; the RM cannot reach the outsider through any filter
+		with self.assertRaises(frappe.PermissionError):
+			salary_privacy.run_report(custom, filters={"employee": self.outsider})
+
+	def test_restricted_cannot_save_custom_report_on_governed(self):
+		from frappe.desk import query_report
+
+		self._enable(1)
+		self._as(self.plain)
+		for report in (ATTENDANCE_SHEET, CTC, "Income Tax Deductions", "Salary Register"):
+			with (
+				patch.object(query_report, "save_report") as original,
+				self.assertRaises(frappe.PermissionError, msg=report),
+			):
+				reports.save_report(report, "Mine", "[]", {"employee": self.outsider})
+			original.assert_not_called()
+		with patch.object(query_report, "save_report", return_value="ok") as original:
+			self.assertEqual(reports.save_report("General Ledger", "Mine", "[]", {}), "ok")
+		original.assert_called_once()
+		self.assertIn(
+			"future.hr.access.reports.save_report",
+			frappe.get_hooks("override_whitelisted_methods")["frappe.desk.query_report.save_report"],
+		)
+
+	def test_salary_privacy_blocks_custom_report_of_protected(self):
+		custom = self._custom_report(CTC, {"company": test_seed.COMPANY})
+		self._privacy_on()
+		self._as(self.hr)
+		with patch("frappe.desk.query_report.run") as run:
+			with self.assertRaisesRegex(frappe.PermissionError, "salary"):
+				salary_privacy.run_report(custom, filters={"employee": self.hr_emp})
+			run.assert_not_called()
+			# a restricted employee still reaches their own figures through it, never another's
+			self._enable(1)
+			self._as(self.plain)
+			salary_privacy.run_report(custom, filters={})
+			self.assertEqual(run.call_args.kwargs["filters"]["employee"], self.plain_emp)
+			with self.assertRaises(frappe.PermissionError):
+				salary_privacy.run_report(custom, filters={"employee": self.outsider})
+
+	def test_prepared_report_name_stripped(self):
+		self._enable(1)
+		self._as(self.plain)
+		filters = {"employee": self.plain_emp, "prepared_report_name": "PR-1"}
+		guarded = reports.guard(ATTENDANCE_SHEET, filters)
+		self.assertNotIn("prepared_report_name", guarded)
+		# the caller's dict is never changed
+		self.assertEqual(filters, {"employee": self.plain_emp, "prepared_report_name": "PR-1"})
+		filled = {}
+		self.assertEqual(reports.guard(ATTENDANCE_SHEET, filled)["employee"], self.plain_emp)
+		self.assertEqual(filled, {})
+
+	def test_switch_off_custom_reports_unchanged(self):
+		from frappe.desk import query_report
+
+		custom = self._custom_report(ATTENDANCE_SHEET, {"employee": self.outsider})
+		self._enable(0)
+		self._as(self.plain)
+		with patch("frappe.desk.query_report.run") as run:
+			salary_privacy.run_report(custom, filters='{"employee": "X"}', js_filters=JS_EMPLOYEE_FILTER)
+		self.assertEqual(run.call_args.kwargs["filters"], '{"employee": "X"}')
+		self.assertTrue(run.call_args.kwargs["are_default_filters"])
+		self.assertEqual(run.call_args.kwargs["js_filters"], JS_EMPLOYEE_FILTER)
+		self.assertFalse(run.call_args.kwargs["ignore_prepared_report"])
+		with patch.object(query_report, "save_report", return_value="ok") as original:
+			self.assertEqual(reports.save_report(ATTENDANCE_SHEET, "Mine", "[]", {}), "ok")
+		original.assert_called_once_with(ATTENDANCE_SHEET, "Mine", "[]", {})
 
 	def test_grant_access_seeds_rights_once(self):
 		self._enable(1)

@@ -549,6 +549,8 @@ before_tests = "future.mobile.tests.seed.before_tests"
 override_whitelisted_methods = {
     "frappe.desk.query_report.run": "future.hr.salary_privacy.run_report",
     "frappe.desk.query_report.export_query": "future.hr.salary_privacy.export_report",
+    # Employee Access: restricted users cannot save Custom Reports on governed reports
+    "frappe.desk.query_report.save_report": "future.hr.access.reports.save_report",
     "frappe.desk.doctype.system_console.system_console.execute_code": "future.hr.salary_privacy.console_execute",
     "frappe.desk.doctype.system_console.system_console.show_processlist": "future.hr.salary_privacy.console_processlist",
     "frappe.desk.form.assign_to.add_multiple": "future.bulk_assign.add_multiple",

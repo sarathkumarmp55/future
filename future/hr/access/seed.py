@@ -6,7 +6,8 @@ grant_access() gives the Employee role
 - report on Salary Slip and Leave Ledger Entry (CTC Break-up, Income Tax Computation and Leave Ledger
   check it; Report Builder stays narrowed by the payslip hooks / own-only),
 - the listed, not refused reports (a Custom Role holding the report's own roles plus Employee),
-and revoke_share() takes `share` away from the Employee role on the governed doctypes.
+and revoke_share() takes `share` away from the Employee and Employee Self Service roles on the
+governed doctypes.
 
 Frappe ignores a doctype's standard DocPerms once it has any Custom DocPerm, so rows are edited in place
 (Role Permission Manager style: the standard rows are copied first when the doctype has none)."""
@@ -97,12 +98,19 @@ def governed_doctypes() -> list[str]:
 	return sorted(dt for dt in candidates if frappe.db.exists("DocType", dt) and _target(dt))
 
 
+# the employee roles that lose `share` on governed doctypes
+SHARE_ROLES = (ROLE, "Employee Self Service")
+
+
 def _role_rows(doctype: str, docperm: str) -> list[frappe._dict]:
-	return frappe.get_all(docperm, filters={"parent": doctype, "role": ROLE, "share": 1}, fields=["name"])
+	return frappe.get_all(
+		docperm, filters={"parent": doctype, "role": ("in", SHARE_ROLES), "share": 1}, fields=["name"]
+	)
 
 
 def revoke_share() -> list[str]:
-	"""Take `share` from the Employee role on the governed doctypes where it has it. Returns the doctypes."""
+	"""Take `share` from the Employee and Employee Self Service roles on the governed doctypes where they
+	have it. Returns the doctypes."""
 	revoked = []
 	for doctype in governed_doctypes():
 		custom = frappe.db.exists("Custom DocPerm", {"parent": doctype})

@@ -743,8 +743,12 @@ def guard_report(report_name, filters=None):
 	if not settings or can_view_all():
 		return
 	blocked = report_name in settings.reports
+	report = frappe.db.get_value("Report", report_name, ["report_type", "reference_report"], as_dict=True)
+	# a Custom Report runs its reference report: protected when that one is
+	source = report.reference_report if report and report.report_type == "Custom Report" and report.reference_report else report_name
+	blocked = blocked or source in settings.reports
 	if not blocked:
-		report = frappe.db.get_value("Report", report_name, ["query", "report_script"], as_dict=True)
+		report = frappe.db.get_value("Report", source, ["query", "report_script"], as_dict=True)
 		blocked = bool(report) and _mentions_protected(f"{report.query or ''} {report.report_script or ''}", settings)
 	if blocked and access_reports.own_salary_report(report_name, filters):
 		return
@@ -771,7 +775,9 @@ def run_report(
 	from future.hr.access import reports as access_reports
 
 	# Employee Access first (restricted users: employee forced in scope, run live), then the salary guard
-	filters, js_filters, run_live = access_reports.guard_run(report_name, filters, js_filters)
+	filters, js_filters, run_live, are_default_filters = access_reports.guard_run(
+		report_name, filters, js_filters, are_default_filters
+	)
 	guard_report(report_name, filters)
 	return run(
 		report_name, filters=filters, user=user, ignore_prepared_report=ignore_prepared_report or run_live,

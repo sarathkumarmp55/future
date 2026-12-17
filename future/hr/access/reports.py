@@ -105,6 +105,9 @@ def guard(report_name: str, filters: dict) -> dict:
 		if _hr_report(report):
 			_not_available()
 		return filters
+	# a copy: the caller's dict is never changed; a Prepared Report is never read by name (runs live)
+	filters = dict(filters)
+	filters.pop("prepared_report_name", None)
 	field = (rule.employee_filter or "").strip()
 	if rule.refused or not field or not report_has_filter(report, field):
 		_not_available()
@@ -128,25 +131,38 @@ def _as_dict(filters) -> dict:
 	return dict(parsed or {})
 
 
-def guard_run(report_name: str, filters, js_filters):
-	"""run_report's (filters, js_filters, run_live). Untouched for unrestricted users. For restricted users:
-	the guarded filters; the employee filter dropped from js_filters, because frappe's link check would read
-	the Employee record (own-only) where the guard has already decided the team member is in scope; and
-	listed and HR reports run live, never from a Prepared Report."""
-	if not is_restricted(frappe.session.user):
-		return filters, js_filters, False
-	guarded = guard(report_name, _as_dict(filters))
+def _stored_filters(report_name: str) -> dict:
+	"""A Custom Report's saved filters (frappe's run swaps them in for the client's by default)."""
+	report = frappe.db.get_value("Report", report_name, ["report_type", "json"], as_dict=True)
+	if not report or report.report_type != "Custom Report":
+		return {}
+	stored = (frappe.parse_json(report.json or "{}") or {}).get("filters")
+	return dict(stored) if isinstance(stored, dict) else {}
+
+
+def guard_run(report_name: str, filters, js_filters, are_default_filters):
+	"""run_report's (filters, js_filters, run_live, are_default_filters). Untouched for unrestricted users and
+	reports the guard does not govern. For a restricted user's governed report: a Custom Report's saved
+	filters merged under the client's and the result guarded; run with are_default_filters=False, so frappe
+	never swaps the saved filters back in after the guard; the employee filter dropped from js_filters,
+	because frappe's link check would read the Employee record (own-only) where the guard has already
+	decided the team member is in scope; and run live, never from a Prepared Report."""
+	if not is_restricted(frappe.session.user) or not governed(report_name):
+		return filters, js_filters, False, are_default_filters
+	merged = {**_stored_filters(report_name), **_as_dict(filters)}
+	guarded = guard(report_name, merged)
 	field = _employee_filter(report_name)
 	if field and js_filters:
 		parsed = frappe.parse_json(js_filters) if isinstance(js_filters, str) else js_filters
 		js_filters = [f for f in parsed or [] if (f or {}).get("fieldname") != field]
-	return guarded, js_filters, governed(report_name)
+	return guarded, js_filters, True, False
 
 
 def guard_export(form: dict) -> None:
 	"""export_report: write the guarded filters back into the form before export_query copies it (and
-	before any background job is queued). Untouched for unrestricted users."""
-	if not is_restricted(frappe.session.user):
+	before any background job is queued; export_query never applies a Custom Report's saved filters).
+	Untouched for unrestricted users and reports the guard does not govern."""
+	if not is_restricted(frappe.session.user) or not governed(form.get("report_name")):
 		return
 	form["filters"] = frappe.as_json(
 		guard(form.get("report_name"), _as_dict(form.get("filters"))), indent=None
@@ -156,7 +172,8 @@ def guard_export(form: dict) -> None:
 def own_salary_report(report_name: str, filters) -> bool:
 	"""Whether a restricted user runs CTC Break-up / Income Tax Computation for their own employee (the
 	filters are already guarded), which Salary Privacy then lets through."""
-	if report_name not in OWN_SALARY_REPORTS or not is_restricted(frappe.session.user):
+	report = _report(report_name)
+	if not report or report.name not in OWN_SALARY_REPORTS or not is_restricted(frappe.session.user):
 		return False
 	field = _employee_filter(report_name)
 	value = _as_dict(filters).get(field) if field else None
@@ -168,3 +185,14 @@ def refuse_prepared_report(doc, method=None) -> None:
 	make_prepared_report cannot run it in the background with filters the guard never saw."""
 	if is_restricted(frappe.session.user) and governed(doc.report_name):
 		_refuse(_("{0} runs live only. Reload the report and run it again.").format(_(doc.report_name)))
+
+
+@frappe.whitelist()
+def save_report(reference_report: str, report_name: str, columns: str | list, filters: str | list | dict):
+	"""Overrides frappe.desk.query_report.save_report: a restricted user cannot save a Custom Report on a
+	governed (listed, refused or HR) report, whose stored filters would otherwise outlive the guard."""
+	from frappe.desk.query_report import save_report as original
+
+	if is_restricted(frappe.session.user) and governed(reference_report):
+		_not_available()
+	return original(reference_report, report_name, columns, filters)
