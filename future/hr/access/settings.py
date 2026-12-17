@@ -13,6 +13,8 @@ NEVER_RESTRICTED = ("Administrator", "Guest")
 
 DEFAULT_UNRESTRICTED_ROLES = ("System Manager", "HR Manager", "HR User")
 
+# its employee comes from Employee.holiday_list / assignments, not a field on the list
+DERIVED_EMPLOYEE_DOCTYPE = "Holiday List"
 RULE_FLAGS = ("own_create", "own_write", "own_submit", "own_cancel", "team_read")
 # (ref_doctype, employee_field, own_create, own_write, own_submit, own_cancel, team_read, approver_field)
 # design §5 with the §13 approver fields; Holiday List's employee is derived, so it has no field
@@ -137,8 +139,9 @@ def report_rule(report: str) -> frappe._dict | None:
 
 def seed_defaults() -> None:
 	"""after_migrate: fill each Employee Access table and text field with the defaults, only while it is
-	empty (HR's edits are never overwritten). Rows naming a DocType or Report the site lacks are skipped.
-	Seeds settings only: no DocPerm, Report role or User Permission changes here."""
+	empty (HR's edits are never overwritten). Rows naming a DocType or Report the site lacks are skipped,
+	and an employee or approver field the DocType lacks is left blank. Doctypes and reports added to the
+	defaults after the first seed are not seeded automatically (HR adds them). Seeds settings only: no DocPerm, Report role or User Permission changes here."""
 	seeded = _seed_table(
 		"Employee Access Role",
 		"access_unrestricted_roles",
@@ -161,7 +164,7 @@ def seed_defaults() -> None:
 	seeded |= _seed_table(
 		"Employee Access Rule",
 		"access_rules",
-		[row for row in rules if frappe.db.exists("DocType", row["ref_doctype"])],
+		[_blank_missing_fields(row) for row in rules if frappe.db.exists("DocType", row["ref_doctype"])],
 	)
 	seeded |= _seed_table(
 		"Employee Access Report",
@@ -181,6 +184,26 @@ def seed_defaults() -> None:
 			seeded = True
 	if seeded:
 		clear_cache()
+
+
+def missing_rule_fields(row) -> list[str]:
+	"""The rule's employee_field / approver_field values its ref_doctype lacks ("name", blank values and
+	Holiday List, whose employee is derived, always pass)."""
+	doctype = row.get("ref_doctype")
+	if not doctype or doctype == DERIVED_EMPLOYEE_DOCTYPE:
+		return []
+	meta = frappe.get_meta(doctype)
+	return [
+		key
+		for key in ("employee_field", "approver_field")
+		if (value := (row.get(key) or "").strip()) and value != "name" and not meta.has_field(value)
+	]
+
+
+def _blank_missing_fields(row: dict) -> dict:
+	for key in missing_rule_fields(row):
+		row[key] = ""
+	return row
 
 
 def _seed_table(child: str, parentfield: str, rows: list[dict]) -> bool:

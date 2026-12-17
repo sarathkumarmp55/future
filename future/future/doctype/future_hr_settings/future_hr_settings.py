@@ -13,6 +13,7 @@ class FutureHRSettings(Document):
 		self.default_tenure_start()
 		self.validate_appraisal_weight()
 		self.validate_mrf_tat_rules()
+		self.validate_access_rules()
 
 	def validate_consultant_group(self):
 		"""Employee Group is a Select: any other value would match nobody, empty the fee run and block MCO."""
@@ -49,6 +50,21 @@ class FutureHRSettings(Document):
 		from future.hr.mrf.policy import validate_tat_rules
 
 		validate_tat_rules(self.get("mrf_tat_rules") or [])
+
+	def validate_access_rules(self):
+		"""Employee Access rules must name fields their DocType has: a wrong name would narrow nobody (or
+		everybody) silently."""
+		from future.hr.access.settings import missing_rule_fields
+
+		for row in self.get("access_rules") or []:
+			if row.handled_elsewhere:
+				continue
+			for key in missing_rule_fields(row):
+				frappe.throw(
+					_("Access Rules row {0}: {1} has no field {2} ({3}).").format(
+						row.idx, row.ref_doctype, frappe.bold(row.get(key)), row.meta.get_label(key)
+					)
+				)
 
 	def validate_employee_id_series(self):
 		groups = set()

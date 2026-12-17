@@ -185,7 +185,7 @@ class TestAccessScope(IntegrationTestCase):
 		self.assertFalse(conf.enabled)
 		leave = settings.rule_for("Leave Application")
 		self.assertEqual((leave.approver_field, leave.own_create, leave.team_read), ("leave_approver", 1, 1))
-		self.assertEqual(settings.rule_for("Employee Advance").approver_field, "expense_approver")
+		self.assertEqual(settings.rule_for("Expense Claim").approver_field, "expense_approver")
 		self.assertEqual(settings.rule_for("Attendance Request").approver_field, "custom_current_approver")
 		self.assertEqual(settings.rule_for("Employee").employee_field, "name")
 		for handled in ("Salary Slip", "Performance Appraisal", "Goal", "Goal Update", "Goal Assignment"):
@@ -212,6 +212,50 @@ class TestAccessScope(IntegrationTestCase):
 		)
 		self.assertEqual(frappe.db.get_value("Employee Access Rule", row, "team_read"), 0)
 		self.assertEqual(frappe.db.get_single_value(SETTINGS, "employee_self_edit_fields"), "cell_number")
+
+	def test_seed_blanks_missing_approver_field(self):
+		frappe.db.delete("Employee Access Rule", {"parent": SETTINGS, "parenttype": SETTINGS})
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
+		settings.seed_defaults()
+		# HRMS 16 has no expense_approver on Employee Advance: seeded blank, not a dangling name
+		self.assertFalse(frappe.get_meta("Employee Advance").has_field("expense_approver"))
+		self.assertEqual(settings.rule_for("Employee Advance").approver_field, "")
+		self.assertEqual(settings.rule_for("Employee Advance").employee_field, "employee")
+		self.assertEqual(settings.rule_for("Leave Application").approver_field, "leave_approver")
+		self.assertEqual(settings.rule_for("Employee").employee_field, "name")
+		self.assertEqual(settings.rule_for("Holiday List").employee_field, "")
+
+	def test_settings_reject_unknown_employee_field(self):
+		doc = frappe.get_doc(SETTINGS)
+		doc.access_rules = []  # only the rows below
+		doc.append("access_rules", {"ref_doctype": "Attendance", "employee_field": "no_such_field"})
+		with self.assertRaises(frappe.ValidationError) as raised:
+			doc.validate_access_rules()
+		self.assertIn("no_such_field", str(raised.exception))
+
+		doc.access_rules[-1].employee_field = "employee"
+		doc.access_rules[-1].approver_field = "no_such_approver"
+		with self.assertRaises(frappe.ValidationError):
+			doc.validate_access_rules()
+
+		# name, blanks, Holiday List and handled-elsewhere rows pass
+		doc.access_rules[-1].approver_field = ""
+		doc.append("access_rules", {"ref_doctype": "Employee", "employee_field": "name"})
+		doc.append("access_rules", {"ref_doctype": "Holiday List", "employee_field": "employee"})
+		doc.append(
+			"access_rules", {"ref_doctype": "Goal", "employee_field": "whatever", "handled_elsewhere": 1}
+		)
+		doc.validate_access_rules()
+
+	def test_empty_unrestricted_table_falls_back_to_defaults(self):
+		frappe.db.delete("Employee Access Role", {"parent": SETTINGS, "parenttype": SETTINGS})
+		self._enable(1)
+		self.assertEqual(
+			settings.access_settings().unrestricted_roles, set(settings.DEFAULT_UNRESTRICTED_ROLES)
+		)
+		self.assertFalse(settings.is_restricted(self.hr))
+		self.assertFalse(settings.is_restricted(self.sysman))
+		self.assertTrue(settings.is_restricted(self.plain))
 
 	def test_connect_team_of_unchanged(self):
 		frappe.db.set_single_value("Future Connect Settings", "team_hr_sees_all", 1)

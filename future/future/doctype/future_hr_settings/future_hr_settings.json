@@ -296,7 +296,8 @@
    "fieldtype": "Table",
    "options": "Employee Access Role",
    "label": "Unrestricted Roles",
-   "reqd": 0
+   "reqd": 0,
+   "description": "Holders of these roles are never narrowed. If this table is empty, System Manager, HR Manager and HR User stay unrestricted."
   },
   {
    "fieldname": "access_rules",
