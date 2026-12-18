@@ -5,30 +5,37 @@ here changes anything.
 On each travel line of an open claim (a draft not yet decided) the server sets
 - custom_travel_item (from the Expense Claim Type), custom_city_category,
 - custom_policy_amount: the engine's policy amount, 0 when a permission or precondition is missing
-  (TR-8): no approved Travel Request for an inland trip, a claim filed after the deadline, ...,
+  (TR-8, TR-10): no approved Travel Request for an inland trip, a claim filed after the deadline
+  (counted from the day the claim was first saved), odometer photos that are not Files the employee
+  attached to this claim, ...,
 - custom_needs_exception and custom_policy_reasons: the line goes through the Policy Exception approval
   and why. A line that needs it must carry custom_exception_reason, except a line filed from an older
   app.
+These fields are the server's (TR-12): on every save they are restored from the saved line (blank on a new
+one) before anything else, so a value the client sends never counts. custom_legacy_travel comes only from
+api/v1/expense._create (LEGACY_FLAG on doc.flags).
 A hotel the company booked is refused (no exception path). A line from Future Connect 1.0.5 or older
-(no travel details: custom_legacy_travel, set by api/v1/expense) is never priced or refused: policy
-amount 0, needs an exception, HR Head sets the amount.
+(no travel details: custom_legacy_travel) is never priced or refused: policy amount 0, needs an exception,
+HR Head sets the amount.
 
 The sanction rule: a travel line is sanctioned min(claimed, policy amount); once its exception is approved
-(custom_exception_approved, set by HR Head or Management) it is sanctioned as claimed. The rule sets the
-sanctioned amount whenever the line is new or its claimed amount, policy amount or approval changed, or
-when the sanctioned amount is above the rule's; otherwise a lower sanctioned amount set by hand stays.
-Changing the claimed amount withdraws an approved exception. Approving the claim (api, Desk) never
-overwrites a travel line's sanctioned amount (kinds.expense.ExpenseKind.decide, the Desk amount handler
-in public/js/expense_claim_travel.js).
+(custom_exception_approved: the HR Head user, Management, HR Manager or System Manager, never the claim's
+own employee) it is sanctioned as claimed. The rule sets the sanctioned amount whenever the line is new or
+its claimed amount, policy amount or approval changed, or when the sanctioned amount is above the rule's;
+otherwise a lower sanctioned amount set by hand stays. A change to the line's type, any priced input or the
+price itself withdraws an approved exception. Approving the claim (api, Desk) never overwrites a travel
+line's sanctioned amount (kinds.expense.ExpenseKind.decide, the Desk amount handler in
+public/js/expense_claim_travel.js).
 
 Advances allocated to the claim may not exceed what is sanctioned: the rest goes back as an HRMS return."""
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, fmt_money, getdate, nowdate
+from frappe.utils import cint, cstr, flt, fmt_money, get_datetime, getdate, nowdate
 
 from future.hr.travel import engine
 from future.hr.travel.policy import SETTINGS, enabled
+from future.mobile.utils.receipts import ODOMETER_FIELDS
 
 ITEM_FIELD = "custom_travel_item"
 LEGACY_FIELD = "custom_legacy_travel"
@@ -63,6 +70,43 @@ TRAVEL_KEYS = frozenset(
 LEGACY_REASON = (
 	"Filed from an older app without travel details: HR Head reviews the line and sets the amount."
 )
+# Roles that may approve a policy exception besides the named users (TR-12).
+EXCEPTION_ROLES = frozenset({"HR Manager", "System Manager"})
+# Set by the server only: restored from the saved line (or reset on a new one) on every save, then
+# set again when the server prices the line. The legacy flag comes only from api/v1/expense._create
+# (LEGACY_FLAG on doc.flags).
+SERVER_FIELDS = {
+	"custom_policy_amount": 0,
+	"custom_needs_exception": 0,
+	"custom_policy_reasons": None,
+	"custom_city_category": None,
+	LEGACY_FIELD: 0,
+}
+LEGACY_FLAG = "travel_legacy_lines"
+# What the line's price depends on: a change to any of them withdraws an approved exception.
+INPUT_FIELDS = (
+	"expense_type",
+	ITEM_FIELD,
+	"expense_date",
+	"amount",
+	"custom_vehicle",
+	"custom_km",
+	"custom_distance_km",
+	"custom_city",
+	"custom_travel_request",
+	"custom_trip_start",
+	"custom_trip_end",
+	"custom_meal_breakfast",
+	"custom_meal_lunch",
+	"custom_meal_dinner",
+	"custom_nights",
+	"custom_fare_mode",
+	"custom_fare_class",
+	"custom_train_name",
+	"custom_odometer_start",
+	"custom_odometer_end",
+)
+PRICED_FIELDS = ("custom_policy_amount", "custom_needs_exception", "custom_policy_reasons")
 MEAL_FIELDS = {
 	"Breakfast": "custom_meal_breakfast",
 	"Lunch": "custom_meal_lunch",
@@ -93,23 +137,21 @@ def is_legacy_line(item: dict) -> bool:
 # -- who approves ------------------------------------------------------------------------------------
 
 
-def _settings_users(*fields) -> set[str]:
-	return {u for u in (frappe.db.get_single_value(SETTINGS, f) for f in fields) if u}
-
-
 def _director(doc) -> str | None:
 	department = doc.get("department") or frappe.db.get_value("Employee", doc.employee, "department")
 	return department and frappe.db.get_value("Department", department, "custom_director") or None
 
 
+def management_user(doc) -> str | None:
+	"""Management for this claim: the department's director, else the settings' management user."""
+	return _director(doc) or frappe.db.get_single_value(SETTINGS, "travel_management_user") or None
+
+
 def exception_approvers(doc) -> set[str]:
-	"""Who may approve a travel line's policy exception: HR Head and Management (the department's
-	director, else the settings' management user)."""
-	users = _settings_users("travel_hr_head", "travel_management_user")
-	director = _director(doc)
-	if director:
-		users.add(director)
-	return users
+	"""The users named to approve a travel line's policy exception (TR-12): the settings' HR Head and
+	Management (management_user). HR Manager and System Manager may too, by role
+	(may_approve_exception); nobody approves an exception on their own claim."""
+	return {u for u in (frappe.db.get_single_value(SETTINGS, "travel_hr_head"), management_user(doc)) if u}
 
 
 def is_travel_approver(user: str, doc) -> bool:
@@ -119,18 +161,35 @@ def is_travel_approver(user: str, doc) -> bool:
 		return False
 	if user == frappe.db.get_value("Employee", doc.employee, "user_id"):
 		return False
-	return user in exception_approvers(doc) | _settings_users("travel_finance_head")
+	finance = frappe.db.get_single_value(SETTINGS, "travel_finance_head")
+	return user in exception_approvers(doc) or bool(finance and user == finance)
 
 
-def _may_approve_exception(doc) -> bool:
-	from future.mobile.utils.approvers import _is_privileged, is_hr
-
-	user = frappe.session.user
-	if _is_privileged() or is_hr(user):
+def may_approve_exception(user: str, doc) -> bool:
+	"""TR-12: the HR Head user, Management, HR Manager or System Manager; never the claim's own employee
+	(checked first, whatever their roles). Plain HR User may not."""
+	if not user or user == frappe.db.get_value("Employee", doc.employee, "user_id"):
+		return False
+	if EXCEPTION_ROLES.intersection(frappe.get_roles(user)):
 		return True
-	return user in exception_approvers(doc) and user != frappe.db.get_value(
-		"Employee", doc.employee, "user_id"
+	return user in exception_approvers(doc)
+
+
+# -- odometer photos --------------------------------------------------------------------------------
+
+
+def own_odometer_photo(doc, url) -> bool:
+	"""`url` is a File attached to this claim, uploaded by the claim's employee or by the system
+	(Administrator): anything else counts as no photo."""
+	if not url or doc.is_new() or not doc.name:
+		return False
+	owners = frappe.get_all(
+		"File",
+		filters={"file_url": url, "attached_to_doctype": "Expense Claim", "attached_to_name": doc.name},
+		pluck="owner",
 	)
+	allowed = {frappe.db.get_value("Employee", doc.employee, "user_id"), "Administrator"} - {None}
+	return bool(allowed.intersection(owners))
 
 
 # -- Travel Request ----------------------------------------------------------------------------------
@@ -173,15 +232,19 @@ def before_validate(doc, method=None):
 	before = None if doc.is_new() else doc.get_doc_before_save()
 	old = {r.name: r for r in (before.get("expenses") if before else None) or []}
 	is_open = doc.docstatus == 0 and (doc.approval_status or "Draft") == "Draft"
+	claimed_on = getdate(before.creation) if before and before.get("creation") else getdate(nowdate())
 	employee = None
 	travel = False
 	for row in doc.get("expenses") or []:
 		previous = old.get(row.name)
+		_restore_server_fields(doc, row, previous)
 		item = travel_item(row.expense_type)
 		if item and not is_open and previous is not None and not previous.get(ITEM_FIELD):
 			item = None  # decided before the policy was on: left as it was
 		if not item:
-			if row.get(ITEM_FIELD):  # no longer a travel type: no policy figures either
+			# not a travel line: no policy figures, and no approval (it could not be checked)
+			row.set(APPROVED_FIELD, 0)
+			if row.get(ITEM_FIELD) or (previous and previous.get(ITEM_FIELD)):
 				row.set(ITEM_FIELD, None)
 				_store(row, 0, False, [], None)
 			continue
@@ -196,7 +259,8 @@ def before_validate(doc, method=None):
 					["name", "grade", "designation", "custom_regular_traveller", "custom_vehicle_approved"],
 					as_dict=True,
 				)
-			_price(doc, row, item, employee)
+			_price(doc, row, item, employee, claimed_on)
+		_withdraw_stale_approval(row, previous)
 		if doc.approval_status != "Rejected":  # HRMS zeroes a rejected claim's lines
 			_sanction(row, previous)
 	if travel and is_open:
@@ -205,14 +269,41 @@ def before_validate(doc, method=None):
 		check_advances(doc)
 
 
+def _restore_server_fields(doc, row, previous) -> None:
+	"""The server-owned fields as the server last set them (never the client's values); a new line
+	starts blank, flagged legacy only when api/v1/expense._create says so."""
+	for field, blank in SERVER_FIELDS.items():
+		row.set(field, previous.get(field) if previous is not None else blank)
+	if previous is None and row.get("idx") in (doc.flags.get(LEGACY_FLAG) or ()):
+		row.set(LEGACY_FIELD, 1)
+
+
 def _check_exception_approval(doc, row, previous) -> None:
-	"""Only HR Head or Management approve a line's exception; a new claimed amount withdraws it."""
-	was = cint(previous.get(APPROVED_FIELD)) if previous else 0
-	now = cint(row.get(APPROVED_FIELD))
-	if now != was:
-		if not _may_approve_exception(doc):
-			frappe.throw(_("Only HR Head or Management can approve a policy exception."))
-	elif now and previous and flt(previous.amount) != flt(row.amount):
+	"""Only the exception approvers (may_approve_exception) set or clear a line's approval."""
+	# an approval counts only as given on a travel line (where this check ran)
+	was = cint(previous.get(APPROVED_FIELD)) if previous and previous.get(ITEM_FIELD) else 0
+	if cint(row.get(APPROVED_FIELD)) != was and not may_approve_exception(frappe.session.user, doc):
+		frappe.throw(_("Only HR Head or Management can approve a policy exception."))
+
+
+def _value(row, field):
+	if field in ("custom_trip_start", "custom_trip_end"):
+		return get_datetime(row.get(field)) if row.get(field) else None
+	if field == "expense_date":
+		return getdate(row.get(field)) if row.get(field) else None
+	if field in ("amount", "custom_km", "custom_distance_km", "custom_nights", "custom_policy_amount") or (
+		field.startswith("custom_meal_") or field == "custom_needs_exception"
+	):
+		return flt(row.get(field))
+	return cstr(row.get(field)).strip()
+
+
+def _withdraw_stale_approval(row, previous) -> None:
+	"""An approval given before is for what was priced then: a change to the line's type, any priced
+	input, or the price itself withdraws it."""
+	if not previous or not cint(previous.get(APPROVED_FIELD)) or not cint(row.get(APPROVED_FIELD)):
+		return
+	if any(_value(previous, f) != _value(row, f) for f in (*INPUT_FIELDS, *PRICED_FIELDS)):
 		row.set(APPROVED_FIELD, 0)
 
 
@@ -241,19 +332,23 @@ def _line_data(doc, row, item, employee, request) -> dict:
 	}
 
 
-def _price(doc, row, item, employee) -> None:
+def _price(doc, row, item, employee, claimed_on) -> None:
 	if cint(row.get(LEGACY_FIELD)):
 		_store(row, 0, True, [LEGACY_REASON], None)
 		return
 	request = approved_travel_request(row.get("custom_travel_request"), doc.employee)
 	data = _line_data(doc, row, item, employee, request)
+	for field in ODOMETER_FIELDS:
+		key = field.removeprefix("custom_")
+		if data[key] and not own_odometer_photo(doc, data[key]):
+			data[key] = None  # not a photo the employee attached to this claim: missing
 	result = engine.quote(employee, item, data)
 	if result["refused"]:
 		frappe.throw(
 			_("Row {0} ({1}): {2}").format(row.idx, row.expense_type, " ".join(result["reasons"])),
 			title=_("Not claimable"),
 		)
-	_preconditions(doc, row, item, data, employee, request, result)
+	_preconditions(doc, row, item, data, employee, request, result, claimed_on)
 	_store(
 		row,
 		result["policy_amount"],
@@ -280,12 +375,13 @@ def _block(result, reason) -> None:
 	result["reasons"].append(reason)
 
 
-def _preconditions(doc, row, item, data, employee, request, result) -> None:
-	"""The claim deadline, and an approved Travel Request for an inland trip."""
+def _preconditions(doc, row, item, data, employee, request, result, claimed_on) -> None:
+	"""The claim deadline (from the day the claim was first saved, which the client cannot move), and an
+	approved Travel Request for an inland trip."""
 	deadline = cint(frappe.db.get_single_value(SETTINGS, "travel_claim_deadline_days"))
 	if deadline > 0:
-		spent = getdate(row.get("custom_trip_end") or row.expense_date or doc.posting_date or nowdate())
-		late = (getdate(doc.posting_date or nowdate()) - spent).days
+		spent = getdate(row.get("custom_trip_end") or row.expense_date or claimed_on)
+		late = (claimed_on - spent).days
 		if late > deadline:
 			what = _("trip") if row.get("custom_trip_end") else _("expense")
 			_block(
@@ -346,8 +442,10 @@ def check_advances(doc) -> None:
 	allocated = sum(flt(a.allocated_amount) for a in doc.get("advances") or [])
 	if not allocated:
 		return
-	sanctioned = sum(flt(r.sanctioned_amount) for r in doc.get("expenses") or []) + flt(
-		doc.get("total_taxes_and_charges")
+	sanctioned = sum(flt(r.sanctioned_amount) for r in doc.get("expenses") or [])
+	# the taxes as HRMS will recompute them on these sanctioned amounts (calculate_taxes runs later)
+	sanctioned += sum(
+		sanctioned * flt(t.rate) / 100 if flt(t.rate) else flt(t.tax_amount) for t in doc.get("taxes") or []
 	)
 	precision = doc.precision("total_advance_amount") or 2
 	if flt(allocated, precision) > flt(sanctioned, precision):

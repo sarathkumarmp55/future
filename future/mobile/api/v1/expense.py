@@ -24,6 +24,7 @@ from frappe.utils import getdate, nowdate
 
 from future.hr.travel.claim import ITEM_FIELD as TRAVEL_ITEM
 from future.hr.travel.claim import LEGACY_FIELD as LEGACY_TRAVEL
+from future.hr.travel.claim import LEGACY_FLAG as LEGACY_LINES
 from future.hr.travel.claim import is_legacy_line, travel_item
 from future.mobile.kinds import get_kind
 from future.mobile.kinds.base import user_ref
@@ -159,6 +160,8 @@ def _create(employee: str, items: list[dict], remark: str, request_id: str, rece
 
 	def build():
 		doc = frappe.get_doc(dict(values))
+		# Lines from a build without travel details: only this path may flag them (claim.LEGACY_FLAG).
+		doc.flags[LEGACY_LINES] = {row.idx for row in doc.expenses if row.get(LEGACY_TRAVEL)}
 		# HRMS tells the approver from after_insert, as a push that no rollback recalls: held back
 		# until the receipts are stored too.
 		doc.notify_approver = _held_back
