@@ -36,9 +36,17 @@
    "link_to": "Payments",
    "link_type": "Sidebar",
    "title": "Payments"
+  },
+  {
+   "added": 0,
+   "hidden": 0,
+   "icon": "users",
+   "link_to": "HR Addons",
+   "link_type": "Sidebar",
+   "title": "HR Addons"
   }
  ],
- "modified": "2026-11-06 11:15:51.649429",
+ "modified": "2026-12-18 22:30:00.000000",
  "modified_by": "Administrator",
  "name": "future",
  "owner": "Administrator",
