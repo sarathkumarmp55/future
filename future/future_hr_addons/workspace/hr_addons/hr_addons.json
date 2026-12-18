@@ -1,7 +1,7 @@
 {
  "app": "future",
  "charts": [],
- "content": "[{\"id\": \"hdr\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>HR Addons</b></span>\", \"col\": 12}}, {\"id\": \"scdashboar\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Dashboard\", \"col\": 4}}, {\"id\": \"scprofiler\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Profile Requests\", \"col\": 4}}, {\"id\": \"scresignat\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Resignations\", \"col\": 4}}, {\"id\": \"sctenurere\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Tenure Reviews\", \"col\": 4}}, {\"id\": \"scmrf\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"MRF\", \"col\": 4}}, {\"id\": \"schrsettin\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"HR Settings\", \"col\": 4}}, {\"id\": \"spacer1\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"hdrlinks\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Masters, records and reports</b></span>\", \"col\": 12}}, {\"id\": \"cdpeople\", \"type\": \"card\", \"data\": {\"card_name\": \"People\", \"col\": 4}}, {\"id\": \"cdperforma\", \"type\": \"card\", \"data\": {\"card_name\": \"Performance\", \"col\": 4}}, {\"id\": \"cdhiringan\", \"type\": \"card\", \"data\": {\"card_name\": \"Hiring and Holidays\", \"col\": 4}}, {\"id\": \"cdpolicies\", \"type\": \"card\", \"data\": {\"card_name\": \"Policies\", \"col\": 4}}, {\"id\": \"cdfutureco\", \"type\": \"card\", \"data\": {\"card_name\": \"Future Connect App\", \"col\": 4}}, {\"id\": \"cdsalarypr\", \"type\": \"card\", \"data\": {\"card_name\": \"Salary Privacy\", \"col\": 4}}, {\"id\": \"cdreports\", \"type\": \"card\", \"data\": {\"card_name\": \"Reports\", \"col\": 4}}, {\"id\": \"cdsettings\", \"type\": \"card\", \"data\": {\"card_name\": \"Settings\", \"col\": 4}}]",
+ "content": "[{\"id\": \"hdr\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>HR Addons</b></span>\", \"col\": 12}}, {\"id\": \"scdashboar\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Dashboard\", \"col\": 4}}, {\"id\": \"scprofiler\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Profile Requests\", \"col\": 4}}, {\"id\": \"scresignat\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Resignations\", \"col\": 4}}, {\"id\": \"sctenurere\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Tenure Reviews\", \"col\": 4}}, {\"id\": \"scmrf\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"MRF\", \"col\": 4}}, {\"id\": \"schrsettin\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"HR Settings\", \"col\": 4}}, {\"id\": \"sctravelau\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Travel Audit\", \"col\": 4}}, {\"id\": \"spacer1\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"hdrlinks\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Masters, records and reports</b></span>\", \"col\": 12}}, {\"id\": \"cdpeople\", \"type\": \"card\", \"data\": {\"card_name\": \"People\", \"col\": 4}}, {\"id\": \"cdperforma\", \"type\": \"card\", \"data\": {\"card_name\": \"Performance\", \"col\": 4}}, {\"id\": \"cdhiringan\", \"type\": \"card\", \"data\": {\"card_name\": \"Hiring and Holidays\", \"col\": 4}}, {\"id\": \"cdpolicies\", \"type\": \"card\", \"data\": {\"card_name\": \"Policies\", \"col\": 4}}, {\"id\": \"cdfutureco\", \"type\": \"card\", \"data\": {\"card_name\": \"Future Connect App\", \"col\": 4}}, {\"id\": \"cdsalarypr\", \"type\": \"card\", \"data\": {\"card_name\": \"Salary Privacy\", \"col\": 4}}, {\"id\": \"cdreports\", \"type\": \"card\", \"data\": {\"card_name\": \"Reports\", \"col\": 4}}, {\"id\": \"cdsettings\", \"type\": \"card\", \"data\": {\"card_name\": \"Settings\", \"col\": 4}}]",
  "creation": "2026-12-18 20:30:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -516,7 +516,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-18 20:30:00.000000",
+ "modified": "2026-12-18 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Future HR Addons",
  "name": "HR Addons",
@@ -616,6 +616,17 @@
    "doctype": "Workspace Shortcut",
    "idx": 6,
    "label": "HR Settings",
+   "link_to": "Future HR Settings",
+   "parentfield": "shortcuts",
+   "parenttype": "Workspace",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "doctype": "Workspace Shortcut",
+   "idx": 7,
+   "label": "Travel Audit",
    "link_to": "Future HR Settings",
    "parentfield": "shortcuts",
    "parenttype": "Workspace",
