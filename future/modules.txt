@@ -3,3 +3,4 @@ Future Leads
 Future Admissions
 Future Hostels
 Future Payments
+Future HR Addons

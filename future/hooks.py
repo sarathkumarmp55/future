@@ -384,7 +384,7 @@ scheduler_events = {
 add_to_apps_screen = [
     {
         "name": app_name,
-        "logo": "/assets/future/images/future-logo.svg",
+        "logo": "/assets/future/images/future-logo-red.png",
         "title": app_title,
         "route": "/desk/lead-dashboard",
     },
@@ -394,6 +394,13 @@ add_to_apps_screen = [
         "title": "Hostels",
         "route": "/desk/hostel-dashboard",
         "has_permission": "future.hostel_management.can_open_hostels",
+    },
+    {
+        "name": app_name,
+        "logo": "/assets/future/images/hr-addons-logo.svg",
+        "title": "HR Addons",
+        "route": "/desk/hr-addons-dashboard",
+        "has_permission": "future.future_hr_addons.api.can_open_hr_addons",
     },
 ]
 
