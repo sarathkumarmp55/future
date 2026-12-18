@@ -351,7 +351,7 @@ scheduler_events = {
 add_to_apps_screen = [
     {
         "name": app_name,
-        "logo": "/assets/future/images/future-logo.svg",
+        "logo": "/assets/future/images/future-logo-red.png",
         "title": app_title,
         "route": "/desk/lead-dashboard",
     },
