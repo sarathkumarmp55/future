@@ -5,17 +5,21 @@
 {%- set c = letter_context(doc) -%}
 <style>
 	/* Caladea: metric-compatible with the docx's Cambria, bundled (future/public/fonts, SIL OFL);
-	   data URIs, which wkhtmltopdf reads without file or network access */
-	@font-face { font-family: "Caladea"; font-weight: normal; font-style: normal; src: url("{{ c.font_normal }}") format("truetype"); }
-	@font-face { font-family: "Caladea"; font-weight: bold; font-style: normal; src: url("{{ c.font_bold }}") format("truetype"); }
+	   served asset first (wkhtmltopdf fetches http(s) URLs), data URI as the fallback */
+	@font-face { font-family: "Caladea"; font-weight: normal; font-style: normal; src: url("{{ c.font_normal_url }}") format("truetype"), url("{{ c.font_normal }}") format("truetype"); }
+	@font-face { font-family: "Caladea"; font-weight: bold; font-style: normal; src: url("{{ c.font_bold_url }}") format("truetype"), url("{{ c.font_bold }}") format("truetype"); }
 	/* wkhtmltopdf page margins (Frappe reads margin-* from this rule) */
 	.print-format { margin-top: 35mm; margin-bottom: 25mm; margin-left: 20mm; margin-right: 20mm; }
+	/* the margins above are handed to wkhtmltopdf as page margins; the PDF must not apply them (or any
+	   Frappe padding / max-width) a second time as CSS, or the text column loses 2 x 20 mm */
+	@media print { .print-format { margin: 0 !important; padding: 0 !important; max-width: none !important; width: auto !important; } }
 	/* the footer document wraps its content in a .print-format too: no margins there */
 	body > .print-format { margin: 0 !important; padding: 0 !important; }
 	/* the letterhead is stamped under the pages: nothing may paint over it (the footer's body is white) */
 	html, body { background: transparent !important; }
 	/* the letterhead is the stamped page itself: no Letter Head record on top of it */
 	.letter-head, .letter-head-footer { display: none !important; }
+	.print-format .apl, .print-format .apl * { font-family: Caladea, Cambria, "Times New Roman", Times, serif !important; }
 	.apl { font-family: Caladea, Cambria, "Times New Roman", Times, serif; font-size: 11pt; line-height: 1.15; color: #000; }
 	.apl p { margin: 0 0 8pt; }
 	.apl .j { text-align: justify; }
@@ -61,7 +65,7 @@
 	<div class="apl-sheet" style="background-image: url('{{ c.letterhead }}');"></div>
 </div>
 <div id="footer-html" class="visible-pdf">
-	<p style="text-align: center; font-family: Caladea, Cambria, 'Times New Roman', Times, serif; font-size: 10pt; margin: 2mm 0 0;">
+	<p style="text-align: center; font-family: Caladea, Cambria, 'Times New Roman', Times, serif !important; font-size: 10pt; margin: 2mm 0 0;">
 		Page <span class="page"></span> of <span class="topage"></span>
 	</p>
 </div>

@@ -234,8 +234,10 @@ def letter_context(doc) -> dict:
 		signatory_title=escape_html(settings.appointment_signatory_title or ""),
 		annexure=_lines(description),
 		seal=_data_uri(SEAL),
-		font_normal=_data_uri(FONTS["normal"], "font/ttf"),
-		font_bold=_data_uri(FONTS["bold"], "font/ttf"),
+		font_normal=_data_uri(FONTS["normal"], "font/truetype;charset=utf-8"),
+		font_bold=_data_uri(FONTS["bold"], "font/truetype;charset=utf-8"),
+		font_normal_url=frappe.utils.get_url("/assets/future/fonts/Caladea-Regular.ttf"),
+		font_bold_url=frappe.utils.get_url("/assets/future/fonts/Caladea-Bold.ttf"),
 		letterhead="/assets/future/images/letterhead_a4.png",
 	)
 
@@ -300,7 +302,13 @@ def letter_pdf(employee: str) -> bytes:
 	from frappe.utils.pdf import get_pdf
 
 	html = frappe.get_print("Employee", employee, PRINT_FORMAT, no_letterhead=1)
-	return stamp_letterhead(get_pdf(_inline_assets(html)))
+	html = _inline_assets(html)
+	try:
+		pdf = get_pdf(html)
+	except OSError:
+		# the site cannot fetch its own font URL (no route to itself): the data URI alone still renders
+		pdf = get_pdf(re.sub(r'url\("[^"]*/assets/future/fonts/[^"]*"\) format\("truetype"\), ', "", html))
+	return stamp_letterhead(pdf)
 
 
 @frappe.whitelist(methods=["GET", "POST"])

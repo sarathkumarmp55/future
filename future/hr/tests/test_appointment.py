@@ -204,7 +204,15 @@ class TestAppointmentLetter(IntegrationTestCase):
 				fonts.add(str(font.get_object()["/BaseFont"]))
 		html = frappe.get_print("Employee", emp.name, FORMAT)
 		self.assertIn('@font-face { font-family: "Caladea"; font-weight: bold;', html)
-		self.assertIn('src: url("data:font/ttf;base64,', html)
+		for weight, name in (("normal", "Regular"), ("bold", "Bold")):
+			asset = frappe.utils.get_url(f"/assets/future/fonts/Caladea-{name}.ttf")
+			self.assertIn(f'src: url("{asset}") format("truetype"), url("data:font/truetype;charset=utf-8;base64,', html)
+		self.assertIn("@media print { .print-format { margin: 0 !important; padding: 0 !important;", html)
+		self.assertEqual(html.count('url("data:font/truetype;charset=utf-8;base64,'), 2)
+		self.assertIn(
+			'.print-format .apl, .print-format .apl * { font-family: Caladea, Cambria, "Times New Roman", Times, serif !important; }',
+			html,
+		)
 		if _renderer_loads_web_fonts():
 			self.assertTrue(any("Caladea" in f for f in fonts), fonts)
 			self.assertTrue(any("Caladea-Bold" in f for f in fonts), fonts)
