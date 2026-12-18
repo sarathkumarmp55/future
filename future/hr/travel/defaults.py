@@ -21,12 +21,12 @@ from future.hr.travel.policy_data import (
 	CITY_CATEGORIES,
 	CONVEYANCE,
 	DA,
-	DA_RULES,
 	FARE_APPROVAL,
 	FARE_NO_VANDE_BHARAT,
 	FARE_REMARKS,
 	FARES,
 	HOTEL,
+	SETTINGS_DEFAULTS,
 )
 
 APPLIED_FIELD = "travel_defaults_applied"
@@ -191,11 +191,12 @@ class _Plan:
 		self._notes(designations)
 
 	def _settings(self):
-		"""The DA rules (settings fields): a value never stored is filled; a stored one, 0 included, is HR's."""
+		"""The DA rules and the settlement days (settings fields): a value never stored is filled; a stored
+		one, 0 included, is HR's."""
 		stored = dict(
 			frappe.db.sql("select field, value from tabSingles where doctype = %s", SETTINGS, as_list=True)
 		)
-		for field, policy in DA_RULES.items():
+		for field, policy in SETTINGS_DEFAULTS.items():
 			now = stored.get(field)
 			if now not in (None, "") and _same(now, policy):
 				continue

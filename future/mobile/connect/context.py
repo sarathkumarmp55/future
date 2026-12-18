@@ -82,3 +82,16 @@ def client_app() -> str:
 	headers = getattr(request, "headers", None) if request else None
 	value = headers.get(APP_HEADER) if headers is not None else None
 	return "ess" if (value or "").strip().lower() == "ess" else "connect"
+
+
+KINDS_HEADER = "X-Future-Kinds"
+
+
+def client_kinds() -> frozenset[str]:
+	"""The request kinds an app build asks for besides the ones every build knows: `X-Future-Kinds`, comma
+	separated (e.g. `travel`). Released builds send none, so a newer kind never reaches their Approvals
+	tabs (approvals.counts / dashboard)."""
+	request = getattr(frappe.local, "request", None)
+	headers = getattr(request, "headers", None) if request else None
+	value = headers.get(KINDS_HEADER) if headers is not None else None
+	return frozenset(k.strip().lower() for k in (value or "").split(",") if k.strip())

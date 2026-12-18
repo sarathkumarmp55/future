@@ -410,10 +410,11 @@
    "description": "Days after the expense or trip end; a later claim needs a policy exception."
   },
   {
-   "fieldname": "travel_advance_settlement_days",
+   "fieldname": "travel_settlement_working_days",
    "fieldtype": "Int",
    "label": "Settle Advance Within (Working Days)",
-   "default": "7"
+   "default": "7",
+   "description": "Working days after a trip ends (the employee's Holiday List) to claim or return a travel advance; after them the employee is reminded daily."
   },
   {
    "fieldname": "travel_local_distance_km",
@@ -643,7 +644,7 @@
   "section_travel",
   "travel_policy_enabled",
   "travel_claim_deadline_days",
-  "travel_advance_settlement_days",
+  "travel_settlement_working_days",
   "travel_local_distance_km",
   "travel_public_transport_km",
   "travel_da_half_day_hours",

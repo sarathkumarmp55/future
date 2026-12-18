@@ -219,18 +219,25 @@ class TestTravelClaim(IntegrationTestCase):
 		purpose = "ZZ Travel Claim Test"
 		if not frappe.db.exists("Purpose of Travel", purpose):
 			frappe.get_doc({"doctype": "Purpose of Travel", "purpose_of_travel": purpose}).insert()
-		doc = frappe.get_doc(
-			{
-				"doctype": "Travel Request",
-				"travel_type": "Domestic",
-				"purpose_of_travel": purpose,
-				"employee": self.employee,
-				"company": COMPANY,
-				**values,
-			}
-		).insert(ignore_permissions=True)
-		if submit:
-			doc.submit()
+		# Filed and approved with the policy off (stock HRMS): its own approval flow is
+		# test_travel_request's; here only "an approved request" matters.
+		was_on = policy.enabled()
+		self.switch(False)
+		try:
+			doc = frappe.get_doc(
+				{
+					"doctype": "Travel Request",
+					"travel_type": "Domestic",
+					"purpose_of_travel": purpose,
+					"employee": self.employee,
+					"company": COMPANY,
+					**values,
+				}
+			).insert(ignore_permissions=True)
+			if submit:
+				doc.submit()
+		finally:
+			self.switch(was_on)
 		return doc.name
 
 	# -- switch off: today's behaviour -------------------------------------------------------------

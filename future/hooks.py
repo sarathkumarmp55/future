@@ -215,6 +215,25 @@ doc_events = {
         "on_trash": "future.mobile.utils.approvers.guard_expense_claim_delete",
         "after_delete": "future.mobile.kinds.base.remove_request_references",
     },
+    # Travel policy (switch on): pre-approval by the travel matrix's levels through the chain, on the draft;
+    # the final approval submits it and creates the Employee Advance (future/hr/travel/request.py).
+    "Travel Request": {
+        "before_validate": [
+            _REQUEST_EMPLOYEE_GUARD,
+            "future.hr.travel.request.before_validate",
+            _CHAIN_START,
+        ],
+        "validate": ["future.hr.travel.request.validate", _CHAIN_VALIDATE],
+        "onload": [_CHAIN_ONLOAD, "future.hr.travel.request.set_onload"],
+        "after_insert": "future.mobile.connect.chain.after_insert",
+        "before_submit": "future.hr.travel.request.before_submit",
+        "on_submit": "future.hr.travel.request.on_submit",
+        "on_cancel": "future.hr.travel.request.on_cancel",
+        "on_update": [
+            "future.mobile.connect.chain.finish_reroute",
+            "future.hr.travel.routing.note_missing_levels",
+        ],
+    },
     "Employee Advance": {
         "before_validate": _REQUEST_EMPLOYEE_GUARD,
         "on_trash": "future.mobile.utils.approvers.guard_employee_advance_delete",
@@ -354,6 +373,8 @@ scheduler_events = {
         "future.hr.mrf.daily.run",
         # Earned Leave: first-anniversary and 1 January credits, when el_auto_credit is on (leave_policy.py).
         "future.mobile.connect.leave_policy.credit_earned_leave",
+        # Travel policy: employees with a travel advance past the settlement days (future/hr/travel/settlement.py).
+        "future.hr.travel.settlement.remind",
     ],
 }
 
@@ -518,6 +539,8 @@ doctype_js = {
     "Compensatory Leave Request" : "public/js/connect_chain.js",
     # Travel policy: travel line fields, and no sanctioned-amount overwrite on travel lines.
     "Expense Claim" : ["public/js/connect_chain.js", "public/js/expense_claim_travel.js"],
+    # Travel policy: Approve / Reject by level, and the trip sections only while the policy is on.
+    "Travel Request" : ["public/js/connect_chain.js", "public/js/travel_request_travel.js"],
     # Performance: "Create Scorecards" on the HRMS Appraisal Cycle.
     "Appraisal Cycle" : "public/js/appraisal_cycle.js",
     # Goals: "Refresh" and "Calculated from" on Admissions / Fee Revenue goals.

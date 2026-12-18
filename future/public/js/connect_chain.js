@@ -42,7 +42,13 @@ future.connect_chain.refresh = function (frm) {
 	});
 };
 
-["Leave Application", "Attendance Request", "Compensatory Leave Request", "Expense Claim"].forEach(
+[
+	"Leave Application",
+	"Attendance Request",
+	"Compensatory Leave Request",
+	"Expense Claim",
+	"Travel Request",
+].forEach(
 	(doctype) => {
 		if (future.connect_chain.registered[doctype]) return;
 		future.connect_chain.registered[doctype] = true;

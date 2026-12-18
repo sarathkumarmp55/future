@@ -51,17 +51,16 @@ TRAVEL_FIELDS = {
 			"[user, level] pairs. Empty = the employee's approval chain.",
 		},
 	],
-	"Travel Request": [
+	"Employee Advance": [
 		{
-			"fieldname": "custom_approval_levels",
-			"label": "Approval Levels",
-			"fieldtype": "Small Text",
+			"fieldname": "custom_travel_request",
+			"label": "Travel Request",
+			"fieldtype": "Link",
+			"options": "Travel Request",
 			"read_only": 1,
-			"hidden": 1,
 			"no_copy": 1,
-			"print_hide": 1,
-			"insert_after": "employee_name",
-			"description": "Set by the server (travel approval matrix): the request's approvers in order.",
+			"insert_after": "purpose",
+			"description": "Set by the server: the approved Travel Request this advance was created for.",
 		},
 	],
 	"Employee": [
@@ -306,6 +305,192 @@ CLAIM_LINE_FIELDS = [
 	},
 ]
 TRAVEL_FIELDS["Expense Claim Detail"] = CLAIM_LINE_FIELDS
+
+# Travel Request (future.hr.travel.request): the trip, its estimate and advance, and the approval chain's
+# fields (connect.chain: current approver, level, trail, rejected, stored levels). None is required: with
+# the policy off the request is stock HRMS, and the Desk form hides these sections
+# (public/js/travel_request_travel.js). Read-only fields are the server's.
+TRAVEL_REQUEST_FIELDS = [
+	{
+		"fieldname": "custom_trip_section",
+		"label": "Trip (Travel Policy)",
+		"fieldtype": "Section Break",
+		"insert_after": "description",
+	},
+	{
+		"fieldname": "custom_from_city",
+		"label": "From City",
+		"fieldtype": "Data",
+		"insert_after": "custom_trip_section",
+	},
+	{
+		"fieldname": "custom_to_city",
+		"label": "To City",
+		"fieldtype": "Data",
+		"insert_after": "custom_from_city",
+	},
+	{
+		"fieldname": "custom_city_category",
+		"label": "City Category",
+		"fieldtype": "Data",
+		"read_only": 1,
+		"insert_after": "custom_to_city",
+		"description": "Set by the server from the To City (Future HR Settings > City Categories).",
+	},
+	{
+		"fieldname": "custom_distance_km",
+		"label": "One-way Distance from Reporting Location (km)",
+		"fieldtype": "Float",
+		"insert_after": "custom_city_category",
+	},
+	{
+		"fieldname": "custom_mode",
+		"label": "Mode",
+		"fieldtype": "Select",
+		"options": "\nAir\nRail\nBus\nOwn Vehicle",
+		"insert_after": "custom_distance_km",
+		"description": "Own Vehicle: once approved, the trip's own-vehicle conveyance needs no other approval.",
+	},
+	{
+		"fieldname": "custom_travel_class",
+		"label": "Class",
+		"fieldtype": "Data",
+		"insert_after": "custom_mode",
+	},
+	{"fieldname": "custom_trip_col_1", "fieldtype": "Column Break", "insert_after": "custom_travel_class"},
+	{
+		"fieldname": "custom_trip_start",
+		"label": "Trip Start",
+		"fieldtype": "Datetime",
+		"insert_after": "custom_trip_col_1",
+	},
+	{
+		"fieldname": "custom_trip_end",
+		"label": "Trip End",
+		"fieldtype": "Datetime",
+		"insert_after": "custom_trip_start",
+	},
+	{
+		"fieldname": "custom_purpose",
+		"label": "Purpose",
+		"fieldtype": "Small Text",
+		"insert_after": "custom_trip_end",
+	},
+	{
+		"fieldname": "custom_company_booked_hotel",
+		"label": "Hotel Booked by the Company",
+		"fieldtype": "Check",
+		"insert_after": "custom_purpose",
+		"description": "The company pays the hotel: the trip's claims cannot include a hotel.",
+	},
+	{
+		"fieldname": "custom_advance_section",
+		"label": "Estimate and Advance",
+		"fieldtype": "Section Break",
+		"insert_after": "custom_company_booked_hotel",
+	},
+	{
+		"fieldname": "custom_estimated_cost",
+		"label": "Estimated Cost",
+		"fieldtype": "Currency",
+		"insert_after": "custom_advance_section",
+	},
+	{
+		"fieldname": "custom_advance_needed",
+		"label": "Advance Needed",
+		"fieldtype": "Check",
+		"insert_after": "custom_estimated_cost",
+	},
+	{
+		"fieldname": "custom_advance_amount",
+		"label": "Advance Amount",
+		"fieldtype": "Currency",
+		"insert_after": "custom_advance_needed",
+		"depends_on": "eval:doc.custom_advance_needed",
+		"description": "At most the estimated cost. The final approval creates the Employee Advance.",
+	},
+	{
+		"fieldname": "custom_advance_col_1",
+		"fieldtype": "Column Break",
+		"insert_after": "custom_advance_amount",
+	},
+	{
+		"fieldname": "custom_employee_advance",
+		"label": "Employee Advance",
+		"fieldtype": "Link",
+		"options": "Employee Advance",
+		"read_only": 1,
+		"no_copy": 1,
+		"insert_after": "custom_advance_col_1",
+	},
+	{
+		"fieldname": "custom_approval_section",
+		"label": "Approval",
+		"fieldtype": "Section Break",
+		"insert_after": "custom_employee_advance",
+	},
+	{
+		"fieldname": "custom_approval_status",
+		"label": "Approval Status",
+		"fieldtype": "Select",
+		"options": "\nPending\nApproved\nRejected\nCancelled",
+		"read_only": 1,
+		"no_copy": 1,
+		"in_standard_filter": 1,
+		"insert_after": "custom_approval_section",
+	},
+	{
+		"fieldname": "custom_current_approver",
+		"label": "Current Approver",
+		"fieldtype": "Link",
+		"options": "User",
+		"read_only": 1,
+		"no_copy": 1,
+		"insert_after": "custom_approval_status",
+	},
+	{
+		"fieldname": "custom_approval_col_1",
+		"fieldtype": "Column Break",
+		"insert_after": "custom_current_approver",
+	},
+	{
+		"fieldname": "custom_approval_level",
+		"label": "Approval Level",
+		"fieldtype": "Int",
+		"read_only": 1,
+		"no_copy": 1,
+		"insert_after": "custom_approval_col_1",
+	},
+	{
+		"fieldname": "custom_rejected",
+		"label": "Rejected",
+		"fieldtype": "Check",
+		"read_only": 1,
+		"no_copy": 1,
+		"insert_after": "custom_approval_level",
+	},
+	{
+		"fieldname": "custom_approval_trail",
+		"label": "Approval Trail",
+		"fieldtype": "Small Text",
+		"read_only": 1,
+		"no_copy": 1,
+		"print_hide": 1,
+		"insert_after": "custom_rejected",
+	},
+	{
+		"fieldname": "custom_approval_levels",
+		"label": "Approval Levels",
+		"fieldtype": "Small Text",
+		"read_only": 1,
+		"hidden": 1,
+		"no_copy": 1,
+		"print_hide": 1,
+		"insert_after": "custom_approval_trail",
+		"description": "Set by the server (travel approval matrix): the request's approvers in order.",
+	},
+]
+TRAVEL_FIELDS["Travel Request"] = TRAVEL_REQUEST_FIELDS
 
 
 def ensure_travel_fields():

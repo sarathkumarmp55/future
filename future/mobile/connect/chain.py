@@ -28,11 +28,13 @@ The current approver decides; HR Manager / System Manager may decide on behalf o
 the last level is refused (`validate`).
 
 A request may carry its own level list (`custom_approval_levels`, JSON [[user, label], ...]; Expense
-Claim, and Travel Request from Task 5): the travel approval matrix's levels (future.hr.travel.routing,
-TR-16..TR-20). Every path reads the request's levels through `doc_levels`: the stored list when there is
+Claim and Travel Request): the travel approval matrix's levels (future.hr.travel.routing, TR-16..TR-20).
+A Travel Request has no other route (STORED_ONLY, TR-28): with the policy off, or with nobody on its
+levels, it stays outside the chain (level 0) and is stock HRMS (future.hr.travel.request). Every path reads the request's levels through `doc_levels`: the stored list when there is
 one, else the employee's chain (`levels`). The list is the server's:
-- stored when a new Expense Claim with a travel line starts while the travel policy is on (`start`), for
-  every employee, chain data or not; never with the policy off, nor for a claim without travel lines;
+- stored when a new Expense Claim with a travel line, or a new Travel Request, starts while the travel
+  policy is on (`start`), for every employee, chain data or not; never with the policy off, nor for a
+  claim without travel lines;
 - recomputed on every save while nobody has decided yet (lines change): the request goes back to level 1
   of the new list, or to the employee's chain / the ported routing when it has no travel line left
   (`_refresh_levels`); after the first decision it only grows (new levels after the existing ones);
@@ -63,8 +65,12 @@ APPROVER_FIELDS = {
 	"Expense Claim": "expense_approver",
 	"Attendance Request": CURRENT_APPROVER_FIELD,
 	"Compensatory Leave Request": CURRENT_APPROVER_FIELD,
+	# Travel policy (future.hr.travel.request): only ever routed by its stored travel levels.
+	"Travel Request": CURRENT_APPROVER_FIELD,
 }
 CHAIN_DOCTYPES = tuple(APPROVER_FIELDS)
+# Doctypes routed only by a stored level list, never by the employee's chain (TR-28).
+STORED_ONLY = frozenset({"Travel Request"})
 # The levels in order: (Employee field, label). reports_to is an Employee; its user decides.
 LEVELS = (
 	("custom_hr_admin", "HR Admin"),
@@ -164,8 +170,15 @@ def stored_levels(doc, doctype: str | None = None) -> list[tuple[str, str]] | No
 
 def doc_levels(doc, doctype: str | None = None) -> list[tuple[str, str]]:
 	"""[(user, label)] of the request's levels: its stored list (the travel matrix), else the employee's
-	chain (`levels`)."""
-	return stored_levels(doc, doctype) or levels(doc.get("employee"))
+	chain (`levels`); a Travel Request has only its stored list (STORED_ONLY)."""
+	return stored_levels(doc, doctype) or _employee_levels(doc, doctype)
+
+
+def _employee_levels(doc, doctype: str | None = None) -> list[tuple[str, str]]:
+	"""The employee's chain for a request without a stored list; none for a STORED_ONLY doctype."""
+	if (doctype or doc.get("doctype")) in STORED_ONLY:
+		return []
+	return levels(doc.get("employee"))
 
 
 def approvers_for(employee: str | None) -> list[str]:
@@ -304,7 +317,7 @@ def start(doc, method=None):
 	travel = _travel_levels(doc)
 	if has_stored_levels(doc.doctype):
 		doc.set(LEVELS_FIELD, dump_levels(travel))  # the server's, never the client's
-	chain = travel or levels(doc.employee)
+	chain = travel or _employee_levels(doc)
 	if not chain:
 		doc.set(LEVEL_FIELD, 0)
 		return
@@ -314,9 +327,10 @@ def start(doc, method=None):
 
 
 def _travel_levels(doc) -> list[tuple[str, str]] | None:
-	"""The travel matrix's levels of a travel claim while the policy is on (routing.travel_levels); None
-	for any other request. The levels nobody holds go on doc.flags for routing.note_missing_levels."""
-	if doc.doctype != "Expense Claim" or not has_stored_levels(doc.doctype):
+	"""The travel matrix's levels of a travel claim or a Travel Request while the policy is on
+	(routing.travel_levels); None for any other request. The levels nobody holds go on doc.flags for
+	routing.note_missing_levels."""
+	if doc.doctype not in ("Expense Claim", "Travel Request") or not has_stored_levels(doc.doctype):
 		return None
 	from future.hr.travel import routing
 
@@ -359,13 +373,13 @@ def _refresh_levels(doc) -> None:
 		if travel:
 			new_levels, level, approver = travel, 1, travel[0][0]
 		elif stored:
-			chain = levels(doc.employee)
+			chain = _employee_levels(doc)
 			new_levels = None
 			level, approver = (1, chain[0][0]) if chain else (0, _ported_default_approver(doc))
 		else:
 			return
 	else:
-		base = stored or (levels(doc.employee) if cint(before.get(LEVEL_FIELD)) > 0 else [])
+		base = stored or (_employee_levels(doc) if cint(before.get(LEVEL_FIELD)) > 0 else [])
 		if not base:
 			return
 		users = {user for user, _label in base}
@@ -788,6 +802,7 @@ OPEN_FILTERS = {
 	"Expense Claim": {"docstatus": 0, "approval_status": "Draft"},
 	"Attendance Request": {"docstatus": 0, ATTENDANCE_REJECTED_FIELD: 0},
 	"Compensatory Leave Request": {"docstatus": 0, CLR_REJECTED_FIELD: 0},
+	"Travel Request": {"docstatus": 0, CLR_REJECTED_FIELD: 0},
 }
 REPOINTED_COMMENT = "Re-routed to the employee's current approver for this level"
 REPOINT_SAVEPOINT = "connect_chain_repoint"
@@ -818,7 +833,7 @@ def repoint_open_requests(employee: str) -> dict[str, list[str]]:
 			frappe.db.savepoint(REPOINT_SAVEPOINT)
 			try:
 				doc = frappe.get_doc(doctype, name)
-				moved = _repoint(doc, stored_levels(doc) or chain)
+				moved = _repoint(doc, stored_levels(doc) or (chain if doctype not in STORED_ONLY else []))
 			except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
 				raise
 			except Exception:

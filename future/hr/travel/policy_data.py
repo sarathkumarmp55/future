@@ -116,6 +116,11 @@ DA_RULES = {
 	"travel_meal_lunch_pct": 40,
 	"travel_meal_dinner_pct": 40,
 }
+# The other numbers Apply Travel Defaults fills in (Future HR Settings fields), as DA_RULES.
+SETTINGS_DEFAULTS = {
+	**DA_RULES,
+	"travel_settlement_working_days": 7,
+}
 
 CITY_CATEGORIES = ("A", "B", "C")
 # per day (DA) and per night incl. taxes (hotel), by city category A / B / C

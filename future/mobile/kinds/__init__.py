@@ -13,6 +13,7 @@ from future.mobile.kinds.mrf import MrfKind
 from future.mobile.kinds.resignation import ResignationKind
 from future.mobile.kinds.shift import ShiftKind
 from future.mobile.kinds.tenure import TenureKind
+from future.mobile.kinds.travel import TravelKind
 
 KINDS: dict[str, Kind] = {
 	kind.key: kind
@@ -26,6 +27,8 @@ KINDS: dict[str, Kind] = {
 		ResignationKind(),
 		TenureKind(),
 		MrfKind(),
+		# Travel policy: newer app builds ask for it (TravelKind.has_queue); last, so older keys keep their order.
+		TravelKind(),
 	)
 }
 

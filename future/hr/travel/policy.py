@@ -14,7 +14,7 @@ ENABLED_FIELD = "travel_policy_enabled"
 SETTINGS_FIELDS = (
 	ENABLED_FIELD,
 	"travel_claim_deadline_days",
-	"travel_advance_settlement_days",
+	"travel_settlement_working_days",
 	"travel_local_distance_km",
 	"travel_public_transport_km",
 	"travel_da_half_day_hours",
