@@ -343,6 +343,8 @@ scheduler_events = {
         "future.hr.goals.daily.run",
         # MRF: approved requisitions past their TAT due date alert HR once (future/hr/mrf/daily.py).
         "future.hr.mrf.daily.run",
+        # Earned Leave: first-anniversary and 1 January credits, when el_auto_credit is on (leave_policy.py).
+        "future.mobile.connect.leave_policy.credit_earned_leave",
     ],
 }
 

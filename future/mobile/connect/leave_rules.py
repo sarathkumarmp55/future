@@ -48,6 +48,11 @@ NOTICE_STATUSES = ("Approved", "Notice Period", "Exit Clearance")
 CONFIRMATION_DATE, EMPLOYMENT_TYPE = "Confirmation Date", "Employment Type"
 # The search for the working day next to a leave gives up after this many days off in a row.
 MAX_DAYS_OFF_IN_A_ROW = 31
+# Ruling LP-6: these roles record retroactive or same-day leave (and LWP) in Desk, so the backdate
+# limit and the minimum notice do not apply to them; every other rule does.
+TIMING_EXEMPT_ROLES = ("HR Manager", "HR User", "System Manager")
+# Ruling LP-7: "None" as the no-club exception list = no other leave may be next to this one.
+NO_EXCEPTION = "none"
 
 
 def validate(doc) -> None:
@@ -240,9 +245,14 @@ def _check_notice_period(ctx):
 # -- when to apply ---------------------------------------------------------------------------------
 
 
+def _timing_exempt() -> bool:
+	"""The signed-in user records leave for others (HR): no backdate limit or minimum notice."""
+	return bool(set(TIMING_EXEMPT_ROLES) & set(frappe.get_roles()))
+
+
 def _check_min_notice(ctx):
 	days = cint(ctx.rules.custom_min_notice_days)
-	if days and date_diff(ctx.from_date, nowdate()) < days:
+	if days and date_diff(ctx.from_date, nowdate()) < days and not _timing_exempt():
 		frappe.throw(
 			_("{0} must be applied at least {1} days before the leave starts.").format(ctx.label, days)
 		)
@@ -250,7 +260,7 @@ def _check_min_notice(ctx):
 
 def _check_backdate(ctx):
 	days = cint(ctx.rules.custom_backdate_limit_days)
-	if days and date_diff(nowdate(), ctx.from_date) > days:
+	if days and date_diff(nowdate(), ctx.from_date) > days and not _timing_exempt():
 		frappe.throw(
 			_("{0} must be applied within {1} days of the leave date. This leave started on {2}.").format(
 				ctx.label, days, formatdate(ctx.from_date)
@@ -406,8 +416,8 @@ def _row_days(row) -> float:
 def _check_no_club(ctx):
 	"""Not next to another type of leave (on the working day before or after) unless that type is
 	excepted. Checked both ways: this type's rule, and the rule of the leave next to it."""
-	mine = _names(ctx.rules.custom_no_club_except)
-	if not mine and not frappe.db.exists("Leave Type", {"custom_no_club_except": ("is", "set")}):
+	mine = _club_rule(ctx.rules.custom_no_club_except)
+	if mine is None and not frappe.db.exists("Leave Type", {"custom_no_club_except": ("is", "set")}):
 		return  # no leave type has the rule
 	group = ctx.doc.get("custom_split_group")
 	employee = ctx.doc.employee
@@ -423,14 +433,28 @@ def _check_no_club(ctx):
 		):
 			if group and row.custom_split_group == group:
 				continue
-			if mine and not _listed(row.leave_type, mine):
+			if mine is not None and not _listed(row.leave_type, mine):
 				_refuse_club(ctx.label, row.leave_type, day, mine, ctx.label)
-			theirs = _names(frappe.db.get_value("Leave Type", row.leave_type, "custom_no_club_except"))
-			if theirs and not _listed(ctx.doc.leave_type, theirs):
+			theirs = _club_rule(frappe.db.get_value("Leave Type", row.leave_type, "custom_no_club_except"))
+			if theirs is not None and not _listed(ctx.doc.leave_type, theirs):
 				_refuse_club(ctx.label, row.leave_type, day, theirs, _(row.leave_type))
 
 
+def _club_rule(value) -> list[str] | None:
+	"""The leave types allowed next to a type: None = no rule; [] = none at all ("None")."""
+	names = _names(value)
+	if not names:
+		return None
+	return [name for name in names if name.casefold() != NO_EXCEPTION]
+
+
 def _refuse_club(label, other, day, allowed, ruled):
+	if not allowed:
+		frappe.throw(
+			_("{0} cannot be taken next to {1} on {2}: no other leave may be taken next to {3}.").format(
+				label, _(other), formatdate(day), ruled
+			)
+		)
 	frappe.throw(
 		_("{0} cannot be taken next to {1} on {2}: only {3} may be taken next to {4}.").format(
 			label, _(other), formatdate(day), _(" or ").join(_(a) for a in allowed), ruled

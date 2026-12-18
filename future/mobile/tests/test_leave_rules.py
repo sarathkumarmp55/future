@@ -89,6 +89,23 @@ def _check(doc):
 	rules.validate_leave_application(doc)
 
 
+EMPLOYEE_ONLY_USER = "lp.employee@alnoor.test"
+HR_MANAGER_USER = "lp.hrmanager@alnoor.test"
+
+
+def _act_as_employee(employee):
+	"""Sign in as the employee themselves: a user holding only the Employee role, linked to them."""
+	if not frappe.db.exists("User", EMPLOYEE_ONLY_USER):
+		user = frappe.get_doc(
+			{"doctype": "User", "email": EMPLOYEE_ONLY_USER, "first_name": "LP", "send_welcome_email": 0}
+		)
+		user.insert(ignore_permissions=True)
+		user.add_roles("Employee")
+	frappe.db.set_value("Employee", {"user_id": EMPLOYEE_ONLY_USER}, "user_id", None)
+	frappe.db.set_value("Employee", employee, "user_id", EMPLOYEE_ONLY_USER)
+	frappe.set_user(EMPLOYEE_ONLY_USER)
+
+
 class TestLeaveRules(seed.RestoreConnectSettings, IntegrationTestCase):
 	DELETE_NEW_EMPLOYEES = True
 
@@ -96,6 +113,15 @@ class TestLeaveRules(seed.RestoreConnectSettings, IntegrationTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		seed.run()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		frappe.db.set_value("Employee", {"user_id": EMPLOYEE_ONLY_USER}, "user_id", None)
+		for user in (EMPLOYEE_ONLY_USER, HR_MANAGER_USER):
+			if frappe.db.exists("User", user):
+				frappe.delete_doc("User", user, force=True, ignore_permissions=True)
+		super().tearDownClass()
 
 	def setUp(self):
 		for name in TYPES:
@@ -127,6 +153,7 @@ class TestLeaveRules(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.today = getdate(nowdate())
 
 	def tearDown(self):
+		frappe.set_user("Administrator")
 		for name in TYPES:
 			_clear_rules(name)
 		for name in self._notice_before:
@@ -300,6 +327,7 @@ class TestLeaveRules(seed.RestoreConnectSettings, IntegrationTestCase):
 	def test_min_notice_days(self):
 		_set_rules(LT_A, min_notice_days=3)
 		soon = self.today + timedelta(days=1)
+		_act_as_employee(self.emp)  # HR is exempt (test_hr_exempt_from_backdate_and_min_notice)
 		with self.assertRaisesRegex(frappe.ValidationError, f"{LT_A} must be applied at least 3 days before"):
 			_check(_leave(self.emp, LT_A, soon, soon))
 		ok = self.today + timedelta(days=3)
@@ -308,6 +336,7 @@ class TestLeaveRules(seed.RestoreConnectSettings, IntegrationTestCase):
 	def test_backdate_limit_and_exempt_type(self):
 		_set_rules(LT_A, backdate_limit_days=5)
 		late = self.today - timedelta(days=6)
+		_act_as_employee(self.emp)  # HR is exempt (test_hr_exempt_from_backdate_and_min_notice)
 		with self.assertRaisesRegex(
 			frappe.ValidationError, f"{LT_A} must be applied within 5 days of the leave"
 		):
@@ -409,3 +438,92 @@ class TestLeaveRules(seed.RestoreConnectSettings, IntegrationTestCase):
 		doc.to_date = self.monday + timedelta(days=1)
 		with self.assertRaisesRegex(frappe.ValidationError, "only available to female"):
 			_check(doc)
+
+	# -- Task 2 rulings --------------------------------------------------------------------------------
+
+	def test_hr_exempt_from_backdate_and_min_notice(self):
+		"""Ruling LP-6: HR Manager, HR User and System Manager record retroactive or same-day leave in
+		Desk; employees are held to the limits."""
+		_set_rules(LT_A, backdate_limit_days=5)
+		_set_rules(LT_B, min_notice_days=3)
+		late = self.today - timedelta(days=30)
+		soon = self.today + timedelta(days=1)
+		_act_as_employee(self.emp)
+		with self.assertRaisesRegex(frappe.ValidationError, "must be applied within 5 days"):
+			_check(_leave(self.emp, LT_A, late, late))
+		with self.assertRaisesRegex(frappe.ValidationError, "must be applied at least 3 days before"):
+			_check(_leave(self.emp, LT_B, soon, soon))
+		for user in (seed.HR_USER, "Administrator"):  # HR User; System Manager
+			frappe.set_user(user)
+			_check(_leave(self.emp, LT_A, late, late))
+			_check(_leave(self.emp, LT_B, soon, soon))
+		# the exemption covers only those two rules
+		_set_rules(LT_A, allowed_gender="Male")
+		frappe.set_user(seed.HR_USER)
+		with self.assertRaisesRegex(frappe.ValidationError, "only available to male"):
+			_check(_leave(self.emp, LT_A, late, late))
+
+	def test_hr_manager_exempt_from_backdate(self):
+		_set_rules(LT_A, backdate_limit_days=5)
+		late = self.today - timedelta(days=30)
+		if not frappe.db.exists("User", HR_MANAGER_USER):
+			user = frappe.get_doc(
+				{"doctype": "User", "email": HR_MANAGER_USER, "first_name": "LP", "send_welcome_email": 0}
+			)
+			user.insert(ignore_permissions=True)
+			user.add_roles("HR Manager")
+		frappe.set_user(HR_MANAGER_USER)
+		_check(_leave(self.emp, LT_A, late, late))
+
+	def test_no_club_none_means_no_other_leave(self):
+		"""Ruling LP-7: "None" (any case) = the leave may not touch any other leave."""
+		tue, wed = self.monday + timedelta(days=1), self.monday + timedelta(days=2)
+		_set_rules(LT_A, no_club_except="none")
+		_store_leave(self.emp, LT_B, self.monday, self.monday, status="Approved")
+		with self.assertRaisesRegex(
+			frappe.ValidationError, f"{LT_A} cannot be taken next to {LT_B} on .*no other leave"
+		):
+			_check(_leave(self.emp, LT_A, tue, tue))
+		# the other way round: Beta next to an existing Alpha
+		_store_leave(self.emp, LT_A, wed, wed, status="Open")
+		thu = wed + timedelta(days=1)
+		with self.assertRaisesRegex(
+			frappe.ValidationError, f"{LT_B} cannot be taken next to {LT_A} on .*no other leave"
+		):
+			_check(_leave(self.emp, LT_B, thu, thu))
+		# not touching: fine
+		_check(_leave(self.emp, LT_B, wed + timedelta(days=7), wed + timedelta(days=7)))
+
+	def test_cancelled_leave_does_not_count_per_service(self):
+		_set_rules(LT_A, max_applications_per_service=1)
+		# approved, then cancelled (docstatus 2): it no longer counts
+		_store_leave(self.emp, LT_A, date(2022, 5, 3), date(2022, 5, 4), status="Approved", docstatus=2)
+		_check(_leave(self.emp, LT_A, *self._days(self.monday, 3)))
+		_store_leave(self.emp, LT_A, date(2023, 5, 3), date(2023, 5, 4), status="Approved", docstatus=1)
+		with self.assertRaisesRegex(frappe.ValidationError, "can be taken only 1 time"):
+			_check(_leave(self.emp, LT_A, *self._days(self.monday, 3)))
+
+	def test_desk_save_and_submit_of_approved_draft_not_revalidated(self):
+		"""A real Desk save and submit (the whole validate chain) of a draft HR set to Approved: a rule
+		set after the leave was applied for is not applied to it."""
+		employee = frappe.db.get_value("Employee", {"user_id": seed.EMPLOYEE_USER})
+		leave_type = "Annual Leave"
+		before = frappe.db.get_value("Leave Type", leave_type, list(leave_rules.RULE_FIELDS), as_dict=True)
+		self.addCleanup(frappe.db.set_value, "Leave Type", leave_type, before)
+		day = self.monday + timedelta(days=21)  # a Monday, a working day
+		doc = _leave(employee, leave_type, day, day)
+		doc.insert(ignore_permissions=True)
+		self.addCleanup(frappe.db.delete, "Leave Ledger Entry", {"transaction_name": doc.name})
+		self.addCleanup(frappe.db.delete, "Leave Application", {"name": doc.name})
+		_set_rules(leave_type, allowed_gender="Male")  # the seeded employee is female
+		doc.reload()
+		doc.status = "Approved"
+		doc.description = "approved in Desk"
+		doc.save(ignore_permissions=True)
+		doc.submit()
+		self.assertEqual(frappe.db.get_value("Leave Application", doc.name, "docstatus"), 1)
+		# a new application of the type is refused by the rule
+		with self.assertRaisesRegex(frappe.ValidationError, "only available to male"):
+			_leave(employee, leave_type, day + timedelta(days=1), day + timedelta(days=1)).insert(
+				ignore_permissions=True
+			)

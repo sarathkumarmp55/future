@@ -28,6 +28,13 @@
   "section_leave_policy",
   "permanent_rule",
   "permanent_employment_types",
+  "marriage_leave_type",
+  "bereavement_leave_type",
+  "paternity_leave_type",
+  "maternity_leave_type",
+  "lwp_leave_type",
+  "column_break_leave_policy",
+  "el_auto_credit",
   "section_2",
   "policy_gate",
   "post_moderation",
@@ -195,6 +202,52 @@
    "fieldname": "permanent_employment_types",
    "fieldtype": "Small Text",
    "label": "Permanent Employment Types"
+  },
+  {
+   "fieldname": "marriage_leave_type",
+   "fieldtype": "Link",
+   "label": "Marriage Leave Type",
+   "options": "Leave Type",
+   "description": "Blank = Marriage Leave. Apply Policy Defaults creates it when missing."
+  },
+  {
+   "fieldname": "bereavement_leave_type",
+   "fieldtype": "Link",
+   "label": "Bereavement Leave Type",
+   "options": "Leave Type",
+   "description": "Blank = Bereavement Leave. Apply Policy Defaults creates it when missing."
+  },
+  {
+   "fieldname": "paternity_leave_type",
+   "fieldtype": "Link",
+   "label": "Paternity Leave Type",
+   "options": "Leave Type",
+   "description": "Blank = Paternity Leave. Apply Policy Defaults creates it when missing."
+  },
+  {
+   "fieldname": "maternity_leave_type",
+   "fieldtype": "Link",
+   "label": "Maternity Leave Type",
+   "options": "Leave Type",
+   "description": "Blank = Maternity Leave. Apply Policy Defaults creates it when missing."
+  },
+  {
+   "fieldname": "lwp_leave_type",
+   "fieldtype": "Link",
+   "label": "Leave Without Pay Type",
+   "options": "Leave Type",
+   "description": "Blank = Leave Without Pay. Used by Apply Policy Defaults (20 days per year)."
+  },
+  {
+   "fieldname": "column_break_leave_policy",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "el_auto_credit",
+   "fieldtype": "Check",
+   "label": "Credit Earned Leave Automatically",
+   "default": "0",
+   "description": "Daily: on the first service anniversary, Earned Leave for the months left in the year (the anniversary month counts if its day is on or before the New Joiner Cutoff Day); every 1 January, 12 days to employees with 12 months of service."
   },
   {
    "fieldname": "section_2",
@@ -367,7 +420,7 @@
    "description": "Newest Future ESS version released. Leave blank for none."
   }
  ],
- "modified": "2026-12-18 12:00:00.000000",
+ "modified": "2026-12-18 14:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "permissions": [
