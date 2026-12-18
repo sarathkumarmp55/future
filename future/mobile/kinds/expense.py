@@ -47,6 +47,13 @@ from frappe.utils import cint, flt, strip_html
 from future.hr.travel.claim import ITEM_FIELD as TRAVEL_ITEM
 from future.hr.travel.claim import is_travel_line
 from future.hr.travel.policy import enabled as travel_enabled
+from future.mobile.connect.chain import (
+	LEVEL_FIELD,
+	LEVELS_FIELD,
+	TRAIL_FIELD,
+	has_stored_levels,
+	is_chain_approver,
+)
 from future.mobile.kinds.advance import advance_totals, outstanding_advances
 from future.mobile.kinds.base import (
 	DECIDE_OWN_REQUEST,
@@ -62,13 +69,7 @@ from future.mobile.kinds.base import (
 	timeline,
 	user_ref,
 )
-from future.mobile.connect.chain import (
-	LEVEL_FIELD,
-	LEVELS_FIELD,
-	TRAIL_FIELD,
-	has_stored_levels,
-	is_chain_approver,
-)
+from future.mobile.kinds.travel import NAMES_KEY, share_names
 from future.mobile.utils.approvers import (
 	EXPENSE_APPROVER_ROLE,
 	EXPENSE_APPROVER_TABLE,
@@ -102,8 +103,6 @@ QUEUE_FIELDS = (
 )
 # What can_decide_expense needs; enough for the count.
 COUNT_FIELDS = ("name", "employee", "expense_approver", LEVEL_FIELD)
-# A queue row's shared name cache (kinds.travel.share_names), never sent.
-NAMES_KEY = "_names"
 # Travel policy (TR-36): what a travel line adds to the claim's detail.
 TRAVEL_LINE_FIELDS = (
 	TRAVEL_ITEM,
@@ -470,8 +469,6 @@ def _prefetch_travel_lines(rows: list) -> None:
 	length: every claim's lines (`_travel_lines`); for the travel claims their trail, whether they are
 	decided in the desk (`_desk_only`: payment fields, taxes, allocated advances) and their approvers' names
 	(share_names)."""
-	from future.mobile.kinds.travel import share_names
-
 	names = [r.name for r in rows]
 	lines = {name: [] for name in names}
 	if names:

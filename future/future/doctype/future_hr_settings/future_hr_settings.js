@@ -1,11 +1,13 @@
 // Employee Access: "Switch to scope rules" and "Restore User Permissions" (future.hr.access.switch).
 // Each counts first (dry run) and applies only after HR confirms. Calls are POST (frappe.call's default).
-// Travel & Reimbursement: "Apply Travel Defaults" (future.hr.travel.defaults), at the end of this file.
+// Travel & Reimbursement: "Apply Travel Defaults" (future.hr.travel.defaults) and "Travel audit"
+// (future.hr.travel.audit, read-only), at the end of this file.
 
 frappe.ui.form.on("Future HR Settings", {
 	refresh(frm) {
 		if (frm.is_dirty() || !frappe.user.has_role(["HR Manager", "System Manager"])) return;
 		frm.add_custom_button(__("Apply Travel Defaults"), () => preview_travel_defaults(frm));
+		frm.add_custom_button(__("Travel audit"), () => show_travel_audit());
 		const group = __("Employee Access");
 		if (frm.doc.employee_access_enabled) {
 			frm.add_custom_button(
@@ -155,4 +157,55 @@ function travel_preview_html({ changes, kept, notes }) {
 			</tr></thead>
 			<tbody>${rows}${kept_rows}</tbody>
 		</table>`;
+}
+
+// "Travel audit" (future.hr.travel.audit.travel_audit): a read-only check of the travel set-up, shown
+// grouped by status (problems first) with what HR does about each.
+const TRAVEL_AUDIT_METHOD = "future.hr.travel.audit.travel_audit";
+const TRAVEL_AUDIT_GROUPS = [
+	["error", __("Needs fixing"), "red"],
+	["warn", __("Worth a look"), "orange"],
+	["ok", __("OK"), "green"],
+];
+
+function show_travel_audit() {
+	frappe.call({ method: TRAVEL_AUDIT_METHOD, type: "GET", freeze: true }).then(({ message }) => {
+		const dialog = new frappe.ui.Dialog({
+			title: __("Travel audit"),
+			size: "large",
+			fields: [{ fieldtype: "HTML", fieldname: "result" }],
+		});
+		dialog.fields_dict.result.$wrapper.html(travel_audit_html(message.checks || []));
+		dialog.show();
+	});
+}
+
+function travel_audit_html(checks) {
+	const esc = (value) => frappe.utils.escape_html(value == null ? "" : String(value));
+	return TRAVEL_AUDIT_GROUPS.map(([status, title, colour]) => {
+		const group = checks.filter((c) => c.status === status);
+		if (!group.length) return "";
+		const body = group
+			.map((c) => {
+				const more =
+					c.count > c.items.length
+						? `<li class="text-muted">${__("and {0} more", [
+								c.count - c.items.length,
+						  ])}</li>`
+						: "";
+				const items = c.items.length
+					? `<ul class="small">${c.items
+							.map((i) => `<li>${esc(i.name)}: ${esc(i.missing)}</li>`)
+							.join("")}${more}</ul>`
+					: "";
+				const fix = status === "ok" ? "" : `<p class="small text-muted">${esc(c.fix)}</p>`;
+				return `<div class="mb-3">
+					<div><span class="indicator-pill ${colour}">${esc(c.label)}</span>
+					${c.count ? `<span class="text-muted small">${esc(c.count)}</span>` : ""}</div>
+					${items}${fix}
+				</div>`;
+			})
+			.join("");
+		return `<h6 class="mt-2">${esc(title)}</h6>${body}`;
+	}).join("");
 }

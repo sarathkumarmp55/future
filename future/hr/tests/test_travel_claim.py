@@ -860,6 +860,19 @@ class TestTravelClaim(IntegrationTestCase):
 		self.assertFalse(has_gps(receipt_utils.normalise_receipt(raw, 1)[1]))  # receipts lose it
 		with self.assertRaisesRegex(frappe.ValidationError, "not a JPG or PNG"):
 			receipt_utils.check_odometer_photo(b"not an image", 1, "end")
+		# a 48/50 MP full-resolution photo (a small file declaring a canvas past MAX_PIXELS): the message says
+		# what is wrong, not "not a JPG or PNG" (TR-44); a receipt keeps its own message
+		out = BytesIO()
+		Image.new("1", (4001, 4000)).save(out, "PNG")
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			receipt_utils.check_odometer_photo(out.getvalue(), 2, "end")
+		self.assertEqual(
+			str(ctx.exception),
+			"Odometer photo (end) on line 2: The photo's resolution is too high (max 16 MP). "
+			"Use the normal camera mode.",
+		)
+		with self.assertRaisesRegex(frappe.ValidationError, "Receipt 1 is not a JPG or PNG image."):
+			receipt_utils.normalise_receipt(out.getvalue(), 1)
 
 		doc = self.desk_claim(own_vehicle(custom_exception_reason="Photos to follow"))
 		files = []

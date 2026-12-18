@@ -43,6 +43,8 @@ RECEIPT_NAME_RE = re.compile(r"receipt-[0-9]+\.(jpg|png)")
 # Expense Claim Detail fields holding a travel line's odometer photos (kept as taken, not receipts).
 ODOMETER_FIELDS = ("custom_odometer_start", "custom_odometer_end")
 STRIP_EXIF_SETTING = "strip_exif_metadata_from_uploaded_images"
+# An odometer photo above MAX_PIXELS (check_odometer_photo; receipts keep their own message).
+ODOMETER_PIXELS_MESSAGE = "The photo's resolution is too high (max {0} MP). Use the normal camera mode."
 
 
 def claim_receipts(claim: str, fields=("name",)) -> list:
@@ -107,10 +109,13 @@ def check_odometer_photo(raw: bytes, row: int, which: str) -> tuple[str, bytes]:
 	try:
 		with Image.open(BytesIO(raw), formats=[pillow_format]) as probe:
 			if probe.width * probe.height > MAX_PIXELS:
-				raise ValueError("too many pixels")
+				# a phone's 48/50 MP full-resolution mode: a real photo, too many pixels (TR-44)
+				frappe.throw(f"{label}: " + _(ODOMETER_PIXELS_MESSAGE).format(f"{MAX_PIXELS / 1_000_000:g}"))
 			probe.verify()
 		with Image.open(BytesIO(raw), formats=[pillow_format]) as image, _complete_images_only():
 			image.load()
+	except frappe.ValidationError:
+		raise
 	except Exception:  # Pillow's errors on bad data
 		frappe.throw(_("{0} is not a JPG or PNG image.").format(label))
 	return f"odometer-{row}-{which}.{extension}", raw
