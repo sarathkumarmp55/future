@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-16 12:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",
@@ -155,7 +155,7 @@
    "fieldname": "unit",
    "fieldtype": "Select",
    "label": "Unit",
-   "options": "Number\nAmount (₹)\nPercent",
+   "options": "Number\nAmount (\u20b9)\nPercent",
    "default": "Number",
    "reqd": 1
   },
@@ -176,6 +176,12 @@
    "fieldname": "measurement",
    "fieldtype": "Small Text",
    "label": "Measurement"
+  },
+  {
+   "fieldname": "weight",
+   "fieldtype": "Percent",
+   "label": "Weight (%)",
+   "non_negative": 1
   }
  ],
  "field_order": [
@@ -191,6 +197,7 @@
   "created_by_user",
   "section_target",
   "target_value",
+  "weight",
   "unit",
   "column_break_target",
   "source",

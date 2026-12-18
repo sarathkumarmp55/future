@@ -19,6 +19,15 @@ OWNED = (
 	"appraisal_quantitative_weight",
 	"appraisal_reminder_days",
 	"appraisal_show_appraiser_before_completed",
+	"goal_setter_roles",
+	"goal_rm_hod_assign",
+	"goal_management_hods_only",
+	"goal_weight_rule",
+	"goal_amber_gap",
+	"goal_update_reminder_day",
+	"mrf_verifier_role",
+	"mrf_director_approval",
+	"mrf_hr_department",
 )
 DEFAULT_TAT_RULES = (("Executive", 30), ("Associate Manager", 30), ("Managerial", 90))
 TEMPLATE = "Appraisal Scorecard Template"
@@ -207,6 +216,9 @@ def store_defaults() -> None:
 	for df in frappe.get_meta(SETTINGS).fields:
 		if df.fieldname in OWNED and df.default not in (None, "") and stored.get(df.fieldname) in (None, ""):
 			frappe.db.set_single_value(SETTINGS, df.fieldname, df.default)
+	if not stored.get("goal_setter_roles"):
+		role = stored.get("performance_management_role") or "Management"
+		frappe.db.set_single_value(SETTINGS, "goal_setter_roles", f"HR Manager\n{role}")
 	frappe.clear_document_cache(SETTINGS, SETTINGS)
 
 

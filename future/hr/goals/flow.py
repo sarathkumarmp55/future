@@ -23,6 +23,7 @@ SYNCED = {
 	"end_date": "end_date",
 	"custom_unit": "unit",
 	"custom_measurement": "measurement",
+	"custom_weight": "weight",
 }
 
 
