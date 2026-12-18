@@ -73,6 +73,9 @@ class Kind:
 	in_my_requests: bool = True
 	# False: requests.get refuses the applicant (their own view of it is a Connect endpoint).
 	employee_detail: bool = True
+	# True: a kind newer than the released app builds; it shows (Approvals tabs, dashboard figures,
+	# notification kind keys) only to a build that asks for it (kinds.offered).
+	opt_in: bool = False
 
 	# --- reading
 

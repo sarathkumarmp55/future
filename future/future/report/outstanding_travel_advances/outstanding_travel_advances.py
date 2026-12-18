@@ -4,7 +4,7 @@ settlement days (Future HR Settings > Travel & Reimbursement). See future.hr.tra
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, flt
 
 from future.hr.travel import settlement
 
@@ -12,11 +12,25 @@ from future.hr.travel import settlement
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	frappe.has_permission("Employee Advance", "report", throw=True)
-	rows = settlement.outstanding(filters=filters)
+	rows = settlement.outstanding(filters=filters, permitted=True)
 	if cint(filters.get("overdue_only")):
 		rows = [r for r in rows if r.days_overdue > 0]
+	if rows:
+		rows.append(_total(rows))
 	message = _("Settle within {0} working days of the trip's end.").format(settlement.settlement_days())
 	return _columns(), rows, message
+
+
+MONEY = ("advance_amount", "paid_amount", "claimed_amount", "return_amount", "pending_amount")
+
+
+def _total(rows) -> dict:
+	"""The total row: the money columns only (a sum of day counts means nothing)."""
+	currencies = {r.currency for r in rows}
+	total = {"employee_name": _("Total"), "currency": currencies.pop() if len(currencies) == 1 else None}
+	for field in MONEY:
+		total[field] = sum(flt(r.get(field)) for r in rows)
+	return total
 
 
 def _columns() -> list[dict]:

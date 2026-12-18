@@ -56,17 +56,19 @@ def working_days_after(employee: str, start, end) -> int:
 	return days
 
 
-def outstanding(today=None, filters: dict | None = None) -> list[frappe._dict]:
+def outstanding(today=None, filters: dict | None = None, permitted: bool = False) -> list[frappe._dict]:
 	"""The advances of approved Travel Requests still to settle, oldest trip first: employee, employee_name,
 	travel_request, trip_end, employee_advance, advance_amount, paid_amount, claimed_amount, return_amount,
-	pending_amount, working_days (since the trip ended), days_overdue (beyond the settlement days)."""
+	pending_amount, working_days (since the trip ended), days_overdue (beyond the settlement days).
+	`permitted`: only the advances the session user may read (frappe.get_list: role permissions and User
+	Permissions, e.g. a company restriction), as the report shows them."""
 	today = getdate(today or nowdate())
 	filters = filters or {}
 	where = {"docstatus": 1, "custom_travel_request": ("is", "set")}
 	for field in ("employee", "company"):
 		if filters.get(field):
 			where[field] = filters[field]
-	advances = frappe.get_all(
+	advances = (frappe.get_list if permitted else frappe.get_all)(
 		"Employee Advance",
 		filters=where,
 		fields=[

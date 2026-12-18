@@ -219,7 +219,8 @@ doc_events = {
     # the final approval submits it and creates the Employee Advance (future/hr/travel/request.py).
     "Travel Request": {
         "before_validate": [
-            _REQUEST_EMPLOYEE_GUARD,
+            # the request employee guard, only where the policy governs the request (stock stays stock)
+            "future.hr.travel.request.guard_employee",
             "future.hr.travel.request.before_validate",
             _CHAIN_START,
         ],

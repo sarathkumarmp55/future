@@ -13,7 +13,7 @@ nested isolates). plain_text has already removed any bidi control the value carr
 import frappe
 from frappe import _
 
-from future.mobile.kinds import kind_for_doctype
+from future.mobile.kinds import kind_for_doctype, offered
 from future.mobile.notifications.events import EVENTS, classify_message, plain_text
 
 REQUEST_EVENTS = ("request_new", "request_approved", "request_rejected")
@@ -33,7 +33,8 @@ def event_and_kind(row: dict) -> tuple[str, str | None]:
 	classified (hr_api_event NULL) is classified from its message, and a request event about a
 	kind without copy (or no kind) is "other". The kind is kind_for_doctype's key, or None."""
 	kind = kind_for_doctype(row.get("reference_document_type"))
-	key = kind.key if kind else None
+	# a newer kind (Kind.opt_in) only for a build that asked for it: released builds see None, as before
+	key = kind.key if kind and offered(kind) else None
 	event = row.get("hr_api_event")
 	if event not in EVENTS:
 		event = classify_message(row.get("message"))

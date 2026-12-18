@@ -493,6 +493,16 @@ def _is_deciding(doc) -> bool:
 	return (doc.doctype, doc.name) in (frappe.flags.get(_DECIDING) or set())
 
 
+def is_deciding(doc) -> bool:
+	"""The save under way is one of the chain's own (a level move, a re-point, the final decision)."""
+	return _is_deciding(doc)
+
+
+def trail_of(doc) -> list:
+	"""The request's approval trail as a list (empty when there is none or it cannot be read)."""
+	return _trail_of(doc)
+
+
 def validate(doc, method=None):
 	"""doc_events hook (validate) on the chain doctypes. Outside the chain's own decisions:
 	- the approver field of a chain request is the chain's (nobody re-routes it by hand);

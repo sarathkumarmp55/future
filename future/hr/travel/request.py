@@ -85,8 +85,16 @@ ADVANCE_CREATED_NOTE = "Employee Advance {0} created and submitted for Accounts 
 ADVANCE_DRAFT_NOTE = (
 	"Employee Advance {0} was created as a draft: {1} Accounts: set the advance account and submit it."
 )
+ADVANCE_FAILED_NOTE = (
+	"The Employee Advance of {0} for this request could not be created: {1} "
+	"Accounts: create it by hand (Employee Advance, Travel Request set to this request)."
+)
 NO_ACCOUNT_REASON = "no advance account is set on the employee or as the company's default."
 HR_SUBMIT_ROLES = frozenset({"HR Manager", "System Manager"})
+UNROUTED_DECIDE_MESSAGE = (
+	"This Travel Request is not on approval levels: only an HR Manager can decide it, "
+	"while the travel policy is on."
+)
 SAVEPOINT = "travel_request_advance"
 
 
@@ -129,13 +137,24 @@ def policy_enabled() -> bool:
 	return enabled()
 
 
+def guard_employee(doc, method=None):
+	"""Travel Request before_validate: the request's employee is fixed once it exists
+	(approvers.guard_request_employee), only where the policy governs it (is_routed): a stock request
+	stays stock."""
+	if is_routed(doc):
+		from future.mobile.utils.approvers import guard_request_employee
+
+		guard_request_employee(doc, method)
+
+
 def before_validate(doc, method=None):
 	"""Travel Request before_validate, before the chain starts it: the server's fields as the server last
-	set them (a new request's are blank: chain.start routes it), then, with the policy on, the estimate and
-	advance."""
+	set them (a new request's are blank: chain.start routes it), then, where the policy governs the request
+	(switched on, or already routed: TR-33), the estimate, advance, dates and the lock."""
 	before = None if doc.is_new() else doc.get_doc_before_save()
+	routed = before is not None and cint(before.get(chain.LEVEL_FIELD)) > 0
 	_restore_server_fields(doc, before)
-	if not enabled():
+	if not (enabled() or routed):
 		return
 	_check_advance(doc)
 	_check_dates(doc)
@@ -178,8 +197,10 @@ def before_submit(doc, method=None):
 
 
 def on_submit(doc, method=None):
-	"""The approval: with an advance, its Employee Advance (create_advance)."""
-	if _is_deciding(doc) or enabled():
+	"""The approval: with an advance, its Employee Advance (create_advance). Only where the policy governs
+	the request (TR-33): routed by its levels, or switched on (the HR Manager's submit of a request nobody
+	routes, before_submit). Never on a stock submit with the policy off."""
+	if is_routed(doc):
 		doc.db_set(STATUS_FIELD, APPROVED, update_modified=False)
 		create_advance(doc)
 
@@ -230,9 +251,9 @@ def _check_dates(doc) -> None:
 
 def _check_locked(doc, before) -> None:
 	"""After the first decision, what the approvers decided on stays (outside the chain's own saves)."""
-	if before is None or chain._is_deciding(doc) or _is_deciding(doc):
+	if before is None or chain.is_deciding(doc) or _is_deciding(doc):
 		return
-	trail = chain._trail_of(before)
+	trail = chain.trail_of(before)
 	if not trail:
 		return
 	if any(_value(f, doc.get(f)) != _value(f, before.get(f)) for f in DECIDED_FIELDS):
@@ -257,6 +278,8 @@ def decide(name: str, decision: str, reason: str = "") -> None:
 	behalf, never the applicant, open, reason) have run; the submit runs as the system, the chain being
 	its authorisation (an approver holds no role on Travel Request)."""
 	doc = frappe.get_doc(DOCTYPE, name)
+	if chain.level_of(doc, DOCTYPE) <= 0 and not may_decide_unrouted(frappe.session.user, doc):
+		frappe.throw(_(UNROUTED_DECIDE_MESSAGE), frappe.PermissionError)
 	if decision == "approve":
 		with deciding(name):
 			doc.flags.ignore_permissions = True
@@ -270,6 +293,20 @@ def decide(name: str, decision: str, reason: str = "") -> None:
 	if reason:
 		doc.add_comment("Comment", reason)
 	_notify(doc, REJECTED)
+
+
+def may_decide_unrouted(user: str, doc) -> bool:
+	"""TR-33: a request outside the chain is decided (app or Desk) only while the policy is on, by an HR
+	Manager / System Manager who is not its applicant. With the policy off it is stock HRMS: nobody
+	decides it through Future Connect."""
+	from future.hr.travel import claim
+
+	return (
+		enabled()
+		and bool(user)
+		and user not in claim.applicant_users(doc)
+		and bool(HR_SUBMIT_ROLES.intersection(frappe.get_roles(user)))
+	)
 
 
 def _notify(doc, status: str) -> None:
@@ -317,8 +354,16 @@ def create_advance(doc) -> str | None:
 	)
 	if advance.meta.has_field("exchange_rate"):
 		advance.exchange_rate = 1
-	advance.flags.ignore_permissions = True
-	advance.insert()
+	frappe.db.savepoint(SAVEPOINT)
+	try:
+		advance.flags.ignore_permissions = True
+		advance.insert()
+	except frappe.ValidationError as e:
+		# not even a draft (a closed employee, a refused field ...): the approval stands, Accounts are told
+		frappe.db.rollback(save_point=SAVEPOINT)
+		frappe.clear_last_message()
+		doc.add_comment("Comment", _(ADVANCE_FAILED_NOTE).format(fmt_money(amount, 2, currency), _reason(e)))
+		return None
 	doc.db_set(ADVANCE_LINK_FIELD, advance.name, update_modified=False)
 	reason = None if advance.advance_account else _(NO_ACCOUNT_REASON)
 	if reason is None:
@@ -329,7 +374,7 @@ def create_advance(doc) -> str | None:
 		except frappe.ValidationError as e:
 			frappe.db.rollback(save_point=SAVEPOINT)
 			frappe.clear_last_message()
-			reason = frappe.utils.strip_html(str(e)).strip() or _("the submit was refused.")
+			reason = _reason(e)
 	if reason is None:
 		doc.add_comment("Info", _(ADVANCE_CREATED_NOTE).format(advance.name))
 	else:
@@ -337,6 +382,10 @@ def create_advance(doc) -> str | None:
 		doc.add_comment("Comment", note)
 		frappe.get_doc(ADVANCE_DOCTYPE, advance.name).add_comment("Comment", note)
 	return advance.name
+
+
+def _reason(error) -> str:
+	return frappe.utils.strip_html(str(error)).strip() or _("it was refused.")
 
 
 def _advance_account(employee, company: str, currency: str) -> str | None:

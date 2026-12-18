@@ -456,6 +456,136 @@ class TestTravelRequest(IntegrationTestCase):
 		finally:
 			frappe.set_user("Administrator")
 
+	# -- fix round 1 (TR-33) -------------------------------------------------------------------------
+
+	def share_read(self, name, user):
+		frappe.share.add_docshare(
+			"Travel Request", name, user, read=1, flags={"ignore_share_permission": True}
+		)
+
+	def assert_untouched_stock(self, name):
+		row = self.row(name)
+		self.assertEqual((row.docstatus, row.custom_rejected), (0, 0))
+		self.assertIsNone(row.get(request.STATUS_FIELD))
+		self.assertEqual(self.advances(name), [])
+
+	def test_switch_off_app_decision_refused(self):
+		"""Switch off, a stock request (level 0): nobody decides it through the app or request.decide, HR
+		included, approve or reject; nothing is written, no advance."""
+		self.switch(False)
+		doc = self.new_request(custom_estimated_cost=1000, custom_advance_amount=50000)
+		for user in (HR_USER, HR_MANAGER):
+			self.share_read(doc.name, user)
+			for decision, reason in (("approve", ""), ("reject", "No")):
+				with self.assertRaises(frappe.PermissionError):
+					self.act(user, doc.name, decision, reason=reason)
+			frappe.set_user(user)
+			try:
+				with self.assertRaises(frappe.PermissionError):
+					request.decide(doc.name, "approve")
+			finally:
+				frappe.set_user("Administrator")
+		self.assert_untouched_stock(doc.name)
+
+	def test_level0_hr_user_app_decision_refused(self):
+		"""Switch on, nobody routes the request: a plain HR User (read, no HR Manager) may not decide it; an
+		HR Manager may."""
+		frappe.db.set_value("Department", self.department, "custom_hod", None)
+		frappe.db.set_single_value(SETTINGS, {"travel_hr_head": None, "travel_finance_head": None})
+		doc = self.new_request(custom_advance_amount=2000)
+		self.assertEqual(self.row(doc.name).custom_approval_level, 0)
+		self.share_read(doc.name, HR_USER)
+		for decision, reason in (("approve", ""), ("reject", "No")):
+			with self.assertRaises(frappe.PermissionError):
+				self.act(HR_USER, doc.name, decision, reason=reason)
+		row = self.row(doc.name)
+		self.assertEqual((row.docstatus, row.custom_rejected), (0, 0))
+		self.share_read(doc.name, HR_MANAGER)
+		self.act(HR_MANAGER, doc.name)
+		self.assertEqual(self.row(doc.name).docstatus, 1)
+		self.assertEqual(len(self.advances(doc.name)), 1)
+
+	def test_stock_submit_switch_off_creates_no_advance(self):
+		self.switch(False)
+		doc = self.new_request(custom_estimated_cost=1000, custom_advance_amount=50000)
+		doc.submit()
+		request.on_submit(doc)  # even called again: a stock submit is not an approval of the policy
+		self.assertEqual(self.advances(doc.name), [])
+		self.assertIsNone(self.row(doc.name).get(request.ADVANCE_LINK_FIELD))
+
+	def test_routed_request_keeps_checks_after_switch_off(self):
+		decided = self.new_request(custom_advance_amount=2000)
+		self.act(HR_USER, decided.name)
+		undecided = self.new_request(custom_advance_amount=2000)
+		self.switch(False)
+		doc = frappe.get_doc("Travel Request", decided.name)
+		doc.custom_advance_amount = 3000
+		with self.assertRaises(frappe.ValidationError):
+			doc.save(ignore_permissions=True)  # locked after the first decision
+		doc = frappe.get_doc("Travel Request", undecided.name)
+		doc.custom_advance_amount = 20000
+		with self.assertRaises(frappe.ValidationError):
+			doc.save(ignore_permissions=True)  # still at most the estimate
+		frappe.set_user(HR_USER)  # still decided through its levels, and its advance follows
+		try:
+			approvals.act("travel", undecided.name, "approve")
+		finally:
+			frappe.set_user("Administrator")
+		self.act(HR_HEAD, undecided.name)
+		self.act(FINANCE, undecided.name)
+		self.assertEqual(self.row(undecided.name).docstatus, 1)
+		self.assertEqual(len(self.advances(undecided.name)), 1)
+
+	def test_failed_advance_insert_keeps_the_approval(self):
+		doc = self.new_request(custom_advance_amount=2000)
+		real = request.frappe.get_doc
+
+		def failing(*args, **kwargs):
+			made = real(*args, **kwargs)
+			if isinstance(made, frappe.model.document.Document) and made.doctype == "Employee Advance":
+				made.validate = lambda: frappe.throw("Employee is inactive.")
+			return made
+
+		with mock.patch.object(request.frappe, "get_doc", failing):
+			self.approve_all(doc.name)
+		self.assertEqual(self.row(doc.name).docstatus, 1)
+		self.assertEqual(self.advances(doc.name), [])
+		notes = frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Travel Request", "reference_name": doc.name},
+			pluck="content",
+		)
+		self.assertTrue(any("could not be created" in n and "Accounts" in n for n in notes), notes)
+
+	def test_released_builds_see_no_travel_in_dashboard_or_notifications(self):
+		from future.mobile.notifications import render
+
+		doc = self.new_request()
+		frappe.set_user(HR_USER)
+		try:
+			with app_asks_for(None):
+				before = approvals.dashboard()
+		finally:
+			frappe.set_user("Administrator")
+		self.act(HR_USER, doc.name)
+		frappe.set_user(HR_USER)
+		try:
+			with app_asks_for(None):
+				released = approvals.dashboard()
+			with app_asks_for("travel"):
+				newer = approvals.dashboard()
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(released["approved"], before["approved"])  # as before Task 5
+		self.assertEqual(newer["approved"], before["approved"] + 1)
+
+		row = {"reference_document_type": "Travel Request", "message": "x", "hr_api_event": "request_new"}
+		with app_asks_for(None):
+			self.assertEqual(render.event_and_kind(row), ("other", None))
+		self.assertEqual(render.event_and_kind(row), ("other", None))  # no request: a push job
+		with app_asks_for("travel"):
+			self.assertEqual(render.event_and_kind(row), ("other", "travel"))
+
 	# -- settlement (TR-30) ------------------------------------------------------------------------
 
 	def approved_with_advance(self, trip_end_days_ago: int, amount=4000, paid=True):
@@ -527,7 +657,11 @@ class TestTravelRequest(IntegrationTestCase):
 			"days_overdue",
 		):
 			self.assertIn(key, keys)
-		row = next(r for r in data if r["travel_request"] == name)
+		row = next(r for r in data if r.get("travel_request") == name)
+		total = data[-1]
+		self.assertEqual(total["employee_name"], "Total")
+		self.assertEqual(total["pending_amount"], sum(r["pending_amount"] for r in data[:-1]))
+		self.assertNotIn("days_overdue", total)  # day counts are not summed
 		self.assertEqual((row["advance_amount"], row["pending_amount"]), (4000, 2500))
 		self.assertGreater(row["days_overdue"], 0)
 		path = os.path.join(os.path.dirname(report.__file__), "outstanding_travel_advances.json")

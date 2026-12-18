@@ -70,6 +70,7 @@ QUEUE_LIMIT = 100
 class TravelKind(Kind):
 	key = KEY
 	doctype = travel_request.DOCTYPE
+	opt_in = True
 	decide_ptype = "read"
 	system_comments = frozenset({chain.REJECTED_COMMENT})
 	self_decision_message = DECIDE_OWN_REQUEST
@@ -196,10 +197,12 @@ class TravelKind(Kind):
 
 	def can_decide(self, user: str, doc, cache: dict | None = None) -> bool:
 		"""In the chain: its current level's approver, or HR Manager / System Manager on their behalf
-		(chain.can_act). Outside it: an HR role with frappe's read on it."""
+		(chain.can_act). Outside it (TR-33): only while the policy is on, an HR Manager / System Manager who
+		is not the applicant, with frappe's read on it (request.may_decide_unrouted); a stock request with the
+		policy off is nobody's to decide here."""
 		if chain.is_chain_doc(doc, self.doctype):
 			return chain.can_act(user, doc, self.doctype)
-		return hr_may_open(user, self.doctype, doc) and user != chain.applicant_user(doc)
+		return travel_request.may_decide_unrouted(user, doc) and hr_may_open(user, self.doctype, doc)
 
 	def has_queue(self, user: str) -> bool:
 		"""The policy on, the app build asks for the kind, and the user approves travel requests: one of the

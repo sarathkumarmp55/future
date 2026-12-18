@@ -26,7 +26,7 @@ from frappe.model.workflow import get_transitions
 from frappe.utils import add_months, get_datetime, get_first_day, getdate, nowdate
 
 from future.mobile.connect import chain, progress
-from future.mobile.kinds import KINDS, get_kind
+from future.mobile.kinds import KINDS, get_kind, kind_for_doctype, offered
 from future.mobile.kinds.base import DECISIONS, frappe_allows, transition_allowed
 
 MAX_REASON_LENGTH = 1000
@@ -106,6 +106,9 @@ def dashboard() -> dict:
 	for doctype in chain.CHAIN_DOCTYPES:
 		if not frappe.get_meta(doctype).has_field(chain.TRAIL_FIELD):
 			continue
+		kind = kind_for_doctype(doctype)
+		if kind is not None and not offered(kind):
+			continue  # a kind the calling build does not know (Travel Request): its figures as before
 		rows = frappe.get_all(
 			doctype,
 			filters={chain.TRAIL_FIELD: ["like", f"%{user}%"]},

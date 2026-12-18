@@ -40,6 +40,17 @@ def get_kind(kind: str) -> Kind:
 	return KINDS[kind]
 
 
+def offered(kind: Kind | None) -> bool:
+	"""The calling app build knows `kind`: every build knows the kinds released with it; a newer kind
+	(Kind.opt_in) only a build that sends its key in `X-Future-Kinds` (connect.context.client_kinds). No
+	request (a background job, a push) asks for nothing."""
+	if kind is None or not kind.opt_in:
+		return kind is not None
+	from future.mobile.connect.context import client_kinds
+
+	return kind.key in client_kinds()
+
+
 def kind_for_doctype(doctype: str | None) -> Kind | None:
 	"""The registered kind for `doctype` (a request's reference_document_type); None for any other."""
 	return next((kind for kind in KINDS.values() if kind.doctype == doctype), None) if doctype else None
