@@ -5,14 +5,18 @@ Pure: it reads the settings and their tables (one loader, cached for the request
 
 	{policy_amount, unit, limits, needs_exception, reasons, refused}
 
-- policy_amount: what the policy pays for the line (INR, 2 decimals, rounded half up).
+- policy_amount: what the policy pays for the line (INR, 2 decimals, rounded half up). Ruling TR-8: above
+  an amount limit (km a day, hotel or DA cap) it is the cap; when a permission or a required input is
+  missing (vehicle approval, public transport km, approval-required class, odometer photos, distance,
+  city, nights...) it is 0 and `limits["amount_if_approved"]` holds the figure the policy would pay.
 - needs_exception: the line goes through the Policy Exception approval; `reasons` say why, naming the
   limit. A claimed amount above the policy amount always needs it.
 - refused: the line cannot be claimed at all (a hotel the company booked); no exception path.
 
 `item` is an Expense Claim Type travel item (policy.CLAIM_TYPES). `data` keys, all optional:
 	amount            the claimed amount
-	trip_start/end    datetimes of the trip (DA hours, hotel nights, own-vehicle days)
+	trip_start/end    datetimes of the trip (DA hours, hotel nights, own-vehicle days); a trip ending
+	                  at midnight ends on the day before
 	city              the destination; or city_category (A/B/C) when no city is given
 	distance_km       declared one-way distance from the reporting location (local trip at or under
 	                  the settings' travel_local_distance_km: no DA, no hotel)
@@ -32,13 +36,15 @@ import frappe
 from frappe.utils import flt, fmt_money, get_datetime, getdate
 from frappe.utils.caching import request_cache
 
-from future.hr.travel.policy import CLAIM_TYPES, SETTINGS, TABLES
+from future.hr.travel.policy import SETTINGS, TABLES
 
-# The policy's DA rules, not yet in the settings: share of the day's DA by hours on that calendar day
-# (under 6 h nil, 6–12 h half, 12 h and above full), and the share each meal provided takes off.
-DA_HOURS = ((12, Decimal(1)), (6, Decimal("0.5")))
-MEAL_SHARES = {"Breakfast": Decimal("0.2"), "Lunch": Decimal("0.4"), "Dinner": Decimal("0.4")}
+MEALS = {
+	"Breakfast": "travel_meal_breakfast_pct",
+	"Lunch": "travel_meal_lunch_pct",
+	"Dinner": "travel_meal_dinner_pct",
+}
 MODES = ("Air", "Rail", "Bus")
+VEHICLES = ("Two-Wheeler", "Four-Wheeler")
 VANDE_BHARAT = "vande bharat"
 
 
@@ -68,6 +74,11 @@ def _km(value) -> str:
 	return f"{flt(value):g} km"
 
 
+def _pick(value, choices):
+	"""The choice matching value without regard to case or spacing, else None."""
+	return next((c for c in choices if _norm(c) == _norm(value)), None) if _norm(value) else None
+
+
 # -- the tables ------------------------------------------------------------------------------------
 
 
@@ -81,14 +92,24 @@ def _tables() -> frappe._dict:
 			order_by="idx asc",
 		)
 
+	def setting(field):
+		return _dec(frappe.db.get_single_value(SETTINGS, field))
+
 	fares = {}
 	for row in rows(
-		"travel_fare_entitlements", ["grade", "mode", "travel_class", "approval_required", "remarks"]
+		"travel_fare_entitlements",
+		["grade", "mode", "travel_class", "approval_required", "exclude_vande_bharat", "remarks"],
 	):
 		fares.setdefault((row.grade, row.mode), []).append(row)
 	return frappe._dict(
 		local_km=flt(frappe.db.get_single_value(SETTINGS, "travel_local_distance_km")),
 		public_km=flt(frappe.db.get_single_value(SETTINGS, "travel_public_transport_km")),
+		# DA by hours on a calendar day: (at least hours, share of the DA), highest first
+		da_hours=(
+			(setting("travel_da_full_day_hours"), Decimal(1)),
+			(setting("travel_da_half_day_hours"), setting("travel_da_half_day_pct") / 100),
+		),
+		meal_shares={meal: setting(field) / 100 for meal, field in MEALS.items()},
 		designations={
 			r.designation: r.grade for r in rows("travel_designation_grades", ["designation", "grade"])
 		},
@@ -154,20 +175,29 @@ class _Line:
 		self.limits: dict = {}
 		self.limit_text = ""
 		self.refused = False
+		self.blocked = False  # a permission or required input is missing: policy amount 0 (TR-8)
 		self.claimed = None if self.data.get("amount") in (None, "") else _money(self.data.amount)
 
 	def need(self, reason):
+		"""An amount limit or a missing entitlement: the policy amount stands."""
 		self.reasons.append(reason)
+
+	def block(self, reason):
+		"""A missing permission or required input: policy amount 0 until the exception is approved."""
+		self.reasons.append(reason)
+		self.blocked = True
 
 	def has_grade(self) -> bool:
 		if not self.grade:
-			self.need("The employee has no travel grade: HR sets it on the Employee or maps the designation.")
+			self.block(
+				"The employee has no travel grade: HR sets it on the Employee or maps the designation."
+			)
 		return bool(self.grade)
 
 	def category(self) -> str:
-		category = city_category(self.data.get("city")) or self.data.get("city_category")
-		if category not in ("A", "B", "C"):
-			self.need("Give the city of the trip.")
+		category = city_category(self.data.get("city")) or _pick(self.data.get("city_category"), "ABC")
+		if not category:
+			self.block("Give the city of the trip.")
 			category = "C"
 		self.limits["city_category"] = category
 		return category
@@ -176,7 +206,7 @@ class _Line:
 		"""A local trip (one way at or under the local distance) gets no DA or hotel."""
 		distance = self.data.get("distance_km")
 		if distance in (None, ""):
-			self.need(
+			self.block(
 				f"Give the one-way distance from the reporting location: trips up to {_km(self.t.local_km)} "
 				"are local and get no daily allowance or hotel."
 			)
@@ -189,7 +219,11 @@ class _Line:
 			return True
 		return False
 
+	def trip_given(self) -> bool:
+		return bool(self.data.get("trip_start") or self.data.get("trip_end"))
+
 	def trip(self) -> tuple[datetime, datetime] | None:
+		"""(start, end) when both are given and the end is after the start, else None."""
 		start, end = self.data.get("trip_start"), self.data.get("trip_end")
 		if not start or not end:
 			return None
@@ -200,13 +234,18 @@ class _Line:
 		return _dec(self.claimed)
 
 
+def _last_day(start: datetime, end: datetime):
+	"""The trip's last calendar day: a trip ending at midnight ends the day before."""
+	return (end - timedelta(microseconds=1)).date() if end > start else start.date()
+
+
 def _own_vehicle(line: _Line):
-	vehicle = line.data.get("vehicle")
+	vehicle = _pick(line.data.get("vehicle"), VEHICLES)
 	km = _dec(line.data.get("km"))
 	if km <= 0:
-		line.need("Give the kilometres travelled.")
+		line.block("Give the kilometres travelled.")
 	if not vehicle:
-		line.need("Choose the vehicle (Two-Wheeler or Four-Wheeler).")
+		line.block("Choose the vehicle (Two-Wheeler or Four-Wheeler).")
 		return Decimal(0)
 	if not line.has_grade():
 		return Decimal(0)
@@ -215,7 +254,9 @@ def _own_vehicle(line: _Line):
 		line.need(f"The travel policy has no {vehicle} rate for {line.grade}.")
 		return Decimal(0)
 	trip = line.trip()
-	days = (trip[1].date() - trip[0].date()).days + 1 if trip else 1
+	if line.trip_given() and not trip:
+		line.block("Give the trip start and end times (the end after the start).")
+	days = (_last_day(*trip) - trip[0].date()).days + 1 if trip else 1
 	rate, per_day = _dec(row.rate), _dec(row.km_limit)
 	allowed = per_day * days  # 0 = no km limit
 	line.limits.update(
@@ -232,9 +273,9 @@ def _own_vehicle(line: _Line):
 			f"day{'s' if days > 1 else ''}): HR approval is needed beyond it."
 		)
 	if not _flag(line.data.get("vehicle_approved")):
-		line.need("Personal vehicle use needs prior approval from the Reporting Manager or HR.")
+		line.block("Personal vehicle use needs prior approval from the Reporting Manager or HR.")
 	if row.odometer_required and not (line.data.get("odometer_start") and line.data.get("odometer_end")):
-		line.need(f"Geotagged odometer photos (start and end) are required for {line.grade}.")
+		line.block(f"Geotagged odometer photos (start and end) are required for {line.grade}.")
 	line.limit_text = f"{_inr(rate)} a km for {_km(paid_km)}"
 	return paid_km * rate
 
@@ -243,8 +284,10 @@ def _public_transport(line: _Line):
 	limit = line.t.public_km
 	line.limits.update(km_limit=limit or None)
 	km = line.data.get("km")
-	if limit and km not in (None, "") and flt(km) > limit:
-		line.need(
+	if km in (None, "") or flt(km) <= 0:
+		line.block("Give the distance travelled by public transport.")
+	elif limit and flt(km) > limit:
+		line.block(
 			f"{_km(km)} is above the public transport limit of {_km(limit)}: prior approval is needed beyond it."
 		)
 	return line.actuals()
@@ -260,11 +303,11 @@ def _meals(meals, day) -> list[str]:
 	if isinstance(meals, str):
 		meals = [meals]
 	wanted = {_norm(m) for m in meals or ()}
-	return [name for name in MEAL_SHARES if _norm(name) in wanted]
+	return [name for name in MEALS if _norm(name) in wanted]
 
 
-def _day_share(hours) -> Decimal:
-	return next((share for at_least, share in DA_HOURS if hours >= at_least), Decimal(0))
+def _day_share(line: _Line, hours) -> Decimal:
+	return next((share for at_least, share in line.t.da_hours if hours >= at_least), Decimal(0))
 
 
 def _daily_allowance(line: _Line):
@@ -280,18 +323,18 @@ def _daily_allowance(line: _Line):
 	line.limits["daily"] = flt(daily)
 	trip = line.trip()
 	if not trip:
-		line.need("Give the trip start and end times (the end after the start).")
+		line.block("Give the trip start and end times (the end after the start).")
 		return Decimal(0)
 	start, end = trip
 	days, total, day = [], Decimal(0), start.date()
-	while day <= end.date():
+	while day <= _last_day(start, end):
 		midnight = datetime.combine(day, datetime.min.time())
 		seconds = (min(end, midnight + timedelta(days=1)) - max(start, midnight)).total_seconds()
 		hours = Decimal(str(seconds)) / 3600
-		share = _day_share(hours)
+		share = _day_share(line, hours)
 		meals = _meals(line.data.get("meals"), day)
-		cut = min(sum((MEAL_SHARES[m] for m in meals), Decimal(0)), Decimal(1))
-		amount = _dec(daily) * share * (1 - cut)
+		cut = min(sum((line.t.meal_shares[m] for m in meals), Decimal(0)), Decimal(1))
+		amount = Decimal(str(_money(_dec(daily) * share * (1 - cut))))  # each day rounded; the line sums them
 		total += amount
 		days.append(
 			{
@@ -332,7 +375,7 @@ def _hotel(line: _Line):
 	nights = _dec(nights)
 	line.limits.update(per_night=flt(per_night), nights=flt(nights))
 	if nights <= 0:
-		line.need("Give the number of nights.")
+		line.block("Give the number of nights.")
 	line.limit_text = (
 		f"hotel limit {_inr(per_night)} a night in category {category} cities × {flt(nights):g} "
 		f"night{'s' if nights != 1 else ''}"
@@ -344,7 +387,7 @@ def _fare(line: _Line):
 	mode = next((m for m in MODES if _norm(m) == _norm(line.data.get("mode"))), None)
 	travel_class = line.data.get("travel_class")
 	if not mode or not _norm(travel_class):
-		line.need("Give the travel mode (Air, Rail or Bus) and class.")
+		line.block("Give the travel mode (Air, Rail or Bus) and class.")
 		return Decimal(0)
 	if not line.has_grade():
 		return Decimal(0)
@@ -355,6 +398,7 @@ def _fare(line: _Line):
 		mode=mode,
 		allowed_classes=allowed,
 		approval_required=bool(row and row.approval_required),
+		exclude_vande_bharat=bool(row and row.exclude_vande_bharat),
 		remarks=(row.remarks if row else "") or "",
 	)
 	if not row:
@@ -363,11 +407,11 @@ def _fare(line: _Line):
 			f"(allowed: {', '.join(allowed) or 'none'})."
 		)
 		return Decimal(0)
-	if VANDE_BHARAT in _norm(row.remarks) and VANDE_BHARAT in _norm(line.data.get("train_name")):
+	if row.exclude_vande_bharat and VANDE_BHARAT in _norm(line.data.get("train_name")):
 		line.need(f"Vande Bharat trains are excluded from the {line.grade} rail entitlement.")
 		return Decimal(0)
 	if row.approval_required:
-		line.need(f"{mode} {row.travel_class} for {line.grade}: approval required.")
+		line.block(f"{mode} {row.travel_class} for {line.grade}: approval required.")
 	return line.actuals()
 
 
@@ -379,7 +423,6 @@ ITEMS = {
 	"Fare": ("ticket", _fare),
 	"Parking & Toll": ("actuals", _parking_toll),
 }
-assert set(ITEMS) == set(CLAIM_TYPES)
 
 
 def quote(employee, item, data) -> dict:
@@ -390,7 +433,10 @@ def quote(employee, item, data) -> dict:
 	unit, price = ITEMS[item]
 	line = _Line(employee, item, data)
 	policy_amount = _money(price(line))
-	if not line.refused and line.claimed is not None and line.claimed > policy_amount:
+	if line.blocked and not line.refused:
+		line.limits["amount_if_approved"] = policy_amount
+		policy_amount = 0.0
+	elif not line.refused and line.claimed is not None and line.claimed > policy_amount:
 		limit = f" ({line.limit_text})" if line.limit_text else ""
 		line.need(f"Claimed {_inr(line.claimed)} is above the policy amount {_inr(policy_amount)}{limit}.")
 	return {

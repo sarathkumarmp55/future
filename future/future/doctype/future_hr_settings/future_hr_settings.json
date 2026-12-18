@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-18 13:00:00.000000",
+ "modified": "2026-12-18 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",
@@ -429,6 +429,45 @@
    "default": "10"
   },
   {
+   "fieldname": "travel_da_half_day_hours",
+   "fieldtype": "Float",
+   "label": "DA Half Day From (Hours)",
+   "default": "6",
+   "description": "Hours on a calendar day of the trip from which half the DA is paid; less = no DA."
+  },
+  {
+   "fieldname": "travel_da_full_day_hours",
+   "fieldtype": "Float",
+   "label": "DA Full Day From (Hours)",
+   "default": "12",
+   "description": "Hours on a calendar day of the trip from which the full DA is paid."
+  },
+  {
+   "fieldname": "travel_da_half_day_pct",
+   "fieldtype": "Percent",
+   "label": "DA Half Day (%)",
+   "default": "50"
+  },
+  {
+   "fieldname": "travel_meal_breakfast_pct",
+   "fieldtype": "Percent",
+   "label": "DA Cut for Breakfast Provided (%)",
+   "default": "20"
+  },
+  {
+   "fieldname": "travel_meal_lunch_pct",
+   "fieldtype": "Percent",
+   "label": "DA Cut for Lunch Provided (%)",
+   "default": "40"
+  },
+  {
+   "fieldname": "travel_meal_dinner_pct",
+   "fieldtype": "Percent",
+   "label": "DA Cut for Dinner Provided (%)",
+   "default": "40",
+   "description": "Meals provided by the company, hotel, client or event take these shares off that day's DA."
+  },
+  {
    "fieldname": "column_break_travel",
    "fieldtype": "Column Break"
   },
@@ -607,6 +646,12 @@
   "travel_advance_settlement_days",
   "travel_local_distance_km",
   "travel_public_transport_km",
+  "travel_da_half_day_hours",
+  "travel_da_full_day_hours",
+  "travel_da_half_day_pct",
+  "travel_meal_breakfast_pct",
+  "travel_meal_lunch_pct",
+  "travel_meal_dinner_pct",
   "column_break_travel",
   "travel_hr_head",
   "travel_finance_head",

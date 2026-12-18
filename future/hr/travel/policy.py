@@ -17,6 +17,12 @@ SETTINGS_FIELDS = (
 	"travel_advance_settlement_days",
 	"travel_local_distance_km",
 	"travel_public_transport_km",
+	"travel_da_half_day_hours",
+	"travel_da_full_day_hours",
+	"travel_da_half_day_pct",
+	"travel_meal_breakfast_pct",
+	"travel_meal_lunch_pct",
+	"travel_meal_dinner_pct",
 )
 
 # settings table field -> child doctype

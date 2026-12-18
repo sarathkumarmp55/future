@@ -183,15 +183,23 @@ class TestTravelDefaults(IntegrationTestCase):
 			{(g, c, a) for g, amounts in pd.HOTEL.items() for c, a in zip(cats, amounts, strict=True)},
 		)
 		expected_fares = {
-			(g, mode, cls, int((g, mode, cls) in pd.FARE_APPROVAL), pd.FARE_REMARKS.get((g, mode)) or None)
+			(
+				g,
+				mode,
+				cls,
+				int((g, mode, cls) in pd.FARE_APPROVAL),
+				int((g, mode) in pd.FARE_NO_VANDE_BHARAT),
+				pd.FARE_REMARKS.get((g, mode)) or None,
+			)
 			for g, modes in pd.FARES.items()
 			for mode, classes in modes.items()
 			for cls in classes
 		}
 		seeded = {
-			(g, m, c, a, r or None)
-			for g, m, c, a, r in rows(
-				"travel_fare_entitlements", ["grade", "mode", "travel_class", "approval_required", "remarks"]
+			(g, m, c, a, v, r or None)
+			for g, m, c, a, v, r in rows(
+				"travel_fare_entitlements",
+				["grade", "mode", "travel_class", "approval_required", "exclude_vande_bharat", "remarks"],
 			)
 		}
 		self.assertEqual(seeded, expected_fares)
@@ -402,6 +410,27 @@ class TestTravelDefaults(IntegrationTestCase):
 		doc.set(defaults.APPLIED_FIELD, "[]")
 		doc.run_method("validate")
 		self.assertEqual(doc.get(defaults.APPLIED_FIELD), stored)
+
+	def test_da_rules_seeded_and_hr_values_kept(self):
+		"""Ruling TR-5: the DA hours and meal shares are settings; a value never stored is filled, a stored
+		one (0 included) is HR's."""
+		fields = tuple(policy_data.DA_RULES)
+		frappe.db.delete("Singles", {"doctype": SETTINGS, "field": ("in", fields)})
+		frappe.db.set_single_value(SETTINGS, "travel_meal_lunch_pct", 0)  # HR: no cut for lunch
+		result = _apply()
+		for field, value in policy_data.DA_RULES.items():
+			expected = 0 if field == "travel_meal_lunch_pct" else value
+			self.assertEqual(frappe.db.get_single_value(SETTINGS, field), expected, field)
+		changed = {c["field"] for c in result["changes"] if c["doctype"] == SETTINGS}
+		self.assertEqual(changed, set(fields) - {"travel_meal_lunch_pct"})
+		kept = {k["field"] for k in result["kept"] if k["doctype"] == SETTINGS}
+		self.assertEqual(kept, {"travel_meal_lunch_pct"})
+		# HR clears a value the action applied: it is not filled again
+		frappe.db.delete("Singles", {"doctype": SETTINGS, "field": "travel_meal_dinner_pct"})
+		again = _apply()
+		self.assertNotIn("travel_meal_dinner_pct", {c["field"] for c in again["changes"]})
+		self.assertIn("travel_meal_dinner_pct", {k["field"] for k in again["kept"]})
+		self.assertIn("travel_da_half_day_hours", policy.SETTINGS_FIELDS)  # after_migrate stores it
 
 	def test_switch_defaults_to_off(self):
 		df = frappe.get_meta(SETTINGS).get_field("travel_policy_enabled")

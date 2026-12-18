@@ -155,14 +155,55 @@ class TestTravelEngine(IntegrationTestCase):
 		result = self.quote(TOP, "Own Vehicle", vehicle="Two-Wheeler", km=10, amount=70)
 		self.assertTrue(result["needs_exception"])
 		self.assertIn("prior approval", " ".join(result["reasons"]))
-		self.assertEqual(result["policy_amount"], 70)
+		# TR-8: a missing permission pays 0 until the exception is approved
+		self.assertEqual(result["policy_amount"], 0)
+		self.assertEqual(result["limits"]["amount_if_approved"], 70)
 
 	def test_own_vehicle_odometer_photos_required(self):
 		base = {"vehicle": "Two-Wheeler", "km": 10, "vehicle_approved": 1}
 		result = self.quote(MIDDLE, "Own Vehicle", amount=50, odometer_start="/f/a.jpg", **base)
 		self.assertTrue(result["needs_exception"])
 		self.assertIn("odometer", " ".join(result["reasons"]).lower())
+		self.assertEqual(result["policy_amount"], 0)
+		self.assertEqual(result["limits"]["amount_if_approved"], 50)
 		self.assertFalse(self.quote(TOP, "Own Vehicle", amount=70, **base)["needs_exception"])
+
+	def test_own_vehicle_multi_day_partial_days(self):
+		# 20:00 to 08:00 the next day: two calendar days, 100 km allowed on a two-wheeler
+		base = {"vehicle": "Two-Wheeler", "vehicle_approved": 1, "trip_start": "2026-12-01 20:00:00"}
+		result = self.quote(TOP, "Own Vehicle", km=90, amount=630, trip_end="2026-12-02 08:00:00", **base)
+		self.assertEqual(result["limits"]["days"], 2)
+		self.assertEqual(result["policy_amount"], 630)
+		self.assertFalse(result["needs_exception"], result["reasons"])
+		# ending at midnight: one day only, so the cap is 50 km (an amount limit: the cap is kept)
+		result = self.quote(TOP, "Own Vehicle", km=90, amount=630, trip_end="2026-12-02 00:00:00", **base)
+		self.assertEqual(result["limits"]["days"], 1)
+		self.assertEqual(result["policy_amount"], 350)
+		self.assertNotIn("amount_if_approved", result["limits"])
+		self.assertTrue(result["needs_exception"])
+
+	def test_own_vehicle_invalid_dates_need_exception(self):
+		result = self.quote(
+			TOP,
+			"Own Vehicle",
+			vehicle="Two-Wheeler",
+			km=10,
+			amount=70,
+			vehicle_approved=1,
+			trip_start="2026-12-02 09:00:00",
+			trip_end="2026-12-01 09:00:00",
+		)
+		self.assertTrue(result["needs_exception"])
+		self.assertEqual(result["policy_amount"], 0)
+		self.assertEqual(result["limits"]["amount_if_approved"], 70)
+
+	def test_vehicle_and_category_input_normalised(self):
+		result = self.quote(TOP, "Own Vehicle", vehicle=" two-wheeler ", km=10, amount=70, vehicle_approved=1)
+		self.assertEqual(result["policy_amount"], 70)
+		self.assertFalse(result["needs_exception"], result["reasons"])
+		result = self.quote(MIDDLE, "Hotel", city_category=" b ", distance_km=INLAND, nights=1, amount=3000)
+		self.assertEqual(result["limits"]["city_category"], "B")
+		self.assertFalse(result["needs_exception"], result["reasons"])
 
 	def test_own_vehicle_no_rate_for_grade(self):
 		result = self.quote(ASSOCIATES, "Own Vehicle", vehicle="Four-Wheeler", km=10, vehicle_approved=1)
@@ -179,6 +220,11 @@ class TestTravelEngine(IntegrationTestCase):
 		result = self.quote(ASSOCIATES, "Public Transport", km=10.5, amount=190)
 		self.assertTrue(result["needs_exception"])
 		self.assertIn("10 km", " ".join(result["reasons"]))
+		self.assertEqual(result["policy_amount"], 0)  # TR-8: prior approval needed
+		self.assertEqual(result["limits"]["amount_if_approved"], 190)
+		result = self.quote(ASSOCIATES, "Public Transport", amount=190)  # no km
+		self.assertTrue(result["needs_exception"])
+		self.assertEqual(result["policy_amount"], 0)
 		frappe.db.set_single_value(SETTINGS, "travel_public_transport_km", 15)
 		engine.clear_cache()
 		self.assertFalse(self.quote(ASSOCIATES, "Public Transport", km=12, amount=190)["needs_exception"])
@@ -279,6 +325,8 @@ class TestTravelEngine(IntegrationTestCase):
 		result = self.quote(MIDDLE, "Daily Allowance", **trip)  # distance not given
 		self.assertTrue(result["needs_exception"])
 		self.assertIn("distance", " ".join(result["reasons"]).lower())
+		self.assertEqual(result["policy_amount"], 0)
+		self.assertEqual(result["limits"]["amount_if_approved"], 1000)
 
 	def test_da_needs_trip_times(self):
 		result = self.quote(MIDDLE, "Daily Allowance", city="Kochi", distance_km=INLAND, amount=1000)
@@ -293,6 +341,62 @@ class TestTravelEngine(IntegrationTestCase):
 			trip_end="2026-12-01 09:00:00",
 		)
 		self.assertTrue(result["needs_exception"])
+
+	def test_da_trip_ending_at_midnight_adds_no_day(self):
+		result = self.quote(
+			MIDDLE,
+			"Daily Allowance",
+			city="Kochi",
+			distance_km=INLAND,
+			trip_start="2026-12-01 10:00:00",
+			trip_end="2026-12-02 00:00:00",
+		)
+		self.assertEqual([d["date"] for d in result["limits"]["days"]], ["2026-12-01"])
+		self.assertEqual(result["policy_amount"], 1000)  # 14 h
+
+	def test_da_days_sum_to_the_line(self):
+		_set_row("travel_da_rates", {"amount": 1000.01}, grade=MIDDLE, city_category="B")
+		result = self.quote(
+			MIDDLE,
+			"Daily Allowance",
+			city="Kochi",
+			distance_km=INLAND,
+			trip_start="2026-12-01 15:00:00",
+			trip_end="2026-12-02 08:00:00",
+		)
+		days = [d["amount"] for d in result["limits"]["days"]]
+		self.assertEqual(days, [500.01, 500.01])  # 9 h and 8 h: half of 1,000.01 each, rounded
+		self.assertEqual(result["policy_amount"], 1000.02)
+
+	def test_da_rules_follow_settings(self):
+		trip = {
+			"city": "Kochi",
+			"distance_km": INLAND,
+			"trip_start": "2026-12-01 09:00:00",
+			"trip_end": "2026-12-01 17:00:00",  # 8 hours
+		}
+		self.assertEqual(self.quote(MIDDLE, "Daily Allowance", **trip)["policy_amount"], 500)
+		frappe.db.set_single_value(
+			SETTINGS,
+			{
+				"travel_da_half_day_hours": 4,
+				"travel_da_full_day_hours": 8,
+				"travel_da_half_day_pct": 60,
+				"travel_meal_breakfast_pct": 10,
+				"travel_meal_lunch_pct": 30,
+				"travel_meal_dinner_pct": 50,
+			},
+		)
+		engine.clear_cache()
+		self.assertEqual(
+			self.quote(MIDDLE, "Daily Allowance", **trip)["policy_amount"], 1000
+		)  # full from 8 h
+		short = {**trip, "trip_end": "2026-12-01 13:00:00"}  # 4 hours: 60 %
+		self.assertEqual(self.quote(MIDDLE, "Daily Allowance", **short)["policy_amount"], 600)
+		for meal, expected in (("Breakfast", 900), ("Lunch", 700), ("Dinner", 500)):
+			with self.subTest(meal=meal):
+				result = self.quote(MIDDLE, "Daily Allowance", meals=[meal], **trip)
+				self.assertEqual(result["policy_amount"], expected)
 
 	# -- hotel -----------------------------------------------------------------------------------
 
@@ -332,6 +436,12 @@ class TestTravelEngine(IntegrationTestCase):
 		self.assertEqual(result["policy_amount"], 0)  # local trip: no hotel
 		self.assertTrue(result["needs_exception"])
 
+	def test_hotel_zero_nights_needs_exception(self):
+		result = self.quote(MIDDLE, "Hotel", city="Mumbai", distance_km=INLAND, nights=0, amount=3000)
+		self.assertTrue(result["needs_exception"])
+		self.assertEqual(result["policy_amount"], 0)
+		self.assertIn("nights", " ".join(result["reasons"]))
+
 	def test_hotel_company_booked_refused(self):
 		result = self.quote(
 			MIDDLE, "Hotel", city="Mumbai", distance_km=INLAND, nights=1, amount=3000, company_booked=1
@@ -354,10 +464,11 @@ class TestTravelEngine(IntegrationTestCase):
 						self.assertEqual(
 							result["needs_exception"], not allowed or approval, result["reasons"]
 						)
-						self.assertEqual(result["policy_amount"], 2000 if allowed else 0)
+						self.assertEqual(result["policy_amount"], 2000 if allowed and not approval else 0)
 						self.assertEqual(result["limits"]["allowed_classes"], list(modes[mode]))
 						if approval:
 							self.assertIn("approval required", " ".join(result["reasons"]))
+							self.assertEqual(result["limits"]["amount_if_approved"], 2000)
 
 	def test_fare_class_matched_without_case_or_spacing(self):
 		result = self.quote(MIDDLE, "Fare", mode="rail", travel_class=" ac 2-tier ", amount=900)
@@ -379,6 +490,23 @@ class TestTravelEngine(IntegrationTestCase):
 			MIDDLE, "Fare", mode="Rail", travel_class="AC 2-Tier", train_name="Vande Bharat", amount=1
 		)
 		self.assertFalse(result["needs_exception"], result["reasons"])
+		# no train name: not a Vande Bharat ticket
+		result = self.quote(PRIMARY, "Fare", mode="Rail", travel_class="AC 3-Tier", amount=1500)
+		self.assertFalse(result["needs_exception"], result["reasons"])
+		self.assertEqual(result["policy_amount"], 1500)
+		# the check column decides, not the remark (which is kept)
+		row = {"grade": PRIMARY, "mode": "Rail", "travel_class": "AC 3-Tier"}
+		self.assertEqual(
+			frappe.db.get_value(
+				policy.TABLES["travel_fare_entitlements"], _row("travel_fare_entitlements", **row), "remarks"
+			),
+			policy_data.NO_VANDE_BHARAT,
+		)
+		_set_row("travel_fare_entitlements", {"exclude_vande_bharat": 0}, **row)
+		result = self.quote(
+			PRIMARY, "Fare", train_name="Vande Bharat", mode="Rail", travel_class="AC 3-Tier", amount=1500
+		)
+		self.assertFalse(result["needs_exception"], result["reasons"])
 
 	# -- the engine ------------------------------------------------------------------------------
 
@@ -398,6 +526,23 @@ class TestTravelEngine(IntegrationTestCase):
 			TOP, "Own Vehicle", vehicle="Two-Wheeler", km=500, amount=3500, vehicle_approved=1
 		)
 		self.assertFalse(result["needs_exception"], result["reasons"])  # 0 = no km limit
+
+	def test_items_are_the_claim_type_items(self):
+		self.assertEqual(set(engine.ITEMS), set(policy.CLAIM_TYPES))
+
+	def test_settings_save_clears_the_cache(self):
+		trip = {
+			"city": "Kochi",
+			"distance_km": INLAND,
+			"trip_start": "2026-12-01 06:00:00",
+			"trip_end": "2026-12-01 20:00:00",
+		}
+		self.assertEqual(self.quote(MIDDLE, "Daily Allowance", **trip)["policy_amount"], 1000)
+		name = _row("travel_da_rates", grade=MIDDLE, city_category="B")
+		frappe.db.set_value(policy.TABLES["travel_da_rates"], name, "amount", 950)
+		self.assertEqual(self.quote(MIDDLE, "Daily Allowance", **trip)["policy_amount"], 1000)  # cached
+		frappe.get_doc(SETTINGS).run_method("on_update")
+		self.assertEqual(self.quote(MIDDLE, "Daily Allowance", **trip)["policy_amount"], 950)
 
 	def test_rounding_half_up_per_line(self):
 		_set_row("travel_conveyance_rates", {"rate": 5.25}, grade=TOP, vehicle="Two-Wheeler")

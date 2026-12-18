@@ -41,6 +41,9 @@ class FutureHRSettings(Document):
 		from future.hr.access.settings import clear_cache
 
 		clear_cache()
+		from future.hr.travel import engine
+
+		engine.clear_cache()
 		if self.has_value_changed("performance_management_role"):
 			from future.hr.performance.policy import ensure_management_access
 

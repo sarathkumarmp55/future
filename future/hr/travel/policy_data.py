@@ -105,6 +105,18 @@ CONVEYANCE = (
 	(ASSOCIATES, "Two-Wheeler", 6, 50, 1),
 )
 
+# Daily Allowance rules (Future HR Settings fields): DA by hours on each calendar day of the trip
+# (under 6 h nil, 6-12 h 50 %, 12 h and above full) and the share of the day's DA each meal provided
+# takes off.
+DA_RULES = {
+	"travel_da_half_day_hours": 6,
+	"travel_da_full_day_hours": 12,
+	"travel_da_half_day_pct": 50,
+	"travel_meal_breakfast_pct": 20,
+	"travel_meal_lunch_pct": 40,
+	"travel_meal_dinner_pct": 40,
+}
+
 CITY_CATEGORIES = ("A", "B", "C")
 # per day (DA) and per night incl. taxes (hotel), by city category A / B / C
 DA = {
@@ -161,8 +173,9 @@ FARES = {
 }
 # "Economy (Approval Required)"
 FARE_APPROVAL = {(PRIMARY, "Air", "Economy"), (ASSOCIATES, "Air", "Economy")}
-# "(Excluding Vande Bharat Trains)"
-FARE_REMARKS = {(PRIMARY, "Rail"): NO_VANDE_BHARAT, (ASSOCIATES, "Rail"): NO_VANDE_BHARAT}
+# "(Excluding Vande Bharat Trains)": the rows get the Excluding Vande Bharat check and the remark
+FARE_NO_VANDE_BHARAT = {(PRIMARY, "Rail"), (ASSOCIATES, "Rail")}
+FARE_REMARKS = {key: NO_VANDE_BHARAT for key in FARE_NO_VANDE_BHARAT}
 
 # Approval matrix: nature -> approvers in order
 APPROVALS = {

@@ -21,7 +21,9 @@ from future.hr.travel.policy_data import (
 	CITY_CATEGORIES,
 	CONVEYANCE,
 	DA,
+	DA_RULES,
 	FARE_APPROVAL,
+	FARE_NO_VANDE_BHARAT,
 	FARE_REMARKS,
 	FARES,
 	HOTEL,
@@ -42,7 +44,10 @@ TABLE_FIELDS = {
 	"travel_conveyance_rates": (("grade", "vehicle"), ("rate", "km_limit", "odometer_required")),
 	"travel_da_rates": (("grade", "city_category"), ("amount",)),
 	"travel_hotel_limits": (("grade", "city_category"), ("amount",)),
-	"travel_fare_entitlements": (("grade", "mode", "travel_class"), ("approval_required", "remarks")),
+	"travel_fare_entitlements": (
+		("grade", "mode", "travel_class"),
+		("approval_required", "exclude_vande_bharat", "remarks"),
+	),
 }
 
 
@@ -91,6 +96,7 @@ def _policy_rows(designations) -> dict:
 				"mode": mode,
 				"travel_class": cls,
 				"approval_required": int((g, mode, cls) in FARE_APPROVAL),
+				"exclude_vande_bharat": int((g, mode) in FARE_NO_VANDE_BHARAT),
 				"remarks": FARE_REMARKS.get((g, mode), ""),
 			}
 			for g, modes in FARES.items()
@@ -167,6 +173,7 @@ class _Plan:
 		self.new_grades: list[str] = []
 		self.new_rows: dict[str, list[dict]] = {}
 		self.fills: list[tuple[str, str, str, object]] = []  # (child doctype, row name, field, value)
+		self.settings_values: dict[str, object] = {}  # settings field -> value
 		self.new_types: dict[str, str] = {}  # name -> item
 		self.type_items: dict[str, str] = {}  # existing type -> item
 		self.meta = frappe.get_meta(SETTINGS)
@@ -174,6 +181,7 @@ class _Plan:
 	# -- planning --------------------------------------------------------------------------------
 
 	def build(self):
+		self._settings()
 		self._grades()
 		designations = frappe.get_all("Designation", pluck="name", order_by="name asc")
 		for field, rows in _policy_rows(designations).items():
@@ -181,6 +189,23 @@ class _Plan:
 		self._matrix()
 		self._claim_types()
 		self._notes(designations)
+
+	def _settings(self):
+		"""The DA rules (settings fields): a value never stored is filled; a stored one, 0 included, is HR's."""
+		stored = dict(
+			frappe.db.sql("select field, value from tabSingles where doctype = %s", SETTINGS, as_list=True)
+		)
+		for field, policy in DA_RULES.items():
+			now = stored.get(field)
+			if now not in (None, "") and _same(now, policy):
+				continue
+			label = _(self.meta.get_label(field))
+			entry = (SETTINGS, SETTINGS, field)
+			if now in (None, "") and entry not in self.applied:
+				self.settings_values[field] = policy
+				self._change("set", SETTINGS, SETTINGS, field, label, now, policy, entry)
+			else:
+				self.kept.append(_kept(SETTINGS, SETTINGS, field, label, now, policy))
 
 	def _grades(self):
 		self.grades = set(frappe.get_all(GRADE, pluck="name"))
@@ -380,6 +405,8 @@ class _Plan:
 	# -- applying --------------------------------------------------------------------------------
 
 	def apply(self):
+		if self.settings_values:
+			frappe.db.set_single_value(SETTINGS, self.settings_values)
 		for grade in self.new_grades:
 			frappe.get_doc({"doctype": GRADE, "__newname": grade}).insert(ignore_permissions=True)
 		for field, rows in self.new_rows.items():
