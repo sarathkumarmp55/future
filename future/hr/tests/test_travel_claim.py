@@ -38,7 +38,7 @@ OUTSIDER = "travel.outsider@alnoor.test"
 HOTEL = CLAIM_TYPES["Hotel"]
 OWN_VEHICLE = CLAIM_TYPES["Own Vehicle"]
 PARKING = CLAIM_TYPES["Parking & Toll"]
-HR_ONLY = "Only HR Head or Management can approve a policy exception."
+HR_ONLY = claim.APPROVER_MESSAGE
 FROZEN = "This claim has been decided. Its expenses and amounts can no longer be changed."
 INLAND = 120  # km one way: an inland trip
 
@@ -66,9 +66,9 @@ def own_vehicle(km=40, amount=200, **extra) -> dict:
 	}
 
 
-def gps_jpeg() -> bytes:
-	"""A small JPEG carrying a GPS position in its EXIF."""
-	image = Image.new("RGB", (32, 32), "white")
+def gps_jpeg(colour="white") -> bytes:
+	"""A small JPEG carrying a GPS position in its EXIF (another colour: another file)."""
+	image = Image.new("RGB", (32, 32), colour)
 	exif = Image.Exif()
 	gps = exif.get_ifd(0x8825)
 	gps[1] = "N"
@@ -145,6 +145,8 @@ class TestTravelClaim(IntegrationTestCase):
 			if frappe.db.exists("File", name):
 				frappe.delete_doc("File", name, force=1, ignore_permissions=True)
 		frappe.db.rollback(save_point=SAVEPOINT)
+		for user in (HR_USER, HR_HEAD, OUTSIDER):  # roles added in a test are rolled back: forget them
+			frappe.clear_cache(user=user)
 		frappe.clear_document_cache(SETTINGS, SETTINGS)
 		engine.clear_cache()
 		frappe.local.response = frappe._dict()
@@ -198,7 +200,8 @@ class TestTravelClaim(IntegrationTestCase):
 		"""An odometer photo `user` uploads to the claim (receipts.attach_odometer_photo); its url."""
 		frappe.set_user(user)
 		try:
-			url = receipt_utils.attach_odometer_photo(doc.name, f"odometer-1-{which}.jpg", gps_jpeg())
+			colour = "white" if which == "start" else "black"
+			url = receipt_utils.attach_odometer_photo(doc.name, f"odometer-1-{which}.jpg", gps_jpeg(colour))
 		finally:
 			frappe.set_user("Administrator")
 		self.files += frappe.get_all("File", {"file_url": url}, pluck="name")
@@ -600,6 +603,62 @@ class TestTravelClaim(IntegrationTestCase):
 		self.attach_odometers(doc)
 		self.assertFalse(doc.expenses[0].custom_needs_exception)
 		self.assertEqual(doc.expenses[0].sanctioned_amount, 200)
+
+	# -- fix round 2: employee swap, per-line deadline, one photo for both readings ----------------
+
+	def test_employee_swap_withdraws_approvals(self):
+		"""An HR Manager cannot approve their own exception by swapping the claim's employee."""
+		frappe.get_doc("User", HR_USER).add_roles("HR Manager")  # fixture
+		own = self.desk_claim(
+			hotel(custom_exception_reason="Client site"), user=HR_USER, employee=self.seed["hr_employee"]
+		)
+		own.employee = self.employee  # someone else's claim now ...
+		own.expenses[0].custom_exception_approved = 1  # ... and approve in the same save: refused
+		with self.assertRaisesRegex(frappe.ValidationError, "separate save"):
+			self.save_as(own, HR_USER)
+		own.reload()
+		own.employee = self.employee
+		self.save_as(own, HR_USER)
+		own.expenses[0].custom_exception_approved = 1  # not their own claim any more: allowed
+		self.save_as(own, HR_USER)
+		self.assertEqual(own.expenses[0].sanctioned_amount, 5000)
+		own.employee = self.seed["hr_employee"]  # and back
+		self.save_as(own, HR_USER)
+		row = frappe.get_doc("Expense Claim", own.name).expenses[0]
+		self.assertEqual((row.custom_exception_approved, row.sanctioned_amount), (0, 3500))
+
+	def test_deadline_per_line(self):
+		old = self.desk_claim(hotel(amount=3000))
+		frappe.db.set_value("Expense Claim", old.name, "creation", add_days(nowdate(), -20))  # fixture
+		old.reload()
+		old.append(
+			"expenses",
+			{
+				"expense_type": PARKING,
+				"amount": 100,
+				"expense_date": add_days(nowdate(), -15),
+				"description": "Toll",
+				"cost_center": old.expenses[0].cost_center,
+				"custom_exception_reason": "Was travelling",
+			},
+		)
+		self.save_as(old, EMPLOYEE_USER)
+		first, added = old.expenses
+		self.assertIn("15 days after", added.custom_policy_reasons)  # new: claimed today
+		self.assertFalse(first.custom_needs_exception)  # unchanged: claimed when the claim was made
+		first.expense_date = add_days(nowdate(), -10)  # a changed line is claimed today
+		first.custom_exception_reason = "Late"
+		self.save_as(old, EMPLOYEE_USER)
+		self.assertIn("10 days after", old.expenses[0].custom_policy_reasons)
+
+	def test_one_photo_for_both_odometer_readings(self):
+		doc = self.desk_claim(own_vehicle(custom_exception_reason="Photos to follow"))
+		url = self.odometer_file(doc)
+		doc.expenses[0].custom_odometer_start = url
+		doc.expenses[0].custom_odometer_end = url
+		self.save_as(doc, EMPLOYEE_USER)
+		self.assertTrue(doc.expenses[0].custom_needs_exception)
+		self.assertIn("odometer", doc.expenses[0].custom_policy_reasons)
 
 	# -- decided claims ----------------------------------------------------------------------------
 
