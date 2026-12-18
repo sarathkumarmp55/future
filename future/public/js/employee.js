@@ -14,6 +14,7 @@ frappe.ui.form.on("Employee", {
         show_id_preview(frm);
         add_tenure_button(frm);
         add_request_change_button(frm);
+        add_appointment_letter_button(frm);
     },
 
     custom_payroll_group(frm) {
@@ -224,4 +225,32 @@ function request_change_dialog(frm, fields) {
         },
     });
     d.show();
+}
+
+// Appointment Letter (future.hr.appointment): the first click gives the letter its Ref. No. and date,
+// later clicks reprint with the same ones. HR only; the server checks the roles again.
+function add_appointment_letter_button(frm) {
+    if (frm.is_new() || !frappe.user.has_role(["HR Manager", "HR User", "System Manager"])) return;
+    frm.add_custom_button(__("Appointment Letter"), () => {
+        // opened on the click itself: a window opened after the server call is blocked as a pop-up
+        const tab = window.open("", "_blank");
+        frappe
+            .call({
+                method: "future.hr.appointment.prepare",
+                args: { employee: frm.doc.name },
+                freeze: true,
+            })
+            .then(() => {
+                const params = new URLSearchParams({
+                    doctype: "Employee",
+                    name: frm.doc.name,
+                    format: "Appointment Letter",
+                    no_letterhead: 1,
+                });
+                if (tab) tab.location = `/printview?${params}`;
+                else window.open(`/printview?${params}`, "_blank");
+                frm.reload_doc();
+            })
+            .catch(() => tab && tab.close());
+    });
 }

@@ -1,0 +1,331 @@
+{#- Appointment Letter: the text of the client's "Appointment Letter - Final.docx", word for word.
+    Values come from future.hr.appointment.letter_context (already escaped). The PDF gets the
+    full-page letterhead stamped under every page (future.hr.appointment.letter_pdf); the margins
+    below keep the text clear of its header (35 mm) and footer bar (25 mm). -#}
+{%- set c = letter_context(doc) -%}
+<style>
+	/* wkhtmltopdf page margins (Frappe reads margin-* from this rule) */
+	.print-format { margin-top: 35mm; margin-bottom: 25mm; margin-left: 20mm; margin-right: 20mm; }
+	/* the footer document wraps its content in a .print-format too: no margins there */
+	body > .print-format { margin: 0 !important; padding: 0 !important; }
+	/* the letterhead is stamped under the pages: nothing may paint over it (the footer's body is white) */
+	html, body { background: transparent !important; }
+	/* the letterhead is the stamped page itself: no Letter Head record on top of it */
+	.letter-head, .letter-head-footer { display: none !important; }
+	.apl { font-family: Cambria, Caladea, "Times New Roman", Times, "Liberation Serif", serif; font-size: 11pt; line-height: 1.15; color: #000; }
+	.apl p { margin: 0 0 8pt; }
+	.apl .j { text-align: justify; }
+	.apl .title { text-align: center; font-weight: bold; font-size: 14pt; margin-bottom: 12pt; }
+	.apl .right { text-align: right; }
+	.apl h4 { font-family: inherit; font-size: 11pt; font-weight: bold; margin: 10pt 0 6pt; page-break-after: avoid; }
+	.apl ul, .apl ol { margin: 0 0 8pt; padding-left: 7.5mm; }
+	.apl li { margin: 0; text-align: justify; }
+	.apl ul { list-style-type: disc; }
+	.apl ul ul { list-style-type: circle; margin: 2pt 0 0; }
+	.apl ol.n { list-style: none; counter-reset: n; padding-left: 0; }
+	.apl ol.n > li { counter-increment: n; position: relative; padding-left: 7.5mm; }
+	.apl ol.n > li:before { position: absolute; left: 0; }
+	.apl ol.decimal > li:before { content: counter(n) ")"; }
+	.apl ol.alpha > li:before { content: counter(n, lower-alpha) ")"; }
+	.apl ol.roman > li:before { content: counter(n, lower-roman) ")"; }
+	.apl ol.n ul { margin-top: 2pt; }
+	.apl .page { page-break-before: always; }
+	.apl table.notice { border-collapse: collapse; margin: 4pt 0 10pt 7.5mm; }
+	.apl table.notice td, .apl table.notice th { border: 1px solid #000; padding: 2pt 8pt; text-align: left; font-size: 11pt; }
+	.apl table.notice th { font-weight: bold; }
+	.apl .sign { position: relative; margin-top: 4pt; }
+	.apl .sign .seal { position: absolute; left: 46mm; top: 4mm; width: 33mm; height: 33mm; }
+	.apl .sign .name { padding-top: 26mm; font-weight: bold; }
+	.apl tr, .apl li { page-break-inside: avoid; }
+</style>
+<div class="hidden-pdf">
+	<style>
+		/* on screen: the page on its letterhead (no url() in a style block: Frappe copies every style
+		   into the PDF footer, where wkhtmltopdf cannot load a relative url) */
+		@media screen {
+			.print-format {
+				position: relative; width: 210mm !important; max-width: 210mm !important; min-height: 297mm;
+				margin: 0 auto !important; padding: 35mm 20mm 25mm !important;
+			}
+			.apl-sheet {
+				position: absolute; top: 0; left: 0; width: 210mm; height: 297mm;
+				background-repeat: no-repeat; background-size: 210mm 297mm;
+			}
+			.apl { position: relative; }
+		}
+	</style>
+	<div class="apl-sheet" style="background-image: url('{{ c.letterhead }}');"></div>
+</div>
+<div id="footer-html" class="visible-pdf">
+	<p style="text-align: center; font-family: Cambria, Caladea, 'Times New Roman', Times, 'Liberation Serif', serif; font-size: 10pt; margin: 2mm 0 0;">
+		Page <span class="page"></span> of <span class="topage"></span>
+	</p>
+</div>
+
+<div class="apl">
+<p class="title">APPOINTMENT LETTER-CUM-EMPLOYMENT AGREEMENT</p>
+<p>Ref. No.: {{ c.ref }}</p>
+<p class="right">{{ c.date }}</p>
+<p>To,<br>{{ c.name }}{% if c.address %}<br>{{ c.address }}{% endif %}</p>
+<p><b>Subject: Appointment for post of {{ c.designation }}</b></p>
+<p>Dear {{ c.salutation }} {{ c.name }},</p>
+<p class="j">We are pleased to appoint you as {{ c.designation }} in the {{ c.department }} Department of EdFuture Powered By Gokulam Private Limited (“Company”) with effect from {{ c.joining_date }}. Your Annual Cost to Company (CTC) will be ₹{{ c.ctc }} ({{ c.ctc_words }}). Your employment shall be governed by the following terms and conditions.</p>
+<p class="j">By accepting this appointment and commencing employment, you agree to be bound by this Appointment Letter-cum-Employment Agreement ("Agreement"), the Company's policies, procedures, manuals, and amendments issued from time to time.</p>
+
+<h4>1. APPOINTMENT</h4>
+<p class="j">You are appointed as {{ c.designation }} in the {{ c.department }} and shall report to {{ c.reports_to }} or any other person designated by the Company from time to time.</p>
+<p class="j">You shall faithfully, diligently, and efficiently discharge your duties and responsibilities. The Company reserves the right to modify your designation, reporting structure, responsibilities, or department based on business requirements.</p>
+
+<h4 class="page">2. PLACE OF WORK AND TRANSFER</h4>
+<p>Your initial place of posting shall be {{ c.place }}.</p>
+<p class="j">The Company reserves the right to transfer you to any office, branch, establishment, client location, project site, or any other location within Kerala or elsewhere in India based on business requirements.</p>
+
+<h4>3. PROBATION</h4>
+<p class="j">You shall be on probation for a period of {{ c.probation }} months from the date of joining.</p>
+<p class="j">The Company may extend the probation period if your performance, conduct, attendance, or suitability is found unsatisfactory. Your services shall be deemed confirmed only upon issuance of a written confirmation letter by the Company.</p>
+<p class="j">During probation, employer may terminate employment by giving seven (7) days' notice or salary in lieu thereof.</p>
+
+<h4>4. DUTIES AND RESPONSIBILITIES</h4>
+<p><b>You shall perform the duties described in Annexure A – Job Description &amp; Responsibilities.</b></p>
+<p>In addition, you shall:</p>
+<ul>
+	<li>Follow lawful instructions and maintain professional conduct.</li>
+	<li>Protect Company interests and cooperate with colleagues.</li>
+	<li>Comply with policies and procedures.</li>
+	<li>Undertake additional duties reasonably assigned by management.</li>
+</ul>
+<p>The Company may modify responsibilities as required.</p>
+
+<h4>5. WORKING HOURS AND ATTENDANCE</h4>
+<ul>
+	<li>You shall observe working hours prescribed by the Company.</li>
+	<li>Normal working hours are 09:30 AM to 06:00 PM (General Shift), including break.</li>
+	<li>There will be shifts other than the General Shift. You may be required to work in a shift as allotted by the HR Department and Concern HODs.</li>
+	<li>Employees shall record their attendance through approved systems such as biometric devices, HRMS portals, mobile applications, or any other platform as authorized by the HR Department from time to time.</li>
+	<li>You may be required to work additional hours as reasonably required by business exigencies.</li>
+</ul>
+
+<h4 class="page">6. LEAVE AND HOLIDAYS</h4>
+<ol class="n decimal">
+	<li>Leave and holidays shall be governed by:
+		<ul>
+			<li>Applicable laws</li>
+			<li>Company Leave Policy</li>
+			<li>Holiday Calendar</li>
+		</ul>
+	</li>
+	<li>Leave cannot be claimed as a matter of right:
+		<ul>
+			<li>Employees must seek prior permission, meaning leave can be denied or revoked based on urgency or workload.</li>
+			<li>Taking time off without proper, prior sanction is treated as an act of indiscipline or misconduct.</li>
+		</ul>
+	</li>
+</ol>
+
+<h4>7. COMPENSATION</h4>
+<p class="j">Your remuneration shall be as follows:</p>
+<p class="j">Annual Cost to Company (CTC): ₹ {{ c.ctc }}</p>
+<p class="j">The salary structure may be revised by the Company from time to time.</p>
+<p class="j">Salary shall be credited to your designated bank account after making applicable deductions including:</p>
+<ul>
+	<li>Provident Fund (PF), if applicable</li>
+	<li>Employees' State Insurance (ESI), if applicable</li>
+	<li>Profession Tax, if applicable</li>
+	<li>Labour Welfare Fund contribution, if applicable</li>
+	<li>Income Tax/TDS, if applicable</li>
+	<li>Any other statutory deductions required by law or authorized by you</li>
+	<li>Gratuity will be paid in accordance with the rules set out in the Payment of Gratuity Act, 1972 at the time of separation or retirement.</li>
+	<li>There will be other applicable deductions such as
+		<ol class="n alpha">
+			<li>LOP (Loss of Pay)</li>
+			<li>LWP (Leave without Pay)</li>
+			<li>Attendance related deduction</li>
+			<li>Recovery for Damages or any other Losses caused by the employee.</li>
+		</ol>
+	</li>
+</ul>
+<p class="j">Employee shall be entitled to reimbursement of approved business-related expenses incurred in the course of employment, subject to submission of supporting documents and in accordance with the Company's Travel and Expense Reimbursement Policy.</p>
+<p class="j">Your compensation &amp; benefit details are strictly confidential, and we expect that you maintain the confidentiality of the same.</p>
+
+<h4 class="page">8. CODE OF CONDUCT</h4>
+<p class="j">You Shall:</p>
+<ul>
+	<li>Maintain the highest standards of honesty, integrity, and professionalism in all business dealings.</li>
+	<li>Treat colleagues, customers, vendors, and stakeholders with dignity, courtesy, and respect.</li>
+	<li>Wear the Company ID card issued to you at all times during working hours.</li>
+	<li>Wear formal attire or uniforms as prescribed under the Company's Dress Code Policy, particularly if you are directly associated with parents and students (e.g., Front Office Staff, Admission Executives, Business Development Executives, etc.).</li>
+	<li>Refrain from any form of harassment, discrimination, bullying, or inappropriate behaviour in the workplace.</li>
+	<li>Protect and use Company assets, information, and resources responsibly and only for authorized business purposes.</li>
+	<li>Maintain confidentiality of Company, employee, customer, and business information.</li>
+	<li>Comply with all applicable laws, regulations, Company policies, procedures, and management directives.</li>
+	<li>Avoid any activity that may create a conflict of interest with the Company's business or reputation.</li>
+	<li>Conduct yourself in a manner that upholds the Company's values and maintains a positive work environment.</li>
+	<li>Report any unethical, illegal, or policy-violating activities to the appropriate authority within the Company.</li>
+	<li>Cooperate with internal investigations, audits, and compliance requirements as and when required.</li>
+</ul>
+<p class="j">Failure to comply with the Code of Conduct may result in disciplinary action, including termination of employment.</p>
+
+<h4>9. ANTI-BRIBERY AND ANTI-CORRUPTION</h4>
+<p class="j">Employees shall not, directly or indirectly:</p>
+<ul>
+	<li>Offer, promise, authorize, solicit, or provide any bribe, facilitation payment, or other improper advantage to any individual or entity.</li>
+	<li>Accept, request, or receive any kickback, unauthorized commission, gift, benefit, or consideration intended to influence a business decision.</li>
+	<li>Engage in any form of corrupt, fraudulent, unethical, or illegal activity in connection with the Company's business operations.</li>
+	<li>Use Company funds, assets, or resources for any unlawful or unauthorized purpose.</li>
+	<li>Attempt to influence any business transaction or decision through improper payments, Favors, or benefits.</li>
+	<li>Immediately report any suspected or actual bribery, corruption, fraud, or unethical conduct to the appropriate authority within the Company.</li>
+</ul>
+<p class="j">Any violation of this Policy shall be treated as gross misconduct and may result in disciplinary action, including termination of employment, recovery of losses, and legal proceedings, wherever applicable.</p>
+
+<h4 class="page">10. CONFIDENTIALITY, NON-DISCLOSURE AND INTELLECTUAL PROPERTY</h4>
+<p class="j">Employees shall maintain strict confidentiality of all Confidential Information obtained during the course of their employment and shall protect such information from unauthorized access, use, disclosure, or distribution.</p>
+<p class="j">Employees shall not:</p>
+<ul>
+	<li>Copy, reproduce, store, or remove Confidential Information or Academic Materials except as required for authorized business purposes.</li>
+	<li>Disclose, communicate, or transmit Confidential Information to any unauthorized person, organization, or third party.</li>
+	<li>Use Confidential Information for personal gain or for the benefit of any third party.</li>
+	<li>Share passwords, access credentials, business records, customer data, financial information, trade secrets, or any proprietary information with unauthorized persons.</li>
+	<li>Retain or use any Confidential Information after cessation of employment except as required by law or with the Company's prior written authorization.</li>
+</ul>
+<p class="j">Employees shall promptly return all Company documents, records, data, equipment, and materials containing Confidential Information upon termination of employment or upon request by the Company.</p>
+<p class="j">Employees shall:</p>
+<ul>
+	<li>Acknowledge that all work product created or developed during employment in connection with the Company's business shall be the exclusive property of the Company.</li>
+	<li>Assign and transfer all intellectual property rights, title, and interest in such work product to the Company.</li>
+	<li>Execute any documents or actions reasonably required to give effect to such assignment.</li>
+</ul>
+<p class="j">The obligations relating to confidentiality, non-disclosure, and intellectual property shall survive the termination of employment and shall remain binding on the employee thereafter.</p>
+
+<h4>11. BACKGROUND VERIFICATION</h4>
+<p class="j">Employment shall be subject to satisfactory verification of:</p>
+<ul>
+	<li>Identity and address details.</li>
+	<li>Educational qualifications and certifications.</li>
+	<li>Previous employment and work experience.</li>
+	<li>Professional and personal references.</li>
+	<li>Criminal background (Police Verification), wherever applicable.</li>
+</ul>
+<p class="j">Any false declaration, misrepresentation, or concealment of information may result in withdrawal of the offer or termination of employment.</p>
+
+<h4 class="page">12. DISCIPLINARY ACTION, SUSPENSION AND SHOW-CAUSE NOTICE</h4>
+<ul>
+	<li>The Company may issue a show-cause notice seeking an explanation for any alleged misconduct, negligence, breach of duty, or violation of Company policies.</li>
+	<li>The Company may place an employee under suspension pending investigation or disciplinary proceedings, where deemed necessary.</li>
+	<li>The Company may take appropriate disciplinary action, including warning, recovery of losses, withholding of benefits, demotion, or termination of employment, based on the findings of the inquiry.</li>
+</ul>
+
+<h4>13. CONFLICT OF INTEREST</h4>
+<p class="j">Employees shall:</p>
+<ul>
+	<li>Devote their full working time, attention, and abilities to the duties assigned by the Company during the course of employment.</li>
+	<li>Avoid any activity, engagement, or relationship that may conflict with the interests of the Company or interfere with the proper discharge of their duties.</li>
+	<li>Not engage in any other employment, consultancy, profession, trade, business activity, or occupation without the prior written approval of the Company.</li>
+	<li>Promptly disclose any actual, potential, or perceived conflict of interest to the Company and comply with any directions issued in this regard.</li>
+	<li>Not use their position, authority, Company resources, or confidential information for personal gain or for the benefit of any third party.</li>
+</ul>
+<p class="j">Employees shall be prohibited from promoting the interests of any third party or any competitor through any platform or in any manner.</p>
+
+<h4>14. NOTICE PERIOD AND TERMINATION</h4>
+<ul>
+	<li>On probation, the employer may terminate this employment contract by giving 7 days' notice or salary in lieu thereof, subject to applicable laws.</li>
+	<li>On confirmation, this employment contract may be terminated by either side by giving notice or Salary in lieu of notice period, as provided below:</li>
+</ul>
+<table class="notice">
+	<tr><th>Grade</th><th>Notice Period</th></tr>
+	<tr><td>Junior/Senior Executive(/Associate)</td><td>30 Days</td></tr>
+	<tr><td>Assistant/Associate Manager</td><td>45 Days</td></tr>
+	<tr><td>Manager/ Senior Manager &amp; Above</td><td>90 Days</td></tr>
+</table>
+<ul>
+	<li>Notice period shall be considered to start from the date of acceptance of the written communication of resignation. You shall not be entitled to take any leave without any confirmation from the Company in writing during the notice period.</li>
+	<li>Provided that in case you wish to resign with immediate effect, upon receipt of your written resignation, Company may resort to the following depending on the exigencies of work:
+		<ol class="n roman">
+			<li>Adjust the said Notice Period against your accrued leaves and/or forfeiture of salary.</li>
+			<li>Accept your last working day as any other date (not exceeding 15 days) than the one offered by you in your resignation letter.</li>
+		</ol>
+	</li>
+	<li>Notwithstanding this, should you be deputed on site during this period, or if you are working on a project at the time, Company may, in its discretion require you to serve a longer notice period, which shall be binding on you.</li>
+</ul>
+<p class="j">The Company reserves the right to terminate the employee's services with immediate effect, without notice or salary in lieu of notice,</p>
+<ol class="n alpha">
+	<li>in case of misconduct, fraud, embezzlement, breach of the Code of Conduct, violation of Company policies, gross insubordination, intoxication, illegal drug abuse, or any act prejudicial to the interests of the Company.</li>
+	<li>if the employee discloses, misuses, attempts to disclose, or attempts to misuse any Confidential Information or intellectual property belonging to the Company.</li>
+	<li>if the employee is arrested, charged, or convicted in any criminal proceeding, or engages in any conduct which, in the Company's reasonable opinion, adversely affects the Company's reputation, operations, employees, clients, vendors, or business interests.</li>
+	<li>if the employee suffers from a communicable disease or medical condition which, in the Company's opinion and subject to applicable law, may pose a risk to the health, safety, or welfare of others in the workplace.</li>
+	<li>if an employee remains absent without authorization, remains absent beyond the approved leave period, or absconds from duty without a satisfactory explanation, the employee may be deemed to have voluntarily abandoned employment, and the employment may be terminated accordingly.</li>
+</ol>
+<ul>
+	<li>In the event of termination for the reasons stated above, the employee shall only be entitled to salary and benefits accrued up to the effective date of termination, subject to applicable deductions and recoveries.</li>
+	<li>The Company reserves the right to recover losses, damages, costs, or expenses arising from the employee's misconduct, breach of obligations, or violation of this Appointment Letter, in accordance with applicable law.</li>
+	<li>Employment shall automatically cease upon the employee attaining the retirement or superannuation age prescribed by the Company from time to time, unless otherwise extended in writing by the Company.</li>
+</ul>
+
+<h4 class="page">15. NON-SOLICITATION</h4>
+<p class="j">During the course of employment and for a period of Twelve (12) months following the cessation of employment, employees shall not, without the prior written consent of the Company:</p>
+<ul>
+	<li>Solicit, recruit, hire, or attempt to hire any employee, consultant, or contractor of the Company.</li>
+	<li>Encourage, induce, or assist any employee, consultant, or contractor of the Company to resign or terminate their association with the Company.</li>
+	<li>Solicit, divert, canvass, or attempt to obtain the business of any customer, client, vendor, supplier, or business associate of the Company.</li>
+	<li>Interfere with or adversely affect the Company's business relationships, goodwill, or contractual arrangements with its employees, customers, clients, vendors, or suppliers.</li>
+	<li>Use any confidential information, business contacts, or relationships acquired during employment for the purpose of soliciting employees, customers, clients, vendors, or suppliers of the Company.</li>
+</ul>
+
+<h4>16. FULL AND FINAL SETTLEMENT</h4>
+<ul>
+	<li>The employee shall complete all notice period obligations or make payment in lieu thereof, wherever applicable and approved by the Company.</li>
+	<li>The employee shall return all Company property, including documents, records, equipment, devices, access cards, identity cards, keys, and any other assets belonging to the Company.</li>
+	<li>The employee shall obtain necessary clearances and approvals from all concerned departments as prescribed by the Company.</li>
+	<li>The employee shall satisfactorily complete the handover of duties, responsibilities, files, records, passwords, and other work-related information to the person designated by the Company.</li>
+	<li>The cost of repair, replacement, restoration, or recovery of any damaged, lost, or unreturned Company asset may be adjusted against any amounts payable to the employee during the Full and Final Settlement process.</li>
+	<li>The Company shall process the Full and Final Settlement after completion of the above requirements and after adjusting any amounts due from or payable to the employee in accordance with Company policy and applicable law.</li>
+</ul>
+
+<h4>17. INDEMNITY</h4>
+<p class="j">The employee shall indemnify and keep indemnified the Company against any loss, damage, liability, claim, cost, or expense arising from breach of this Appointment Letter, failure to serve the required notice period, non-completion of handover or exit formalities, non-return of Company property, breach of confidentiality, misconduct, negligence, or violation of Company policies.</p>
+
+<h4 class="page">18. ARBITRATION</h4>
+<p class="j">Any dispute arising out of or in connection with this employment or its termination shall be referred to arbitration in accordance with the Arbitration and Conciliation Act, 1996.</p>
+<ul>
+	<li>The arbitration shall be conducted by a sole arbitrator appointed by the Company or mutually agreed upon by the parties.</li>
+	<li>The seat and venue of arbitration shall be Kozhikode, Kerala, and the proceedings shall be conducted in English.</li>
+	<li>The arbitral award shall be final and binding on both parties, without prejudice to the Company's right to seek interim or injunctive relief from a court of competent jurisdiction.</li>
+</ul>
+
+<h4>19. SEVERABILITY</h4>
+<p class="j">If any provision of this Employment Agreement is held to be invalid, illegal, or unenforceable, the remaining provisions shall continue to remain valid and enforceable.</p>
+
+<h4>20. POLICY AMENDMENTS</h4>
+<p class="j">The Company reserves the right to amend, modify, withdraw, or introduce policies, rules, procedures, and benefits from time to time. Such amendments shall become binding upon communication to the employee.</p>
+
+<h4>21. EMPLOYEE WARRANTIES</h4>
+<p class="j">You represent and warrant that:</p>
+<ul>
+	<li>All information submitted during recruitment is true and correct.</li>
+	<li>No material information has been concealed.</li>
+	<li>You are not subject to any restriction preventing you from joining the Company.</li>
+	<li>Your employment with the Company shall not violate any previous contractual obligations.</li>
+	<li>All documents submitted are genuine and valid.</li>
+</ul>
+<p class="j">Any misrepresentation may result in disciplinary action, including termination.</p>
+
+<p class="page">We are pleased to welcome you and look forward to a long, successful, and mutually rewarding association with the Company. This Employment Agreement, together with the Company's policies, procedures, rules, and amendments issued from time to time, shall govern your employment with the Company.</p>
+<p class="j">Kindly confirm your acceptance of the terms and conditions contained herein by signing and returning the copy of this Employment Agreement.</p>
+<p class="j" style="margin-top: 16pt;">Your Sincerely,</p>
+<div class="sign">
+	<p class="j">For and on behalf of the EdFuture Powered by Gokulam Private Limited</p>
+	<img class="seal" src="{{ c.seal }}" alt="">
+	<p class="name">{{ c.signatory_name }}<br>{{ c.signatory_title }}</p>
+</div>
+
+<h4 style="margin-top: 28pt;">ACCEPTANCE &amp; DECLARATION</h4>
+<p>I have read and understood the terms and conditions of this Employment Agreement and its Annexures and hereby accept the same unconditionally. I further agree to comply with all Company policies, procedures, rules, and guidelines as may be amended from time to time during my employment with the Company.</p>
+<p style="margin-top: 16pt;">Employee Signature: _______________________________________</p>
+<p>Employee Name: ___________________________________________</p>
+<p>Date: ____________________</p>
+<p>Place: _________________________________</p>
+
+{%- if c.annexure %}
+<h4 id="annexure-a" class="page" style="text-align: center;">Annexure A – Job Description &amp; Responsibilities</h4>
+<p class="j">{{ c.annexure }}</p>
+{%- endif %}
+</div>

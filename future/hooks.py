@@ -392,6 +392,13 @@ add_to_apps_screen = [
 # 	"methods": "future.utils.jinja_methods",
 # 	"filters": "future.utils.jinja_filters"
 # }
+jinja = {
+    # Appointment Letter print format (future.hr.appointment)
+    "methods": ["future.hr.appointment.letter_context"],
+}
+
+# Appointment Letter PDF: wkhtmltopdf with the full-page letterhead stamped under every page.
+pdf_generator = ["future.hr.appointment.letter_pdf"]
 
 # Installation
 # ------------

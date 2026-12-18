@@ -62,6 +62,9 @@ def after_install():
 	):
 		patch.execute()
 	ensure_roles()
+	from future.hr.appointment import ensure_setup as appointment_setup
+
+	appointment_setup()
 	frappe.db.commit()
 
 
@@ -95,6 +98,10 @@ def after_migrate():
 	from future.patches.lead_created_by_backfill import execute as backfill_lead_created_by
 
 	backfill_lead_created_by()
+	# Appointment Letter: Employee Ref. No./date fields and the settings' defaults.
+	from future.hr.appointment import ensure_setup as appointment_setup
+
+	appointment_setup()
 
 
 def ensure_single_defaults(doctype, fieldnames):

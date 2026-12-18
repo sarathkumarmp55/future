@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-17 18:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",
@@ -350,6 +350,44 @@
    "label": "Profile Request Blocklist",
    "reqd": 0,
    "description": "Employee fields that cannot be asked for in a profile request, one fieldname per line."
+  },
+  {
+   "fieldname": "section_appointment",
+   "fieldtype": "Section Break",
+   "label": "Appointment Letter",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "appointment_signatory_name",
+   "fieldtype": "Data",
+   "label": "Signatory Name",
+   "default": "Jijin K",
+   "description": "Signs the Appointment Letter (Employee > Appointment Letter)."
+  },
+  {
+   "fieldname": "appointment_signatory_title",
+   "fieldtype": "Data",
+   "label": "Signatory Title",
+   "default": "Senior HR Manager"
+  },
+  {
+   "fieldname": "column_break_appointment",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "appointment_probation_months",
+   "fieldtype": "Int",
+   "label": "Probation Months (Letter)",
+   "default": "6",
+   "non_negative": 1,
+   "description": "Section 3 of the letter: \"You shall be on probation for a period of Six (6) months\"."
+  },
+  {
+   "fieldname": "appointment_ref_series",
+   "fieldtype": "Data",
+   "label": "Ref No. Series",
+   "default": "EDF/HR/AL/.YYYY./.####",
+   "description": "Naming series for the letter's Ref. No., given on the first print and kept on reprints."
   }
  ],
  "permissions": [
@@ -418,6 +456,12 @@
   "access_reports",
   "column_break_employee_access",
   "employee_self_edit_fields",
-  "profile_request_blocklist"
+  "profile_request_blocklist",
+  "section_appointment",
+  "appointment_signatory_name",
+  "appointment_signatory_title",
+  "column_break_appointment",
+  "appointment_probation_months",
+  "appointment_ref_series"
  ]
 }
