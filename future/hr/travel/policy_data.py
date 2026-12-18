@@ -120,7 +120,10 @@ DA_RULES = {
 SETTINGS_DEFAULTS = {
 	**DA_RULES,
 	"travel_settlement_working_days": 7,
+	"travel_odometer_max_mb": 8,
 }
+# Settings whose 0 means "not set" (the server uses the default): Apply Travel Defaults fills a 0 too.
+ZERO_IS_UNSET = frozenset({"travel_odometer_max_mb"})
 
 CITY_CATEGORIES = ("A", "B", "C")
 # per day (DA) and per night incl. taxes (hotel), by city category A / B / C

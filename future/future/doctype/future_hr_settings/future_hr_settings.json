@@ -430,6 +430,13 @@
    "default": "10"
   },
   {
+   "fieldname": "travel_odometer_max_mb",
+   "fieldtype": "Int",
+   "label": "Odometer Photo Limit (MB)",
+   "default": "8",
+   "description": "Largest odometer photo the app may upload. Photos are kept as taken (with their GPS position), so they are larger than receipts. Empty or 0 = 8 MB."
+  },
+  {
    "fieldname": "travel_da_half_day_hours",
    "fieldtype": "Float",
    "label": "DA Half Day From (Hours)",
@@ -647,6 +654,7 @@
   "travel_settlement_working_days",
   "travel_local_distance_km",
   "travel_public_transport_km",
+  "travel_odometer_max_mb",
   "travel_da_half_day_hours",
   "travel_da_full_day_hours",
   "travel_da_half_day_pct",

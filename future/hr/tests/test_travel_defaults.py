@@ -432,6 +432,28 @@ class TestTravelDefaults(IntegrationTestCase):
 		self.assertIn("travel_meal_dinner_pct", {k["field"] for k in again["kept"]})
 		self.assertIn("travel_da_half_day_hours", policy.SETTINGS_FIELDS)  # after_migrate stores it
 
+	def test_odometer_limit_seeded(self):
+		"""TR-43: the odometer photo limit is seeded 8 when empty or 0 (0 means "not set": the server uses
+		8 anyway); a value HR set is kept; a dry run changes nothing."""
+		field = policy.ODOMETER_MB_FIELD
+		self.assertIn(field, policy.SETTINGS_FIELDS)  # after_migrate stores the default
+		self.assertEqual(str(frappe.get_meta(SETTINGS).get_field(field).default), "8")
+		for unset in (None, 0):
+			with self.subTest(unset):
+				frappe.db.delete("Singles", {"doctype": SETTINGS, "field": field})
+				frappe.db.set_single_value(SETTINGS, defaults.APPLIED_FIELD, None)
+				if unset is not None:
+					frappe.db.set_single_value(SETTINGS, field, unset)
+				dry = _apply(dry_run=1)
+				self.assertIn(field, {c["field"] for c in dry["changes"] if c["doctype"] == SETTINGS})
+				self.assertIn(frappe.db.get_single_value(SETTINGS, field), (None, 0))
+				_apply()
+				self.assertEqual(frappe.db.get_single_value(SETTINGS, field), 8)
+		frappe.db.set_single_value(SETTINGS, field, 5)  # HR's
+		result = _apply()
+		self.assertEqual(frappe.db.get_single_value(SETTINGS, field), 5)
+		self.assertIn(field, {k["field"] for k in result["kept"] if k["doctype"] == SETTINGS})
+
 	def test_switch_defaults_to_off(self):
 		df = frappe.get_meta(SETTINGS).get_field("travel_policy_enabled")
 		self.assertEqual(str(df.default), "0")

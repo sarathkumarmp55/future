@@ -89,13 +89,17 @@ def odometer_urls(claim: str) -> set[str]:
 
 def check_odometer_photo(raw: bytes, row: int, which: str) -> tuple[str, bytes]:
 	"""An odometer photo of travel line `row` (1-based), `which` "start" or "end", checked like a
-	receipt (size, JPEG/PNG signature, decodes within MAX_PIXELS) but stored as taken: the travel
-	policy wants it geotagged, so its EXIF (GPS position, time) is kept and it is never re-encoded.
-	It is not a receipt: not counted in MAX_RECEIPTS, not listed by claim_receipts.
-	-> (f"odometer-{row}-{which}.jpg" or ".png", raw)."""
+	receipt (JPEG/PNG signature, decodes within MAX_PIXELS) but stored as taken: the travel policy
+	wants it geotagged, so its EXIF (GPS position, time) is kept and it is never re-encoded. Its size
+	limit is its own (TR-43: Future HR Settings travel_odometer_max_mb, 8 MB unless HR sets it), as an
+	original camera photo is larger than a receipt. It is not a receipt: not counted in MAX_RECEIPTS,
+	not listed by claim_receipts. -> (f"odometer-{row}-{which}.jpg" or ".png", raw)."""
+	from future.hr.travel.policy import odometer_max_bytes
+
 	label = _("Odometer photo ({0}) on line {1}").format(_(which), row)
-	if len(raw) > MAX_RECEIPT_BYTES:
-		frappe.throw(_("{0} is larger than {1} MB.").format(label, max_receipt_mb()))
+	limit = odometer_max_bytes()
+	if len(raw) > limit:
+		frappe.throw(_("{0} is larger than {1} MB.").format(label, f"{limit / 1_048_576:g}"))
 	content_type = sniff(raw)
 	if not content_type:
 		frappe.throw(_("{0} is not a JPG or PNG image.").format(label))

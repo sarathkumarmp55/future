@@ -41,6 +41,7 @@ from future.hr.travel.claim import LEGACY_FIELD as LEGACY_TRAVEL
 from future.hr.travel.claim import LEGACY_FLAG as LEGACY_LINES
 from future.hr.travel.engine import MODES, VEHICLES, _pick
 from future.hr.travel.policy import enabled as travel_enabled
+from future.hr.travel.policy import odometer_max_bytes
 from future.mobile.kinds import get_kind
 from future.mobile.kinds.base import user_ref
 from future.mobile.kinds.expense import company_money, plain
@@ -150,7 +151,7 @@ def create(items: str, remark: str = "", request_id: str = "") -> dict:
 
 def _odometer_parts() -> dict[tuple[int, str], bytes]:
 	"""{(line position, "start" | "end"): bytes} of the request's odometer file parts (TR-35), each read
-	up to one byte past MAX_RECEIPT_BYTES. A position is written without leading zeros; one photo per line
+	up to one byte past the odometer photo limit (policy.odometer_max_bytes). A position is written without leading zeros; one photo per line
 	and side; at most two per allowed line."""
 	files = frappe.request.files if frappe.request and frappe.request.files else None
 	if not files:
@@ -159,6 +160,7 @@ def _odometer_parts() -> dict[tuple[int, str], bytes]:
 	names = [(name, match) for name, match in names if match]
 	if len(names) > 2 * MAX_ITEMS:
 		invalid()
+	limit = odometer_max_bytes()  # an odometer photo's own limit (TR-43), not a receipt's
 	if any(len(match[2]) > 1 and match[2].startswith("0") for _name, match in names):
 		invalid()  # "odometer_start_00": one line under two names
 	parts = {}
@@ -167,7 +169,7 @@ def _odometer_parts() -> dict[tuple[int, str], bytes]:
 		found = files.getlist(name)
 		if len(found) != 1 or key in parts:
 			frappe.throw(_("Line {0} has more than one {1} odometer photo.").format(key[0] + 1, _(key[1])))
-		parts[key] = found[0].stream.read(MAX_RECEIPT_BYTES + 1)
+		parts[key] = found[0].stream.read(limit + 1)
 	return parts
 
 

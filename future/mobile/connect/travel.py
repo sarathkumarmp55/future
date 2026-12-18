@@ -24,7 +24,7 @@ from frappe.utils import cint, flt, get_datetime, getdate, nowdate
 
 from future.hr.travel import claim, engine
 from future.hr.travel import request as travel_request
-from future.hr.travel.policy import SETTINGS, TABLES, enabled
+from future.hr.travel.policy import SETTINGS, TABLES, enabled, odometer_max_bytes
 from future.mobile.api.v1.expense import configured_types
 from future.mobile.connect import progress
 from future.mobile.connect.context import connect_api, current_employee
@@ -179,6 +179,7 @@ def options() -> dict:
 		"purposes": frappe.get_all("Purpose of Travel", pluck="name", order_by="name asc"),
 		"deadline_days": cint(frappe.db.get_single_value(SETTINGS, "travel_claim_deadline_days")),
 		"local_distance_km": flt(tables.local_km),
+		"odometer_max_bytes": odometer_max_bytes(),
 		"trips": _open_trips(employee.name, currency, precision),
 	}
 

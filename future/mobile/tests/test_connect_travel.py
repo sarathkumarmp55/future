@@ -7,12 +7,14 @@ The seed gives fatma (employee, department Operations) and huda (HR User, here O
 Department Head). Every test runs inside a savepoint that is rolled back (test_travel_claim's setUp)."""
 
 import json
+import os
 from io import BytesIO
 from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, get_datetime, nowdate
+from PIL import Image
 from werkzeug.datastructures import FileStorage, MultiDict
 
 from future.hr.tests import test_travel_claim as base
@@ -82,6 +84,21 @@ def hotel_line(amount="5000.00", **extra) -> dict:
 		"nights": 1,
 		**extra,
 	}
+
+
+def camera_jpeg(at_least: int) -> bytes:
+	"""A geotagged JPEG of at least `at_least` bytes, as a phone camera's original (noise does not
+	compress), within MAX_PIXELS."""
+	side = 600
+	while True:
+		image = Image.frombytes("RGB", (side, side), os.urandom(side * side * 3))
+		exif = Image.Exif()
+		exif.get_ifd(0x8825).update({1: "N", 2: (12.0, 58.0, 20.0), 3: "E", 4: (77.0, 35.0, 40.0)})
+		out = BytesIO()
+		image.save(out, format="JPEG", quality=95, exif=exif)
+		if out.tell() >= at_least:
+			return out.getvalue()
+		side += 300
 
 
 def storage(name: str, raw: bytes) -> FileStorage:
@@ -185,6 +202,15 @@ class TestConnectTravel(IntegrationTestCase):
 			("Chennai", "Bengaluru", "Open", 2000.0),
 		)
 		self.assertIn(trips_base.PURPOSE, result["purposes"])
+
+	def test_options_odometer_limit(self):
+		"""TR-43: the odometer photo limit is its own setting, 8 MB unless HR sets it (0 or empty = 8)."""
+		self.assertEqual(self.as_employee(travel.options)["odometer_max_bytes"], 8 * 1_048_576)
+		frappe.db.set_single_value(policy.SETTINGS, policy.ODOMETER_MB_FIELD, 12)
+		self.assertEqual(self.as_employee(travel.options)["odometer_max_bytes"], 12 * 1_048_576)
+		for unset in (0, None):
+			frappe.db.set_single_value(policy.SETTINGS, policy.ODOMETER_MB_FIELD, unset)
+			self.assertEqual(policy.odometer_max_bytes(), 8 * 1_048_576)
 
 	def test_options_switch_off(self):
 		self.switch(False)
@@ -539,6 +565,29 @@ class TestConnectTravel(IntegrationTestCase):
 				self.create(items, odometers)
 			self.assertEqual(str(ctx.exception), message)
 			self.assertEqual((frappe.db.count("Expense Claim"), frappe.db.count("File")), before)
+
+	def test_camera_size_odometer_photo(self):
+		"""TR-43: an original camera photo (3 MB, GPS kept) is accepted as an odometer photo; above the
+		setting it is refused naming the limit; a receipt keeps its 1.5 MB limit."""
+		big = camera_jpeg(3 * 1_048_576)
+		result = self.multipart(
+			[vehicle_line()], [("odometer_start_0", big), ("odometer_end_0", camera_jpeg(3 * 1_048_576))]
+		)
+		row = frappe.get_doc("Expense Claim", result["name"]).expenses[0]
+		stored = frappe.get_doc("File", {"file_url": row.custom_odometer_start}).get_content()
+		self.assertEqual(stored, big)  # as taken
+		self.assertTrue(has_gps(stored))
+		self.assertEqual(row.custom_needs_exception, 0)
+
+		frappe.db.set_single_value(policy.SETTINGS, policy.ODOMETER_MB_FIELD, 2)
+		before = frappe.db.count("Expense Claim"), frappe.db.count("File")
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			self.multipart([vehicle_line()], [("odometer_start_0", big)])
+		self.assertEqual(str(ctx.exception), "Odometer photo (start) on line 1 is larger than 2 MB.")
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			self.create([released_item(FOOD)], receipts=[camera_jpeg(2 * 1_048_576)])
+		self.assertEqual(str(ctx.exception), "Receipt 1 is larger than 1.5 MB.")
+		self.assertEqual((frappe.db.count("Expense Claim"), frappe.db.count("File")), before)
 
 	def test_odometer_part_names(self):
 		"""Positions without leading zeros; one photo per line and side."""

@@ -17,6 +17,7 @@ SETTINGS_FIELDS = (
 	"travel_settlement_working_days",
 	"travel_local_distance_km",
 	"travel_public_transport_km",
+	"travel_odometer_max_mb",
 	"travel_da_half_day_hours",
 	"travel_da_full_day_hours",
 	"travel_da_half_day_pct",
@@ -54,6 +55,16 @@ CLAIM_TYPES = {
 }
 
 NATURES = ("Local Conveyance", "Inland Travel", "Travel Advance", "Policy Exception", "Upgrade")
+
+
+ODOMETER_MB_FIELD = "travel_odometer_max_mb"
+DEFAULT_ODOMETER_MB = 8
+
+
+def odometer_max_bytes() -> int:
+	"""The largest odometer photo accepted (TR-43), in bytes: the settings' MB, 8 when empty or 0."""
+	mb = cint(frappe.db.get_single_value(SETTINGS, ODOMETER_MB_FIELD)) or DEFAULT_ODOMETER_MB
+	return max(mb, 1) * 1_048_576
 
 
 def enabled() -> bool:

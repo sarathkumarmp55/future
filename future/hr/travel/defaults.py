@@ -27,6 +27,7 @@ from future.hr.travel.policy_data import (
 	FARES,
 	HOTEL,
 	SETTINGS_DEFAULTS,
+	ZERO_IS_UNSET,
 )
 
 APPLIED_FIELD = "travel_defaults_applied"
@@ -198,6 +199,8 @@ class _Plan:
 		)
 		for field, policy in SETTINGS_DEFAULTS.items():
 			now = stored.get(field)
+			if field in ZERO_IS_UNSET and now not in (None, "") and not flt(now):
+				now = None  # 0 means "not set" here (TR-43): the server uses the default anyway
 			if now not in (None, "") and _same(now, policy):
 				continue
 			label = _(self.meta.get_label(field))
