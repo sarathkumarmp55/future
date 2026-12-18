@@ -264,35 +264,34 @@ def is_chain_approver(user: str) -> bool:
 	once per user within approvers.shared_approver_lookups (bootstrap)."""
 	if not user or user == "Administrator":
 		return False
-	return _shared(("chain", user), lambda: _holds_a_level(user) or _holds_a_stored_level(user))
-
-
-def _holds_a_stored_level(user: str) -> bool:
-	"""`user` is the current approver of an open Expense Claim routed by its own level list."""
-	if not has_stored_levels("Expense Claim"):
-		return False
-	return bool(
-		frappe.db.sql(
-			f"""select 1 from `tabExpense Claim`
-			where docstatus = 0 and approval_status = 'Draft' and expense_approver = %(user)s
-				and {LEVEL_FIELD} > 0 and ifnull({LEVELS_FIELD}, '') != ''
-			limit 1""",
-			{"user": user},
-		)
-	)
+	return _shared(("chain", user), lambda: _holds_a_level(user))
 
 
 def _holds_a_level(user: str) -> bool:
+	"""One query: `user` holds a level of an Active employee with chain data, or is the current approver of
+	an open Expense Claim routed by its own level list (TR-20; the stored-level part only where the field
+	exists). One query keeps bootstrap as cheap as before the travel policy."""
+	stored = ""
+	if has_stored_levels("Expense Claim"):
+		stored = f"""
+			or exists(
+				select 1 from `tabExpense Claim` c
+				where c.docstatus = 0 and c.approval_status = 'Draft' and c.expense_approver = %(user)s
+					and c.{LEVEL_FIELD} > 0 and ifnull(c.{LEVELS_FIELD}, '') != ''
+			)"""
 	return bool(
 		frappe.db.sql(
-			"""select 1 from `tabEmployee` e
-			where e.status = 'Active'
-				and (ifnull(e.custom_hr_admin, '') != '' or ifnull(e.custom_team_lead, '') != '')
-				and (
-					e.custom_hr_admin = %(user)s
-					or e.custom_team_lead = %(user)s
-					or e.reports_to in (select m.name from `tabEmployee` m where m.user_id = %(user)s)
-				)
+			f"""select 1 from (select 1) one
+			where exists(
+				select 1 from `tabEmployee` e
+				where e.status = 'Active'
+					and (ifnull(e.custom_hr_admin, '') != '' or ifnull(e.custom_team_lead, '') != '')
+					and (
+						e.custom_hr_admin = %(user)s
+						or e.custom_team_lead = %(user)s
+						or e.reports_to in (select m.name from `tabEmployee` m where m.user_id = %(user)s)
+					)
+			){stored}
 			limit 1""",
 			{"user": user},
 		)
