@@ -31,3 +31,4 @@ future.patches.lead_created_by_backfill
 future.patches.mobile.connect_consultant_setup
 future.patches.mobile.connect_leave_codes
 future.patches.mobile.regularisation_reasons
+future.patches.hr_addons_on_saved_docks
