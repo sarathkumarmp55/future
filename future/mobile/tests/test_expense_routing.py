@@ -173,8 +173,9 @@ class TestExpenseApprovers(ExpenseTestCase):
 			],
 		)
 		# Task 6: the approval chain starts a new claim after the employee guard.
-		# Travel policy: travel lines are priced after it (future.hr.travel.claim).
-		claim_hooks = ["future.mobile.connect.chain.start", "future.hr.travel.claim.before_validate"]
+		# Travel policy: travel lines are priced first (future.hr.travel.claim), so the chain starts from
+		# the priced lines (their travel approval levels, future.hr.travel.routing).
+		claim_hooks = ["future.hr.travel.claim.before_validate", "future.mobile.connect.chain.start"]
 		for doctype, after in ((DOCTYPE, claim_hooks), ("Employee Advance", [])):
 			with self.subTest(doctype):
 				self.assertEqual(

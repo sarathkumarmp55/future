@@ -1,8 +1,8 @@
 """Where an applicant's request is pending: the approval chain as steps (design 7.5), who holds the
 request now (`pending_with`), and the applicant's note when it moves to the next level.
 
-A chain request (custom_approval_level > 0) shows the employee's levels as chain.levels gives them,
-with the labels chain.py owns; a request outside the chain has one step, "Approver", named from the
+A chain request (custom_approval_level > 0) shows its levels as chain.doc_levels gives them (its own
+stored list, else the employee's chain), with the labels chain.py owns; a request outside the chain has one step, "Approver", named from the
 request's own approver field (empty when HRMS gives the doctype none)."""
 
 import json
@@ -33,6 +33,8 @@ def extra_fields(doctype: str) -> list[str]:
 		fields.append(approver_field(doctype))
 	if doctype in chain.APPROVER_FIELDS:
 		fields.append(chain.LEVEL_FIELD)
+	if chain.has_stored_levels(doctype):
+		fields.append(chain.LEVELS_FIELD)
 	return fields
 
 
@@ -81,7 +83,7 @@ def _position(row, doctype: str, cache: dict):
 	if doctype not in chain.APPROVER_FIELDS:
 		return [], 0
 	level = cint(_value(row, doctype, chain.LEVEL_FIELD))
-	levels = _chain(row.get("employee"), cache) if level > 0 else []
+	levels = (chain.stored_levels(row, doctype) or _chain(row.get("employee"), cache)) if level > 0 else []
 	if not levels:
 		return [], 0
 	return levels, min(max(level, 1), len(levels))

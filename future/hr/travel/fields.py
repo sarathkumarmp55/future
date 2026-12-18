@@ -38,6 +38,31 @@ TRAVEL_FIELDS = {
 			"description": "Set by the server (one user a line): every user who has been this claim's "
 			"employee's login. None of them approves its travel policy exceptions.",
 		},
+		{
+			"fieldname": "custom_approval_levels",
+			"label": "Approval Levels",
+			"fieldtype": "Small Text",
+			"read_only": 1,
+			"hidden": 1,
+			"no_copy": 1,
+			"print_hide": 1,
+			"insert_after": "custom_approval_trail",
+			"description": "Set by the server (travel approval matrix): the claim's approvers in order, "
+			"[user, level] pairs. Empty = the employee's approval chain.",
+		},
+	],
+	"Travel Request": [
+		{
+			"fieldname": "custom_approval_levels",
+			"label": "Approval Levels",
+			"fieldtype": "Small Text",
+			"read_only": 1,
+			"hidden": 1,
+			"no_copy": 1,
+			"print_hide": 1,
+			"insert_after": "employee_name",
+			"description": "Set by the server (travel approval matrix): the request's approvers in order.",
+		},
 	],
 	"Employee": [
 		{

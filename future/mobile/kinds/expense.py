@@ -54,7 +54,7 @@ from future.mobile.kinds.base import (
 	timeline,
 	user_ref,
 )
-from future.mobile.connect.chain import LEVEL_FIELD, is_chain_approver
+from future.mobile.connect.chain import LEVEL_FIELD, LEVELS_FIELD, has_stored_levels, is_chain_approver
 from future.mobile.utils.approvers import (
 	EXPENSE_APPROVER_ROLE,
 	EXPENSE_APPROVER_TABLE,
@@ -283,7 +283,10 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 			# which the filter above already pins.
 			return []
 		filters.update(workflow_filters)
-		rows = frappe.get_all(self.doctype, filters=filters, fields=list(fields), order_by="creation desc")
+		fields = list(fields)
+		if has_stored_levels(self.doctype):
+			fields.append(LEVELS_FIELD)  # a travel claim's own levels (connect.chain.doc_levels)
+		rows = frappe.get_all(self.doctype, filters=filters, fields=fields, order_by="creation desc")
 		# Routing alone is not trusted (PD3): can_decide_expense per row, with HR's read check for
 		# all rows in one query and the cache keeping it to one approver lookup per employee.
 		readable = hr_readable(user, self.doctype, [r.name for r in rows])

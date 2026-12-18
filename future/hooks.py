@@ -196,8 +196,9 @@ doc_events = {
         ],
     },
     "Expense Claim": {
-        # Travel policy (switch on): price travel lines and apply the sanction rule before HRMS totals.
-        "before_validate": [_REQUEST_EMPLOYEE_GUARD, _CHAIN_START, "future.hr.travel.claim.before_validate"],
+        # Travel policy (switch on): price travel lines and apply the sanction rule before HRMS totals;
+        # then the chain starts (or follows the lines' travel approval levels) from the priced lines.
+        "before_validate": [_REQUEST_EMPLOYEE_GUARD, "future.hr.travel.claim.before_validate", _CHAIN_START],
         "validate": [
             "future.mobile.utils.approvers.validate_expense_approver",
             "future.mobile.utils.approvers.guard_claim_payment_terms",
@@ -206,6 +207,11 @@ doc_events = {
             _CHAIN_VALIDATE,
         ],
         "onload": [_CHAIN_ONLOAD, "future.hr.travel.claim.set_onload"],
+        # Travel approval levels: a re-route's old share and new approver; levels nobody holds, for HR.
+        "on_update": [
+            "future.mobile.connect.chain.finish_reroute",
+            "future.hr.travel.routing.note_missing_levels",
+        ],
         "on_trash": "future.mobile.utils.approvers.guard_expense_claim_delete",
         "after_delete": "future.mobile.kinds.base.remove_request_references",
     },

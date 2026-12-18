@@ -28,7 +28,17 @@ price itself withdraws an approved exception; changing the claim's employee with
 Approving the claim (api, Desk) never overwrites a travel line's sanctioned amount
 (kinds.expense.ExpenseKind.decide, the Desk amount handler in public/js/expense_claim_travel.js).
 
+The approval that completes a travel claim's chain (TR-19: its levels include the Policy Exception's HR Head
+and Management, future.hr.travel.routing) approves every exception that has a reason: connect.chain.decide
+marks that decision (final_approval, a request-local flag no client input reaches) and the save ticks
+custom_exception_approved on those lines, so they are sanctioned as claimed. The deciding user is checked as
+for a tick by hand, except for the exception-approver role (the chain made them the approver): never one of
+the claim's applicants, and never on a claim whose employee has no login. A line filed from an older app
+stays for the HR Head to price.
+
 Advances allocated to the claim may not exceed what is sanctioned: the rest goes back as an HRMS return."""
+
+from contextlib import contextmanager
 
 import frappe
 from frappe import _
@@ -90,6 +100,9 @@ SERVER_FIELDS = {
 	LEGACY_FIELD: 0,
 }
 LEGACY_FLAG = "travel_legacy_lines"
+# frappe.flags (request-local, never from the client): {(doctype, name)} of claims whose chain the decision
+# being saved completes (final_approval, TR-19).
+FINAL_APPROVAL_FLAG = "travel_final_approval"
 # What the line's price depends on: a change to any of them withdraws an approved exception.
 INPUT_FIELDS = (
 	"expense_type",
@@ -192,6 +205,42 @@ def may_approve_exception(user: str, doc) -> bool:
 	return user in exception_approvers(doc)
 
 
+@contextmanager
+def final_approval(doctype: str, name: str):
+	"""Within the block, saving claim `name` is the approval that completes its chain (TR-19): its policy
+	exceptions with a reason are approved (connect.chain.decide)."""
+	key = (doctype, name)
+	marked = frappe.flags.get(FINAL_APPROVAL_FLAG) or set()
+	added = key not in marked
+	marked.add(key)
+	frappe.flags[FINAL_APPROVAL_FLAG] = marked
+	try:
+		yield
+	finally:
+		if added:
+			marked.discard(key)
+
+
+def _is_final_approval(doc) -> bool:
+	return (doc.doctype, doc.name) in (frappe.flags.get(FINAL_APPROVAL_FLAG) or set()) and (
+		doc.approval_status == "Approved"
+	)
+
+
+def exceptions_to_approve(doc) -> list:
+	"""The travel lines a final approval approves (TR-19): needing an exception, with its reason, not yet
+	approved, and not filed from an older app (the HR Head prices those)."""
+	return [
+		row
+		for row in doc.get("expenses") or []
+		if row.get(ITEM_FIELD)
+		and cint(row.get("custom_needs_exception"))
+		and (row.get("custom_exception_reason") or "").strip()
+		and not cint(row.get(LEGACY_FIELD))
+		and not cint(row.get(APPROVED_FIELD))
+	]
+
+
 # -- odometer photos --------------------------------------------------------------------------------
 
 
@@ -256,6 +305,7 @@ def before_validate(doc, method=None):
 	# Another employee's claim now: approvals given for the old employee's lines do not carry over,
 	# and none may be given in this save (TR-13).
 	swapped = bool(before) and before.employee != doc.employee
+	final = _is_final_approval(doc) and not swapped
 	employee = None
 	travel = False
 	for row in doc.get("expenses") or []:
@@ -283,7 +333,9 @@ def before_validate(doc, method=None):
 		stale = previous is not None and not previous.get(ITEM_FIELD) and cint(previous.get(APPROVED_FIELD))
 		if stale and cint(row.get(APPROVED_FIELD)):
 			row.set(APPROVED_FIELD, 0)  # a tick stored when the line was not priced: never checked
-		_check_exception_approval(doc, row, previous)
+		if final and row in exceptions_to_approve(doc):
+			row.set(APPROVED_FIELD, 1)  # the chain's final approval approves the exception (TR-19)
+		_check_exception_approval(doc, row, previous, final)
 		if is_open or previous is None:
 			if employee is None:
 				employee = frappe.db.get_value(
@@ -364,13 +416,19 @@ def _restore_server_fields(doc, row, previous) -> None:
 		row.set(LEGACY_FIELD, 1)
 
 
-def _check_exception_approval(doc, row, previous) -> None:
-	"""Only the exception approvers (may_approve_exception) set or clear a line's approval."""
+def _check_exception_approval(doc, row, previous, final: bool = False) -> None:
+	"""Only the exception approvers (may_approve_exception) set or clear a line's approval. In the chain's
+	final approval (TR-19) the deciding user is its approver: only the applicant check stays."""
 	# an approval counts only as given on a travel line (where this check ran)
 	was = cint(previous.get(APPROVED_FIELD)) if previous and previous.get(ITEM_FIELD) else 0
 	now = cint(row.get(APPROVED_FIELD))
-	if now != was and not may_approve_exception(frappe.session.user, doc):
-		frappe.throw(_(APPROVER_MESSAGE))
+	if now != was:
+		user = frappe.session.user
+		allowed = (
+			(bool(user) and user not in applicant_users(doc)) if final else may_approve_exception(user, doc)
+		)
+		if not allowed:
+			frappe.throw(_(APPROVER_MESSAGE))
 	_check_linked_login(doc, was, now)
 
 

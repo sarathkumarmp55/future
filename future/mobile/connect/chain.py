@@ -25,10 +25,24 @@ final decision (kind.decide); rejecting needs a reason and ends the chain. Each 
 
 The current approver decides; HR Manager / System Manager may decide on behalf of the current level
 (the trail records who acted); nobody decides their own request. A desk save that approves below
-the last level is refused (`validate`)."""
+the last level is refused (`validate`).
+
+A request may carry its own level list (`custom_approval_levels`, JSON [[user, label], ...]; Expense
+Claim, and Travel Request from Task 5): the travel approval matrix's levels (future.hr.travel.routing,
+TR-16..TR-20). Every path reads the request's levels through `doc_levels`: the stored list when there is
+one, else the employee's chain (`levels`). The list is the server's:
+- stored when a new Expense Claim with a travel line starts while the travel policy is on (`start`), for
+  every employee, chain data or not; never with the policy off, nor for a claim without travel lines;
+- recomputed on every save while nobody has decided yet (lines change): the request goes back to level 1
+  of the new list, or to the employee's chain / the ported routing when it has no travel line left
+  (`_refresh_levels`); after the first decision it only grows (new levels after the existing ones);
+- never changed by re-pointing after an Employee change, nor by the chain's own saves;
+- with the policy switched off later, a list already stored on an open request is still honoured.
+The decision that completes a stored list on an Expense Claim approves its policy exceptions
+(future.hr.travel.claim.final_approval, TR-19)."""
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import frappe
 from frappe import _, bold
@@ -39,6 +53,7 @@ from future.mobile.utils.approvers import SYSTEM_FLAGS, _shared
 
 LEVEL_FIELD = "custom_approval_level"
 TRAIL_FIELD = "custom_approval_trail"
+LEVELS_FIELD = "custom_approval_levels"
 CURRENT_APPROVER_FIELD = "custom_current_approver"
 CLR_REJECTED_FIELD = "custom_rejected"
 ATTENDANCE_REJECTED_FIELD = "hr_api_rejected"
@@ -62,8 +77,15 @@ ON_BEHALF_ROLES = frozenset({"HR Manager", "System Manager"})
 DECISIONS = ("Approve", "Reject")
 REJECTED_COMMENT = "Request rejected"
 _DECIDING = "connect_chain_deciding"
+# frappe.flags: {(doctype, name): previous approver} of requests whose levels `_refresh_levels` changed in
+# the save under way (finish_reroute completes the move after it).
+_REROUTED = "connect_chain_rerouted"
 # The chain's own fields: only the chain writes them (validate).
-CHAIN_OWN_FIELDS = (LEVEL_FIELD, TRAIL_FIELD, CURRENT_APPROVER_FIELD, CLR_REJECTED_FIELD)
+CHAIN_OWN_FIELDS = (LEVEL_FIELD, TRAIL_FIELD, CURRENT_APPROVER_FIELD, CLR_REJECTED_FIELD, LEVELS_FIELD)
+REROUTED_LEVELS_COMMENT = "Re-routed: the approval levels of this request changed with its lines"
+EXCEPTION_BUTTON_MESSAGE = (
+	"Use the Approve button to approve this claim: approving it approves its policy exceptions."
+)
 
 
 # --- who decides
@@ -94,6 +116,56 @@ def levels(employee: str | None) -> list[tuple[str, str]]:
 			label = f"{existing[1]} / {label}"
 		result.append([user, label])
 	return [(user, label) for user, label in result]
+
+
+def has_stored_levels(doctype: str | None) -> bool:
+	"""The doctype can carry its own level list (the field exists on this site)."""
+	return doctype in APPROVER_FIELDS and frappe.get_meta(doctype).has_field(LEVELS_FIELD)
+
+
+def parse_levels(value) -> list[tuple[str, str]] | None:
+	"""A stored level list as [(user, label)]; None when there is none (or it cannot be read)."""
+	if not value:
+		return None
+	try:
+		rows = json.loads(value) if isinstance(value, str) else value
+	except ValueError:
+		return None
+	if not isinstance(rows, list):
+		return None
+	result = [
+		(str(r[0]), str(r[1] or "")) for r in rows if isinstance(r, list | tuple) and len(r) == 2 and r[0]
+	]
+	return result or None
+
+
+def dump_levels(chain) -> str | None:
+	return json.dumps([[user, label] for user, label in chain]) if chain else None
+
+
+def stored_levels(doc, doctype: str | None = None) -> list[tuple[str, str]] | None:
+	"""The request's own level list AS STORED (as level_of reads the level): for an existing Document from
+	its before-save copy or the database, never the incoming value; a new Document's is what `start` set;
+	a row (frappe._dict) carries it or is read from the database. None when it has none."""
+	doctype = doctype or doc.get("doctype")
+	if not has_stored_levels(doctype):
+		return None
+	if isinstance(doc, Document) and not doc.is_new() and doc.name:
+		before = doc.get_doc_before_save()
+		if before is not None:
+			return parse_levels(before.get(LEVELS_FIELD))
+		return parse_levels(frappe.db.get_value(doctype, doc.name, LEVELS_FIELD))
+	if isinstance(doc, Document) or LEVELS_FIELD in doc:
+		return parse_levels(doc.get(LEVELS_FIELD))
+	if not doc.get("name"):
+		return None
+	return parse_levels(frappe.db.get_value(doctype, doc.get("name"), LEVELS_FIELD))
+
+
+def doc_levels(doc, doctype: str | None = None) -> list[tuple[str, str]]:
+	"""[(user, label)] of the request's levels: its stored list (the travel matrix), else the employee's
+	chain (`levels`)."""
+	return stored_levels(doc, doctype) or levels(doc.get("employee"))
 
 
 def approvers_for(employee: str | None) -> list[str]:
@@ -147,13 +219,13 @@ def applicant_user(doc) -> str | None:
 
 def is_current_approver(user: str, doc, doctype: str) -> bool:
 	"""`user` holds the request's current level: named in its approver field, still one of the
-	employee's chain approvers, and not the applicant."""
+	request's approvers (doc_levels), and not the applicant."""
 	current = doc.get(approver_field(doctype))
 	return (
 		bool(user)
 		and user == current
 		and user != applicant_user(doc)
-		and user in approvers_for(doc.get("employee"))
+		and user in [u for u, _label in doc_levels(doc, doctype)]
 	)
 
 
@@ -174,11 +246,27 @@ def can_act(user: str, doc, doctype: str) -> bool:
 
 
 def is_chain_approver(user: str) -> bool:
-	"""`user` holds a level for some Active employee with chain data (the app's Approvals segments).
-	One query; asked once per user within approvers.shared_approver_lookups (bootstrap)."""
+	"""`user` holds a level for some Active employee with chain data, or is the current approver of an
+	open request with its own level list (TR-20) (the app's Approvals segments). One query each; asked
+	once per user within approvers.shared_approver_lookups (bootstrap)."""
 	if not user or user == "Administrator":
 		return False
-	return _shared(("chain", user), lambda: _holds_a_level(user))
+	return _shared(("chain", user), lambda: _holds_a_level(user) or _holds_a_stored_level(user))
+
+
+def _holds_a_stored_level(user: str) -> bool:
+	"""`user` is the current approver of an open Expense Claim routed by its own level list."""
+	if not has_stored_levels("Expense Claim"):
+		return False
+	return bool(
+		frappe.db.sql(
+			f"""select 1 from `tabExpense Claim`
+			where docstatus = 0 and approval_status = 'Draft' and expense_approver = %(user)s
+				and {LEVEL_FIELD} > 0 and ifnull({LEVELS_FIELD}, '') != ''
+			limit 1""",
+			{"user": user},
+		)
+	)
 
 
 def _holds_a_level(user: str) -> bool:
@@ -203,16 +291,142 @@ def _holds_a_level(user: str) -> bool:
 
 def start(doc, method=None):
 	"""doc_events hook (before_validate) on the chain doctypes: a new request of an employee with a
-	chain goes to level 1. Nothing for an employee without one (the ported routing applies)."""
-	if doc.doctype not in APPROVER_FIELDS or not (doc.is_new() or not doc.name):
+	chain goes to level 1. Nothing for an employee without one (the ported routing applies).
+
+	A new Expense Claim with a travel line while the travel policy is on goes to level 1 of its travel
+	levels, stored on it (runs after future.hr.travel.claim.before_validate has priced its lines). An
+	existing request's travel levels follow its lines (`_refresh_levels`)."""
+	if doc.doctype not in APPROVER_FIELDS:
 		return
-	chain = levels(doc.employee)
+	if not (doc.is_new() or not doc.name):
+		_refresh_levels(doc)
+		return
+	travel = _travel_levels(doc)
+	if has_stored_levels(doc.doctype):
+		doc.set(LEVELS_FIELD, dump_levels(travel))  # the server's, never the client's
+	chain = travel or levels(doc.employee)
 	if not chain:
 		doc.set(LEVEL_FIELD, 0)
 		return
 	doc.set(approver_field(doc.doctype), chain[0][0])
 	doc.set(LEVEL_FIELD, 1)
 	doc.set(TRAIL_FIELD, "[]")
+
+
+def _travel_levels(doc) -> list[tuple[str, str]] | None:
+	"""The travel matrix's levels of a travel claim while the policy is on (routing.travel_levels); None
+	for any other request. The levels nobody holds go on doc.flags for routing.note_missing_levels."""
+	if doc.doctype != "Expense Claim" or not has_stored_levels(doc.doctype):
+		return None
+	from future.hr.travel import routing
+
+	if not routing.is_travel_doc(doc):
+		return None
+	missing: list[str] = []
+	result = routing.travel_levels(doc, missing)
+	doc.flags[routing.MISSING_FLAG] = missing
+	return result or None
+
+
+def _refresh_levels(doc) -> None:
+	"""Before an existing request's save: its stored list is the server's (the client's value never
+	counts). While the travel policy is on and the request is open and not in one of the chain's own
+	saves, its travel levels follow its lines (TR-17):
+	- nobody has decided yet: level 1 of the new list; with no travel line left, the employee's chain
+	  (level 1) or the ported routing (level 0), as a new request would go;
+	- after a decision: levels the lines now need are added after the existing ones, never removed or
+	  reordered; the request stays where it is.
+	A changed route is completed after the save (finish_reroute)."""
+	if not has_stored_levels(doc.doctype) or _is_deciding(doc):
+		return
+	before = doc.get_doc_before_save()
+	if before is None:
+		return
+	doc.set(LEVELS_FIELD, before.get(LEVELS_FIELD))
+	if any(frappe.flags.get(flag) for flag in SYSTEM_FLAGS) or not (_is_open(doc) and _is_open(before)):
+		return
+	from future.hr.travel.policy import enabled
+
+	if not enabled():
+		return  # a list stored while it was on is still honoured
+	travel = _travel_levels(doc) or []
+	stored = parse_levels(before.get(LEVELS_FIELD)) or []
+	field = approver_field(doc.doctype)
+	if not _trail_of(before):
+		if travel:
+			new_levels, level, approver = travel, 1, travel[0][0]
+		elif stored:
+			chain = levels(doc.employee)
+			new_levels = None
+			level, approver = (1, chain[0][0]) if chain else (0, _ported_default_approver(doc))
+		else:
+			return
+	else:
+		base = stored or (levels(doc.employee) if cint(before.get(LEVEL_FIELD)) > 0 else [])
+		if not base:
+			return
+		users = {user for user, _label in base}
+		added = [(user, label) for user, label in travel if user not in users]
+		if not added:
+			return
+		new_levels, level, approver = base + added, cint(before.get(LEVEL_FIELD)), before.get(field)
+	_reroute(doc, before, dump_levels(new_levels), level, approver)
+
+
+def _trail_of(doc) -> list:
+	try:
+		trail = json.loads(doc.get(TRAIL_FIELD) or "[]")
+	except ValueError:
+		return []
+	return trail if isinstance(trail, list) else []
+
+
+def _reroute(doc, before, value: str | None, level: int, approver: str | None) -> None:
+	"""Set the request's levels, level and approver in this save. For the rest of the save its
+	before-save copy answers with them already set (as _hrms_sees_no_reroute), so `validate` sees no
+	hand-made route change and HRMS's on_update does not unshare the old approver with the saving
+	user's permissions; finish_reroute does that after the save."""
+	field = approver_field(doc.doctype)
+	routed = {LEVELS_FIELD: value, LEVEL_FIELD: level, field: approver}
+	if all(_same(before.get(f), v) for f, v in routed.items()):
+		return
+	doc.update(routed)
+	copy = frappe.get_doc(before.as_dict())
+	copy.update(routed)
+	doc.get_doc_before_save = lambda: copy
+	rerouted = frappe.flags.get(_REROUTED) or {}
+	rerouted.setdefault((doc.doctype, doc.name), before.get(field))
+	frappe.flags[_REROUTED] = rerouted
+
+
+def _same(a, b) -> bool:
+	if isinstance(a, int) or isinstance(b, int):
+		return cint(a) == cint(b)
+	return (a or None) == (b or None)
+
+
+def finish_reroute(doc, method=None):
+	"""doc_events hook (on_update, Expense Claim): after a save `_refresh_levels` re-routed, the old
+	approver's share goes (with the system's permissions, as on a level move) and the new approver is
+	told as HRMS tells a new approver (HRMS's on_update has shared it with them)."""
+	rerouted = frappe.flags.get(_REROUTED) or {}
+	key = (doc.doctype, doc.name)
+	if key not in rerouted:
+		return
+	old = rerouted.pop(key)
+	doc.__dict__.pop("get_doc_before_save", None)
+	field = approver_field(doc.doctype)
+	new = doc.get(field)
+	if not new or new == old:
+		return
+	if old:
+		frappe.share.remove(
+			doc.doctype, doc.name, old, flags={"ignore_permissions": True, "ignore_share_permission": True}
+		)
+	if field == CURRENT_APPROVER_FIELD:
+		_share(doc, new)
+	doc.add_comment("Info", REROUTED_LEVELS_COMMENT)
+	_notify_new_approver(doc)
 
 
 def after_insert(doc, method=None):
@@ -279,13 +493,36 @@ def validate(doc, method=None):
 		return
 	if decision == "Reject":
 		frappe.throw(_("Use the Reject button to reject this request: a reason is required."))
-	level, chain = level_of(doc), levels(doc.employee)
+	level, chain = level_of(doc), doc_levels(doc)
 	if decision == "Approve" and level < len(chain):
 		frappe.throw(_needs_level_message(level, chain))
+	if decision == "Approve" and _approves_exceptions(doc):
+		frappe.throw(_(EXCEPTION_BUTTON_MESSAGE))
 	user = frappe.session.user
 	if not can_act(user, doc, doc.doctype):
 		frappe.throw(_("Only the current approver can decide this request."), frappe.PermissionError)
 	doc.set(TRAIL_FIELD, _trail_with(doc, level, user, decision, chain))
+
+
+def _approves_exceptions(doc) -> bool:
+	"""The final approval of this request approves policy exceptions (TR-19): a travel claim routed by
+	its own level list, the policy on, with exceptions to approve. Only through `decide`."""
+	if doc.doctype != "Expense Claim" or not stored_levels(doc):
+		return False
+	from future.hr.travel import claim
+	from future.hr.travel.policy import enabled
+
+	return enabled() and bool(claim.exceptions_to_approve(doc))
+
+
+def _final_approval(doc, decision: str):
+	"""decide's final save of a request with its own level list: future.hr.travel.claim.final_approval
+	(the travel claim's exceptions are approved with it, TR-19); nothing for any other."""
+	if decision != "Approve" or doc.doctype != "Expense Claim" or not stored_levels(doc):
+		return nullcontext()
+	from future.hr.travel.claim import final_approval
+
+	return final_approval(doc.doctype, doc.name)
 
 
 def _differs(a, b) -> bool:
@@ -354,7 +591,7 @@ def decide(doc, decision: str, reason: str = "") -> None:
 	if not can_act(user, full, doctype):
 		frappe.throw(_("You are not the approver for this request."), frappe.PermissionError)
 
-	chain = levels(full.employee)
+	chain = doc_levels(full)
 	level = min(max(level_of(full), 1), max(len(chain), 1))
 	trail = _trail_with(full, level, user, decision, chain, reason)
 
@@ -362,7 +599,7 @@ def decide(doc, decision: str, reason: str = "") -> None:
 		_move_to_level(full, level + 1, chain, trail, reason)
 		return
 
-	with _deciding(doctype, name):
+	with _deciding(doctype, name), _final_approval(full, decision):
 		if kind is not None:
 			kind.decide(frappe._dict(name=name), decision.lower(), reason)
 		else:
@@ -549,7 +786,8 @@ def repoint_after_employee_change(doc, method=None):
 def repoint_open_requests(employee: str) -> dict[str, list[str]]:
 	"""Re-point `employee`'s open chain requests to the chain as it is now, by who has decided
 	(`_next_approver`), never by level number; the ported hr_api routing (level 0, the doctype's
-	default approver) when the employee has no chain left. The approver field, share
+	default approver) when the employee has no chain left. A request with its own level list keeps it
+	(TR-17: never overwritten) and is re-pointed within it. The approver field, share
 	and the new approver's notification as on a level move. Each request is isolated (savepoint): one
 	that cannot be saved is logged and reported in "failed", the others still move."""
 	result = {"moved": [], "failed": []}
@@ -561,7 +799,8 @@ def repoint_open_requests(employee: str) -> dict[str, list[str]]:
 		for name in names:
 			frappe.db.savepoint(REPOINT_SAVEPOINT)
 			try:
-				moved = _repoint(frappe.get_doc(doctype, name), chain)
+				doc = frappe.get_doc(doctype, name)
+				moved = _repoint(doc, stored_levels(doc) or chain)
 			except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
 				raise
 			except Exception:
@@ -577,9 +816,9 @@ def repoint_open_requests(employee: str) -> dict[str, list[str]]:
 					result["moved"].append(name)
 	if result["failed"]:
 		frappe.msgprint(
-			_("These requests could not be moved to the employee's current approvers: {0}. See the Error Log.").format(
-				", ".join(result["failed"])
-			),
+			_(
+				"These requests could not be moved to the employee's current approvers: {0}. See the Error Log."
+			).format(", ".join(result["failed"])),
 			indicator="orange",
 		)
 	return result
@@ -681,7 +920,7 @@ def decide_from_desk(
 
 def desk_state(doc) -> dict:
 	"""What the desk form shows: {level, levels, label, approver, can_act, open}."""
-	chain = levels(doc.employee)
+	chain = doc_levels(doc)
 	level = level_of(doc)
 	user = frappe.session.user
 	is_open = _is_open(doc)

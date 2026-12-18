@@ -19,6 +19,7 @@ from PIL import Image
 from future.hr.travel import claim, defaults, engine, policy
 from future.hr.travel.policy import CLAIM_TYPES, MIDDLE
 from future.mobile.api.v1 import approvals, expense
+from future.mobile.connect import chain
 from future.mobile.tests.seed import (
 	ABBR,
 	COMPANY,
@@ -317,16 +318,29 @@ class TestTravelClaim(IntegrationTestCase):
 		self.assertEqual(doc.get_onload().get("travel_policy_enabled"), True)
 
 	def test_approve_keeps_policy_sanction(self):
+		"""Approving never overwrites a travel line's sanction with the claimed amount; the approval that
+		completes the travel levels (Task 4, TR-19) approves the exception, so it is sanctioned as claimed."""
+		frappe.db.set_single_value(SETTINGS, "travel_management_user", MANAGER_USER)
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
 		doc = self.desk_claim(
 			hotel(custom_exception_reason="Client site"), {"expense_type": "Food", "amount": 40}
 		)
+		levels = chain.doc_levels(frappe.get_doc("Expense Claim", doc.name))
+		self.assertEqual(levels[-2:], [(HR_HEAD, "HR Head"), (MANAGER_USER, "Management")])
+		for user, _label in levels[:-1]:
+			frappe.set_user(user)
+			approvals.act("expense", doc.name, "approve")
+			frappe.set_user("Administrator")
+			doc.reload()
+			self.assertEqual((doc.docstatus, doc.approval_status), (0, "Draft"))
+			self.assertEqual(doc.expenses[0].sanctioned_amount, 3500)
 		frappe.set_user(MANAGER_USER)
 		approvals.act("expense", doc.name, "approve")
 		frappe.set_user("Administrator")
 		doc.reload()
 		self.assertEqual((doc.docstatus, doc.approval_status), (1, "Approved"))
-		self.assertEqual([r.sanctioned_amount for r in doc.expenses], [3500, 40])
-		self.assertEqual(doc.total_sanctioned_amount, 3540)
+		self.assertEqual([r.sanctioned_amount for r in doc.expenses], [5000, 40])
+		self.assertEqual(doc.total_sanctioned_amount, 5040)
 
 		# An approved exception with the amount HR Head set (below the claimed one) stays too.
 		legacy = self.app_claim([{"expense_type": HOTEL, "expense_date": nowdate(), "amount": "5000"}])
@@ -334,9 +348,10 @@ class TestTravelClaim(IntegrationTestCase):
 		self.save_as(legacy, HR_HEAD)
 		legacy.expenses[0].sanctioned_amount = 4200
 		self.save_as(legacy, HR_HEAD)
-		frappe.set_user(MANAGER_USER)
-		approvals.act("expense", legacy.name, "approve")
-		frappe.set_user("Administrator")
+		for user, _label in chain.doc_levels(frappe.get_doc("Expense Claim", legacy.name)):
+			frappe.set_user(user)
+			approvals.act("expense", legacy.name, "approve")
+			frappe.set_user("Administrator")
 		legacy.reload()
 		self.assertEqual((legacy.docstatus, legacy.expenses[0].sanctioned_amount), (1, 4200))
 
@@ -518,9 +533,9 @@ class TestTravelClaim(IntegrationTestCase):
 
 	def test_server_fields_cannot_be_forged(self):
 		doc = self.desk_claim(hotel(custom_exception_reason="Client site"))
-		doc.approval_status = "Approved"
-		doc.save()  # fixture: decided in the Desk, not yet submitted
-		frappe.set_user(MANAGER_USER)  # the claim's expense approver
+		# fixture: decided in the Desk, not yet submitted
+		frappe.db.set_value("Expense Claim", doc.name, "approval_status", "Approved")
+		frappe.set_user(doc.expense_approver)  # the claim's expense approver (travel levels, Task 4)
 		forged = frappe.get_doc("Expense Claim", doc.name)
 		row = forged.expenses[0]
 		row.custom_policy_amount = 5000
@@ -802,9 +817,13 @@ class TestTravelClaim(IntegrationTestCase):
 	# -- decided claims ----------------------------------------------------------------------------
 
 	def test_decided_claim_travel_approvers_may_change_sanction(self):
+		# the Department Head holds the claim's current level (Task 4), so the HR Head is not its approver
+		department = frappe.db.get_value("Employee", self.employee, "department")
+		frappe.db.set_value("Department", department, "custom_hod", self.seed["hr_employee"])
 		doc = self.desk_claim(hotel(custom_exception_reason="Client site"))
-		doc.approval_status = "Approved"
-		doc.save()  # Administrator decides in the Desk (draft, not yet submitted)
+		self.assertEqual(doc.expense_approver, HR_USER)
+		# fixture: decided in the Desk (draft, not yet submitted)
+		frappe.db.set_value("Expense Claim", doc.name, "approval_status", "Approved")
 
 		def change(user):
 			current = frappe.get_doc("Expense Claim", doc.name)
