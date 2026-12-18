@@ -25,6 +25,9 @@
   "require_regularisation_reason",
   "comp_off_valid_days",
   "joiner_cutoff_day",
+  "section_leave_policy",
+  "permanent_rule",
+  "permanent_employment_types",
   "section_2",
   "policy_gate",
   "post_moderation",
@@ -171,6 +174,27 @@
    "label": "New Joiner Cutoff Day",
    "default": "15",
    "description": "Employees joining after this day of the month get no Casual/Sick Leave for that month. 0 = always allocate."
+  },
+  {
+   "fieldname": "section_leave_policy",
+   "fieldtype": "Section Break",
+   "label": "Leave policy"
+  },
+  {
+   "default": "Confirmation Date",
+   "description": "Who counts as permanent for leave types marked Permanent Only: employees whose Confirmation Date is set and on or before the leave, or employees of the employment types listed below.",
+   "fieldname": "permanent_rule",
+   "fieldtype": "Select",
+   "label": "Permanent Employee Rule",
+   "options": "Confirmation Date\nEmployment Type"
+  },
+  {
+   "default": "Permanent",
+   "depends_on": "eval:doc.permanent_rule=='Employment Type'",
+   "description": "One employment type per line (or comma separated).",
+   "fieldname": "permanent_employment_types",
+   "fieldtype": "Small Text",
+   "label": "Permanent Employment Types"
   },
   {
    "fieldname": "section_2",
@@ -343,7 +367,7 @@
    "description": "Newest Future ESS version released. Leave blank for none."
   }
  ],
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "permissions": [
