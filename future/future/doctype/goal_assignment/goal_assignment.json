@@ -155,7 +155,7 @@
    "fieldname": "unit",
    "fieldtype": "Select",
    "label": "Unit",
-   "options": "Number\nAmount (\u20b9)\nPercent",
+   "options": "Number\nAmount (₹)\nPercent",
    "default": "Number",
    "reqd": 1
   },

@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-18 12:00:00.000000",
+ "modified": "2026-12-18 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",
@@ -74,7 +74,7 @@
    "label": "Employee ID"
   },
   {
-   "description": "New employees get an ID from their Group: the prefix and a running number with this many digits (Staff \u2192 FTR00376). The number continues after the highest existing ID with that prefix.",
+   "description": "New employees get an ID from their Group: the prefix and a running number with this many digits (Staff → FTR00376). The number continues after the highest existing ID with that prefix.",
    "fieldname": "employee_id_series",
    "fieldtype": "Table",
    "label": "Employee ID by Group",
@@ -587,7 +587,7 @@
   {
    "fieldname": "travel_designation_grades",
    "fieldtype": "Table",
-   "label": "Designation \u2192 Grade",
+   "label": "Designation → Grade",
    "options": "Travel Designation Grade",
    "description": "With the travel policy on, an employee saved without a grade gets the grade of their designation."
   },
