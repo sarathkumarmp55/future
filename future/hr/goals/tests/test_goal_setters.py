@@ -142,6 +142,26 @@ class TestGoalSetters(PerformanceTestCase):
 		frappe.db.set_value("Goal", {"employee": self.emp}, "status", "Archived")
 		self.assertEqual(policy.weight_total(self.emp, today()), 0)
 
+	def test_custom_setter_roles_exclude_management(self):
+		self.set_settings(goal_setter_roles="HR Manager")
+		self.assertFalse(policy.can_create(self.mgmt_user, "Individual", self.hod_emp))
+		self.assertTrue(policy.unrestricted(self.mgmt_user))  # still reads everything
+		frappe.set_user(self.mgmt_user)
+		try:
+			self.assertFalse(api.scopes()["can_assign"])
+		finally:
+			frappe.set_user("Administrator")
+		# and cannot manage an assignment they did not create
+		doc = self._assign(self.hr_user, "Individual", employee=self.emp)
+		self.assertFalse(policy.can_manage(self.mgmt_user, doc))
+
+	def test_blank_setter_roles_fall_back(self):
+		self.set_settings(goal_setter_roles="")
+		self.assertTrue(policy.is_setter(self.mgmt_user))
+		self.assertTrue(policy.is_setter(self.both_user))
+		self.assertFalse(policy.is_setter(self.rm_user))
+		self.assertTrue(policy.can_create(self.mgmt_user, "Individual", self.hod_emp))
+
 	def test_scopes_reflects_rules(self):
 		frappe.set_user(self.mgmt_user)
 		try:

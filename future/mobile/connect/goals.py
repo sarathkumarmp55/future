@@ -198,8 +198,17 @@ def scopes() -> dict:
 	elif policy.is_setter(user):
 		# management-only: HODs, and a Team of HOD reportees
 		unrestricted, departments = False, []
-		names = set(frappe.get_all("Employee", {"status": policy.ACTIVE}, pluck="name"))
-		names = {e for e in names if policy.is_hod(e)} - set(own)
+		hods = policy.hod_employees()
+		names = (
+			set(
+				frappe.get_all(
+					"Employee", {"status": policy.ACTIVE, "name": ("in", sorted(hods))}, pluck="name"
+				)
+			)
+			- set(own)
+			if hods
+			else set()
+		)
 		allowed = [s for s in ("Individual", "Team") if s == "Individual" or policy.hod_reportees(user)]
 	elif cint(policy.base.settings().goal_rm_hod_assign):
 		unrestricted = False

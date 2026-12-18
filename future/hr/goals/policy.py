@@ -2,11 +2,16 @@
 
 Same scope rule as the appraisal (future.hr.performance): RM = Employee.reports_to; HOD =
 Department.custom_hod over the department subtree; HR (HR Manager / HR User), System Managers and the
-management role named in Future HR Settings act for everyone.
+management role named in Future HR Settings read and act on everyone's goals (unrestricted()).
+
+Who may ASSIGN is decided by goal_setter_roles alone (is_setter): a management user whose role is
+not listed there cannot assign, yet keeps the read / visibility rights above. can_manage follows the
+same rule: the creator, or whoever may create that assignment, never merely unrestricted().
 """
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Coalesce, Sum
 from frappe.utils import cint, flt
 
 from future.hr.goals import scoring
@@ -98,12 +103,18 @@ def hods_only(user: str) -> bool:
 	return bool(cint(base.settings().goal_management_hods_only)) and management_only(user)
 
 
+def hod_employees() -> set[str]:
+	"""Every employee who is custom_hod of a Department, in one query."""
+	return set(frappe.get_all("Department", filters={"custom_hod": ("is", "set")}, pluck="custom_hod"))
+
+
 def is_hod(employee: str) -> bool:
-	return bool(frappe.db.exists("Department", {"custom_hod": employee}))
+	return employee in hod_employees()
 
 
 def hod_reportees(user: str) -> list[str]:
-	return [e for e in reportees(user) if is_hod(e)]
+	hods = hod_employees()
+	return [e for e in reportees(user) if e in hods]
 
 
 def can_create(user: str, scope: str, value: str | None) -> bool:
@@ -143,23 +154,33 @@ def _can_create_as_rm_hod(user: str, scope: str, value: str | None) -> bool:
 	return bool(value) and bool(hod_departments(user))
 
 
+def weight_totals(employees: list[str], start, exclude_assignment: str | None = None) -> dict[str, float]:
+	"""Per employee, the weights of their goals (not Archived) in the quarter that holds `start`,
+	in one query."""
+	if not employees:
+		return {}
+	first, last = scoring.quarter_bounds(frappe.utils.getdate(start))
+	goal = frappe.qb.DocType("Goal")
+	query = (
+		frappe.qb.from_(goal)
+		.select(goal.employee, Sum(Coalesce(goal.custom_weight, 0)).as_("total"))
+		.where(goal.employee.isin(list(employees)))
+		.where(goal.status != "Archived")
+		.where(goal.start_date <= last)
+		.where(goal.end_date.isnull() | (goal.end_date >= first))
+		.groupby(goal.employee)
+	)
+	if exclude_assignment:
+		query = query.where(goal.custom_assignment.isnull() | (goal.custom_assignment != exclude_assignment))
+	totals = {e: 0.0 for e in employees}
+	for row in query.run(as_dict=True):
+		totals[row.employee] = flt(row.total)
+	return totals
+
+
 def weight_total(employee: str, start, end=None, exclude_assignment: str | None = None) -> float:
 	"""The weights of the employee's goals (not Archived) in the quarter that holds `start`."""
-	first, last = scoring.quarter_bounds(frappe.utils.getdate(start))
-	filters = {"employee": employee, "status": ("!=", "Archived"), "start_date": ("<=", last)}
-	rows = frappe.get_all(
-		"Goal",
-		filters=filters,
-		fields=["custom_weight", "end_date", "custom_assignment"],
-	)
-	total = 0.0
-	for row in rows:
-		if exclude_assignment and row.custom_assignment == exclude_assignment:
-			continue
-		if row.end_date and frappe.utils.getdate(row.end_date) < first:
-			continue
-		total += flt(row.custom_weight)
-	return total
+	return weight_totals([employee], start, exclude_assignment)[employee]
 
 
 def check_weight(doc) -> None:
@@ -167,9 +188,10 @@ def check_weight(doc) -> None:
 	weight = flt(doc.get("weight"))
 	if weight <= 0 or not doc.get("start_date"):
 		return
+	staff = members(doc)
 	over = []
-	for employee in members(doc):
-		total = weight_total(employee, doc.start_date, exclude_assignment=doc.name) + weight
+	for employee, existing in weight_totals(staff, doc.start_date, doc.name).items():
+		total = existing + weight
 		if total > 100:
 			name = frappe.db.get_value("Employee", employee, "employee_name") or employee
 			over.append(
@@ -186,13 +208,9 @@ def check_weight(doc) -> None:
 
 
 def can_manage(user: str, assignment) -> bool:
-	"""May act on an existing assignment (re-apply, add new members): its creator, HR / management, or
-	anyone who may create the same assignment."""
-	return (
-		assignment.created_by_user == user
-		or unrestricted(user)
-		or can_create(user, assignment.scope, scope_value(assignment))
-	)
+	"""May act on an existing assignment (re-apply, add new members): its creator, or anyone who may
+	create the same assignment (HR, System Managers and goal setters, within their limits)."""
+	return assignment.created_by_user == user or can_create(user, assignment.scope, scope_value(assignment))
 
 
 def can_update(user: str, employee: str) -> bool:
