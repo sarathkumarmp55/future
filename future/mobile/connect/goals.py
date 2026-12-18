@@ -33,6 +33,7 @@ ASSIGN_FIELDS = (
 	"unit",
 	"measurement",
 	"source",
+	"weight",
 )
 GOAL_FIELDS = (
 	"name",
@@ -190,20 +191,27 @@ def scopes() -> dict:
 	designations, and the units and sources."""
 	require_enabled(FEATURE)
 	user = frappe.session.user
-	unrestricted = policy.unrestricted(user)
-	departments = _all_departments() if unrestricted else policy.hod_departments(user)
-	reportees = policy.reportees(user)
-	allowed = []
-	if unrestricted or reportees or departments:
-		allowed.append("Individual")
-	if unrestricted or reportees:
-		allowed.append("Team")
-	if departments:
-		allowed += ["Department", "Designation"]
 	own = policy.own_employees(user)
-	if unrestricted:
-		names = None  # every active employee
-	else:
+	if policy.is_setter(user) and not policy.hods_only(user):
+		unrestricted, departments, names = True, _all_departments(), None
+		allowed = list(policy.SCOPES)
+	elif policy.is_setter(user):
+		# management-only: HODs, and a Team of HOD reportees
+		unrestricted, departments = False, []
+		names = set(frappe.get_all("Employee", {"status": policy.ACTIVE}, pluck="name"))
+		names = {e for e in names if policy.is_hod(e)} - set(own)
+		allowed = [s for s in ("Individual", "Team") if s == "Individual" or policy.hod_reportees(user)]
+	elif cint(policy.base.settings().goal_rm_hod_assign):
+		unrestricted = False
+		departments = policy.hod_departments(user)
+		reportees = policy.reportees(user)
+		allowed = []
+		if reportees or departments:
+			allowed.append("Individual")
+		if reportees:
+			allowed.append("Team")
+		if departments:
+			allowed += ["Department", "Designation"]
 		names = set(reportees)
 		if departments:
 			names.update(
@@ -212,6 +220,8 @@ def scopes() -> dict:
 				)
 			)
 		names -= set(own)
+	else:
+		unrestricted, departments, names, allowed = False, [], set(), []
 	employees = []
 	if names is None or names:
 		filters = {"status": policy.ACTIVE, "name": ("not in", own or [""])}
@@ -231,6 +241,7 @@ def scopes() -> dict:
 		"designations": _designations(unrestricted, departments),
 		"units": list(UNITS),
 		"sources": list(SOURCES),
+		"weight_rule": policy.base.settings().goal_weight_rule,
 	}
 
 

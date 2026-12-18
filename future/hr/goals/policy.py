@@ -6,7 +6,10 @@ management role named in Future HR Settings act for everyone.
 """
 
 import frappe
+from frappe import _
+from frappe.utils import cint, flt
 
+from future.hr.goals import scoring
 from future.hr.performance import policy as base
 from future.hr.performance.permissions import _hod_departments, _own
 
@@ -64,13 +67,64 @@ def scope_value(doc) -> str | None:
 	return doc.get(field[doc.get("scope")]) if doc.get("scope") in field else None
 
 
+def setter_roles() -> set[str]:
+	"""The roles named in Future HR Settings as goal setters (HR Manager and the management role when
+	none are named)."""
+	conf = base.settings()
+	named = {r.strip() for r in (conf.goal_setter_roles or "").splitlines() if r.strip()}
+	if named:
+		return named
+	return {"HR Manager"} | (
+		{conf.performance_management_role} if conf.performance_management_role else set()
+	)
+
+
+def _top(user: str) -> bool:
+	return base.is_hr(user) or "System Manager" in frappe.get_roles(user)
+
+
+def is_setter(user: str) -> bool:
+	"""May set goals as a role: HR, a System Manager or a role in goal_setter_roles."""
+	return _top(user) or bool(setter_roles() & set(frappe.get_roles(user)))
+
+
+def management_only(user: str) -> bool:
+	"""Has the management role but is neither HR nor a System Manager."""
+	return base.is_management(user) and not _top(user)
+
+
+def hods_only(user: str) -> bool:
+	"""Management-only setters reach HODs only (while the setting is on)."""
+	return bool(cint(base.settings().goal_management_hods_only)) and management_only(user)
+
+
+def is_hod(employee: str) -> bool:
+	return bool(frappe.db.exists("Department", {"custom_hod": employee}))
+
+
+def hod_reportees(user: str) -> list[str]:
+	return [e for e in reportees(user) if is_hod(e)]
+
+
 def can_create(user: str, scope: str, value: str | None) -> bool:
-	"""HOD: their department (and below), its employees, or a designation within it; RM: Team (their
-	direct reportees) or one of their reportees; HR and management: anyone."""
+	"""HR, System Managers and the setter roles: anyone, except that a management-only setter reaches
+	HODs only (an HOD, or a Team with an HOD among their reportees). Others: nothing, unless
+	goal_rm_hod_assign is on, which brings back the RM / HOD rules: HOD: their department (and
+	below), its employees, or a designation within it; RM: Team or one of their reportees."""
 	if scope not in SCOPES:
 		return False
-	if unrestricted(user):
-		return True
+	if is_setter(user):
+		if not hods_only(user):
+			return True
+		if scope == "Individual":
+			return bool(value) and is_hod(value)
+		return scope == "Team" and bool(hod_reportees(user))
+	if not cint(base.settings().goal_rm_hod_assign):
+		return False
+	return _can_create_as_rm_hod(user, scope, value)
+
+
+def _can_create_as_rm_hod(user: str, scope: str, value: str | None) -> bool:
 	own = _own(user)
 	if not own:
 		return False
@@ -87,6 +141,48 @@ def can_create(user: str, scope: str, value: str | None) -> bool:
 		return bool(value) and value in hod_departments(user)
 	# Designation: within the departments the user heads (members() keeps it there)
 	return bool(value) and bool(hod_departments(user))
+
+
+def weight_total(employee: str, start, end=None, exclude_assignment: str | None = None) -> float:
+	"""The weights of the employee's goals (not Archived) in the quarter that holds `start`."""
+	first, last = scoring.quarter_bounds(frappe.utils.getdate(start))
+	filters = {"employee": employee, "status": ("!=", "Archived"), "start_date": ("<=", last)}
+	rows = frappe.get_all(
+		"Goal",
+		filters=filters,
+		fields=["custom_weight", "end_date", "custom_assignment"],
+	)
+	total = 0.0
+	for row in rows:
+		if exclude_assignment and row.custom_assignment == exclude_assignment:
+			continue
+		if row.end_date and frappe.utils.getdate(row.end_date) < first:
+			continue
+		total += flt(row.custom_weight)
+	return total
+
+
+def check_weight(doc) -> None:
+	"""A goal weight that takes an employee's quarter past 100%: Warn shows a message, Block refuses."""
+	weight = flt(doc.get("weight"))
+	if weight <= 0 or not doc.get("start_date"):
+		return
+	over = []
+	for employee in members(doc):
+		total = weight_total(employee, doc.start_date, exclude_assignment=doc.name) + weight
+		if total > 100:
+			name = frappe.db.get_value("Employee", employee, "employee_name") or employee
+			over.append(
+				_("{0}: the goal weights for this quarter would be {1}% (more than 100%).").format(
+					name, f"{total:g}"
+				)
+			)
+	if not over:
+		return
+	message = "<br>".join(over)
+	if base.settings().goal_weight_rule == "Block":
+		frappe.throw(message, title=_("Goal weights"))
+	frappe.msgprint(message, title=_("Goal weights"), indicator="orange")
 
 
 def can_manage(user: str, assignment) -> bool:
@@ -127,7 +223,7 @@ def members(doc) -> list[str]:
 	if doc.scope == "Individual":
 		return frappe.get_all("Employee", filters={**active, "name": doc.employee or ""}, pluck="name")
 	if doc.scope == "Team":
-		names = reportees(user) if user else []
+		names = (hod_reportees(user) if hods_only(user) else reportees(user)) if user else []
 	elif doc.scope == "Department":
 		bounds = frappe.db.get_value("Department", doc.department, ["lft", "rgt"], as_dict=True)
 		if not bounds:

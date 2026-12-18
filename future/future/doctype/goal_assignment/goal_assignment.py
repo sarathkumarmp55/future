@@ -39,6 +39,7 @@ class GoalAssignment(Document):
 			frappe.throw(
 				_("You cannot assign goals to this {0}.").format(_(self.scope)), frappe.PermissionError
 			)
+		policy.check_weight(self)
 
 	def on_update(self):
 		flow.on_assignment_update(self)

@@ -11,7 +11,7 @@ class TestConnectGoals(PerformanceTestCase):
 	def setUp(self):
 		super().setUp()
 		self._org()
-		self.set_settings(goals_enabled=1)
+		self.set_settings(goals_enabled=1, goal_rm_hod_assign=1, goal_management_hods_only=0)
 		# a second member of the HOD's department (not the RM's reportee)
 		self.emp2_user = self._user("Second")
 		self.emp2 = self._emp("Second", self.emp2_user, department=self.parent_dept)
