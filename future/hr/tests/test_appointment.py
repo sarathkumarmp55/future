@@ -194,7 +194,7 @@ class TestAppointmentLetter(IntegrationTestCase):
 		from pypdf import PdfReader
 
 		pages = PdfReader(BytesIO(pdf)).pages
-		self.assertGreaterEqual(len(pages), 9)
+		self.assertGreaterEqual(len(pages), 6)
 		fonts = set()
 		for page in pages:
 			resources = page["/Resources"]
@@ -207,6 +207,7 @@ class TestAppointmentLetter(IntegrationTestCase):
 		for weight, name in (("normal", "Regular"), ("bold", "Bold")):
 			asset = frappe.utils.get_url(f"/assets/future/fonts/Caladea-{name}.ttf")
 			self.assertIn(f'src: url("{asset}") format("truetype"), url("data:font/truetype;charset=utf-8;base64,', html)
+		self.assertEqual(html.count("page-break-before: always"), 1)  # Annexure A only
 		self.assertIn("@media print { .print-format { margin: 0 !important; padding: 0 !important;", html)
 		self.assertEqual(html.count('url("data:font/truetype;charset=utf-8;base64,'), 2)
 		self.assertIn(

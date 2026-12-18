@@ -37,7 +37,8 @@
 	.apl ol.alpha > li:before { content: counter(n, lower-alpha) ")"; }
 	.apl ol.roman > li:before { content: counter(n, lower-roman) ")"; }
 	.apl ol.n ul { margin-top: 2pt; list-style-type: disc; }
-	.apl .page { page-break-before: always; }
+	.apl .annex { page-break-before: always; }
+	.apl table.notice, .apl .sign, .apl .accept { page-break-inside: avoid; }
 	.apl table.notice { border-collapse: collapse; margin: 4pt 0 10pt 7.5mm; }
 	.apl table.notice td, .apl table.notice th { border: 1px solid #000; padding: 2pt 8pt; text-align: left; font-size: 11pt; }
 	.apl table.notice th { font-weight: bold; color: #000; background: transparent; }
@@ -84,7 +85,7 @@
 <p class="j">You are appointed as {{ c.designation }} in the {{ c.department }} and shall report to {{ c.reports_to }} or any other person designated by the Company from time to time.</p>
 <p class="j">You shall faithfully, diligently, and efficiently discharge your duties and responsibilities. The Company reserves the right to modify your designation, reporting structure, responsibilities, or department based on business requirements.</p>
 
-<h4 class="page">2. PLACE OF WORK AND TRANSFER</h4>
+<h4>2. PLACE OF WORK AND TRANSFER</h4>
 <p>Your initial place of posting shall be {{ c.place }}.</p>
 <p class="j">The Company reserves the right to transfer you to any office, branch, establishment, client location, project site, or any other location within Kerala or elsewhere in India based on business requirements.</p>
 
@@ -113,7 +114,7 @@
 	<li>You may be required to work additional hours as reasonably required by business exigencies.</li>
 </ul>
 
-<h4 class="page">6. LEAVE AND HOLIDAYS</h4>
+<h4>6. LEAVE AND HOLIDAYS</h4>
 <ol class="n decimal">
 	<li>Leave and holidays shall be governed by:
 		<ul>
@@ -155,7 +156,7 @@
 <p class="j">Employee shall be entitled to reimbursement of approved business-related expenses incurred in the course of employment, subject to submission of supporting documents and in accordance with the Company's Travel and Expense Reimbursement Policy.</p>
 <p class="j">Your compensation &amp; benefit details are strictly confidential, and we expect that you maintain the confidentiality of the same.</p>
 
-<h4 class="page">8. CODE OF CONDUCT</h4>
+<h4>8. CODE OF CONDUCT</h4>
 <p class="j">You Shall:</p>
 <ul>
 	<li>Maintain the highest standards of honesty, integrity, and professionalism in all business dealings.</li>
@@ -185,7 +186,7 @@
 </ul>
 <p class="j">Any violation of this Policy shall be treated as gross misconduct and may result in disciplinary action, including termination of employment, recovery of losses, and legal proceedings, wherever applicable.</p>
 
-<h4 class="page">10. CONFIDENTIALITY, NON-DISCLOSURE AND INTELLECTUAL PROPERTY</h4>
+<h4>10. CONFIDENTIALITY, NON-DISCLOSURE AND INTELLECTUAL PROPERTY</h4>
 <p class="j">Employees shall maintain strict confidentiality of all Confidential Information obtained during the course of their employment and shall protect such information from unauthorized access, use, disclosure, or distribution.</p>
 <p class="j">Employees shall not:</p>
 <ul>
@@ -215,7 +216,7 @@
 </ul>
 <p class="j">Any false declaration, misrepresentation, or concealment of information may result in withdrawal of the offer or termination of employment.</p>
 
-<h4 class="page">12. DISCIPLINARY ACTION, SUSPENSION AND SHOW-CAUSE NOTICE</h4>
+<h4>12. DISCIPLINARY ACTION, SUSPENSION AND SHOW-CAUSE NOTICE</h4>
 <ul>
 	<li>The Company may issue a show-cause notice seeking an explanation for any alleged misconduct, negligence, breach of duty, or violation of Company policies.</li>
 	<li>The Company may place an employee under suspension pending investigation or disciplinary proceedings, where deemed necessary.</li>
@@ -268,7 +269,7 @@
 	<li>Employment shall automatically cease upon the employee attaining the retirement or superannuation age prescribed by the Company from time to time, unless otherwise extended in writing by the Company.</li>
 </ul>
 
-<h4 class="page">15. NON-SOLICITATION</h4>
+<h4>15. NON-SOLICITATION</h4>
 <p class="j">During the course of employment and for a period of Twelve (12) months following the cessation of employment, employees shall not, without the prior written consent of the Company:</p>
 <ul>
 	<li>Solicit, recruit, hire, or attempt to hire any employee, consultant, or contractor of the Company.</li>
@@ -291,7 +292,7 @@
 <h4>17. INDEMNITY</h4>
 <p class="j">The employee shall indemnify and keep indemnified the Company against any loss, damage, liability, claim, cost, or expense arising from breach of this Appointment Letter, failure to serve the required notice period, non-completion of handover or exit formalities, non-return of Company property, breach of confidentiality, misconduct, negligence, or violation of Company policies.</p>
 
-<h4 class="page">18. ARBITRATION</h4>
+<h4>18. ARBITRATION</h4>
 <p class="j">Any dispute arising out of or in connection with this employment or its termination shall be referred to arbitration in accordance with the Arbitration and Conciliation Act, 1996.</p>
 <ul>
 	<li>The arbitration shall be conducted by a sole arbitrator appointed by the Company or mutually agreed upon by the parties.</li>
@@ -316,7 +317,7 @@
 </ul>
 <p class="j">Any misrepresentation may result in disciplinary action, including termination.</p>
 
-<p class="page">We are pleased to welcome you and look forward to a long, successful, and mutually rewarding association with the Company. This Employment Agreement, together with the Company's policies, procedures, rules, and amendments issued from time to time, shall govern your employment with the Company.</p>
+<p class="j">We are pleased to welcome you and look forward to a long, successful, and mutually rewarding association with the Company. This Employment Agreement, together with the Company's policies, procedures, rules, and amendments issued from time to time, shall govern your employment with the Company.</p>
 <p class="j">Kindly confirm your acceptance of the terms and conditions contained herein by signing and returning the copy of this Employment Agreement.</p>
 <p class="j" style="margin-top: 16pt;">Your Sincerely,</p>
 <div class="sign">
@@ -325,15 +326,17 @@
 	<p class="name">{{ c.signatory_name }}<br>{{ c.signatory_title }}</p>
 </div>
 
+<div class="accept">
 <h4 style="margin-top: 28pt;">ACCEPTANCE &amp; DECLARATION</h4>
 <p>I have read and understood the terms and conditions of this Employment Agreement and its Annexures and hereby accept the same unconditionally. I further agree to comply with all Company policies, procedures, rules, and guidelines as may be amended from time to time during my employment with the Company.</p>
 <p style="margin-top: 16pt;">Employee Signature: _______________________________________</p>
 <p>Employee Name: ___________________________________________</p>
 <p>Date: ____________________</p>
 <p>Place: _________________________________</p>
+</div>
 
 {%- if c.annexure %}
-<h4 id="annexure-a" class="page" style="text-align: center;">Annexure A – Job Description &amp; Responsibilities</h4>
+<h4 id="annexure-a" class="annex" style="text-align: center;">Annexure A – Job Description &amp; Responsibilities</h4>
 <p class="j">{{ c.annexure }}</p>
 {%- endif %}
 </div>
