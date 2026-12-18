@@ -22,6 +22,7 @@
   "dot_max_per_month",
   "dot_allowed_gender",
   "regularisation_max_per_month",
+  "regularisation_max_age_days",
   "require_regularisation_reason",
   "comp_off_valid_days",
   "joiner_cutoff_day",
@@ -162,6 +163,13 @@
    "fieldtype": "Int",
    "label": "Regularisation Limit per Month",
    "default": "5"
+  },
+  {
+   "fieldname": "regularisation_max_age_days",
+   "fieldtype": "Int",
+   "label": "Regularisation Window (Working Days)",
+   "default": "0",
+   "description": "A regularisation must be requested within this many working days of the date (holidays and week offs not counted). 0 = no limit. HR recording a request for someone else is exempt."
   },
   {
    "fieldname": "require_regularisation_reason",

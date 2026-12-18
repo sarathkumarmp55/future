@@ -45,7 +45,7 @@ ROLES = {
 SETTINGS_DEFAULTS = {
 	"el_max_days": (0, (7,)),  # ruling LP-5: 0 = no maximum per application
 	"comp_off_valid_days": (90, (0, 60)),
-	"regularisation_max_age_days": (3, (0,)),  # added by the regularisation task; skipped until then
+	"regularisation_max_age_days": (3, (0,)),  # regularisation within 3 working days
 }
 
 

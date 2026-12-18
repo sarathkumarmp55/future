@@ -248,9 +248,14 @@ def _check_notice_period(ctx):
 def _timing_exempt(ctx) -> bool:
 	"""HR recording leave for someone else: no backdate limit or minimum notice. Their own leave is
 	held to the limits like anyone's (ruling LP-11)."""
+	return hr_records_for_other(ctx.doc.employee)
+
+
+def hr_records_for_other(employee) -> bool:
+	"""True when the signed-in user has an HR role and `employee` is someone else."""
 	if not set(TIMING_EXEMPT_ROLES) & set(frappe.get_roles()):
 		return False
-	return frappe.db.get_value("Employee", ctx.doc.employee, "user_id") != frappe.session.user
+	return frappe.db.get_value("Employee", employee, "user_id") != frappe.session.user
 
 
 def _check_min_notice(ctx):

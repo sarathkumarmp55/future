@@ -215,10 +215,10 @@ class TestApplyPolicyDefaults(_Base):
 		self.assertEqual(
 			cint(frappe.db.get_single_value("Future Connect Settings", "comp_off_valid_days")), 90
 		)
-		if settings.has_field("regularisation_max_age_days"):
-			self.assertEqual(
-				cint(frappe.db.get_single_value("Future Connect Settings", "regularisation_max_age_days")), 3
-			)
+		self.assertTrue(settings.has_field("regularisation_max_age_days"))
+		self.assertEqual(
+			cint(frappe.db.get_single_value("Future Connect Settings", "regularisation_max_age_days")), 3
+		)
 		# a comment on the settings records what changed
 		comment = frappe.get_all(
 			"Comment",

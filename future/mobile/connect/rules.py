@@ -98,12 +98,52 @@ def validate_attendance_request(doc, method=None):
 		doc.custom_missed_punch = None
 	if not _counts_toward_cap(doc, reason):
 		return
+	_check_regularisation_age(doc)
 	cap = cint(get_settings().regularisation_max_per_month)
 	used = regularisations_used(
 		doc.employee, getdate(get_first_day(doc.from_date)), getdate(get_last_day(doc.from_date)), doc.name
 	)
 	if used + 1 > cap:
 		frappe.throw(_("Only {0} regularisation requests are allowed per month.").format(cap))
+
+
+def _check_regularisation_age(doc):
+	"""A new request, or one whose date moves, must be within `regularisation_max_age_days` working
+	days of its date. 0 = no limit; HR recording for someone else is exempt (LP-11)."""
+	limit = cint(get_settings().get("regularisation_max_age_days"))
+	if not limit or not (doc.is_new() or doc.has_value_changed("from_date")):
+		return
+	# local import: leave_rules uses this module's day counting
+	from future.mobile.connect.leave_rules import hr_records_for_other
+
+	if hr_records_for_other(doc.employee):
+		return
+	if _working_days_since(doc.employee, doc.from_date) > limit:
+		frappe.throw(
+			_("A regularisation must be requested within {0} working days. {1} is too long ago.").format(
+				limit, frappe.utils.formatdate(doc.from_date)
+			)
+		)
+
+
+def _working_days_since(employee, from_date) -> int:
+	"""Working days after `from_date` up to and including today (holidays and week offs skipped)."""
+	today = getdate()
+	from_date = getdate(from_date)
+	if from_date >= today:
+		return 0
+	holiday_list = get_holiday_list_for_employee(employee, raise_exception=False, as_on=today)
+	off = set()
+	if holiday_list:
+		off = {
+			getdate(d)
+			for d in frappe.get_all(
+				"Holiday",
+				{"parent": holiday_list, "holiday_date": ("between", [add_days(from_date, 1), today])},
+				pluck="holiday_date",
+			)
+		}
+	return sum(1 for i in range(1, (today - from_date).days + 1) if add_days(from_date, i) not in off)
 
 
 def counting_reasons() -> list[str]:

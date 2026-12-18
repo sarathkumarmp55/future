@@ -1,8 +1,9 @@
 from datetime import date, timedelta
+from unittest import mock
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, now_datetime
+from frappe.utils import add_days, getdate, now_datetime
 
 from future.mobile.connect import rules
 from future.mobile.connect.context import clear_settings_cache
@@ -220,6 +221,91 @@ class TestConnectRules(seed.RestoreConnectSettings, IntegrationTestCase):
 			 "custom_regularisation_reason": "Biometric Device Malfunction", "company": seed.COMPANY}
 		)
 		rules.validate_attendance_request(new)
+
+	# -- regularisation window (working days) --------------------------------------------------
+
+	def _age_request(self, employee, days_ago, reason="Biometric Device Malfunction", on_duty=False):
+		day = add_days(getdate(), -days_ago)
+		return frappe.get_doc(
+			{"doctype": "Attendance Request", "employee": employee, "from_date": day, "to_date": day,
+			 "reason": "On Duty" if on_duty else "Work From Home",
+			 "custom_regularisation_reason": reason, "company": seed.COMPANY}
+		)
+
+	def _with_holidays(self, days_ago):
+		"""Make these days (counted back from today) holidays on every employee's list."""
+		name = "Test Regularisation Age " + frappe.generate_hash(length=6)
+		start = add_days(getdate(), -30)
+		frappe.get_doc(
+			{"doctype": "Holiday List", "holiday_list_name": name, "from_date": start,
+			 "to_date": add_days(getdate(), 5),
+			 "holidays": [{"holiday_date": add_days(getdate(), -d), "description": "Off"} for d in days_ago]}
+		).insert(ignore_permissions=True)
+		return mock.patch.object(rules, "get_holiday_list_for_employee", return_value=name)
+
+	def _set_age(self, days):
+		"""Set the window, and act as a plain employee (Administrator is a System Manager: exempt)."""
+		frappe.db.set_single_value("Future Connect Settings", "regularisation_max_age_days", days)
+		user = "regage.emp@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc(
+				{"doctype": "User", "email": user, "first_name": "RegAgeEmp", "roles": [{"role": "Employee"}]}
+			).insert(ignore_permissions=True)
+		frappe.set_user(user)
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.clear_document_cache("Future Connect Settings")
+		clear_settings_cache()
+
+	def test_regularisation_three_working_days_across_a_weekend_allowed(self):
+		self._set_age(3)
+		with self._with_holidays((1, 2)):  # two days off in between: working days are T-4, T-3, T
+			rules.validate_attendance_request(self._age_request(self.female, 5))
+
+	def test_regularisation_four_working_days_refused(self):
+		self._set_age(3)
+		with self._with_holidays((1, 2)), self.assertRaisesRegex(
+			frappe.ValidationError, "must be requested within 3 working days"
+		):
+			rules.validate_attendance_request(self._age_request(self.female, 6))
+
+	def test_regularisation_age_limit_zero_is_no_rule(self):
+		self._set_age(0)
+		rules.validate_attendance_request(self._age_request(self.female, 200))
+
+	def test_regularisation_age_on_duty_exempt(self):
+		self._set_age(3)
+		# an HRMS On Duty request with a reason that does not count toward the cap is not limited
+		reason = frappe.db.get_value("Regularisation Reason", {"counts_toward_limit": 0}, "name")
+		if not reason:
+			self.skipTest("no non-counting Regularisation Reason seeded")
+		rules.validate_attendance_request(self._age_request(self.female, 30, reason=reason))
+
+	def test_regularisation_age_hr_for_someone_else_exempt_but_own_is_not(self):
+		self._set_age(3)
+		hr = "regage.hr@example.com"
+		if not frappe.db.exists("User", hr):
+			frappe.get_doc(
+				{"doctype": "User", "email": hr, "first_name": "RegAge", "roles": [{"role": "HR Manager"}]}
+			).insert(ignore_permissions=True)
+		frappe.db.set_value("Employee", self.male, "user_id", hr)
+		old_user = frappe.session.user
+		try:
+			frappe.set_user(hr)
+			rules.validate_attendance_request(self._age_request(self.female, 40))  # someone else
+			with self.assertRaisesRegex(frappe.ValidationError, "within 3 working days"):
+				rules.validate_attendance_request(self._age_request(self.male, 40))  # own
+		finally:
+			frappe.set_user(old_user)
+
+	def test_regularisation_age_not_rechecked_when_date_unchanged(self):
+		self._set_age(3)
+		doc = self._age_request(self.female, 40)
+		doc.name = frappe.generate_hash(length=10)
+		doc.db_insert()
+		saved = frappe.get_doc("Attendance Request", doc.name)
+		saved._doc_before_save = frappe.get_doc("Attendance Request", doc.name)  # what save() sets
+		saved.explanation = "edited"
+		rules.validate_attendance_request(saved)
 
 	def test_cl_span_across_months_checked_per_month(self):
 		year = now_datetime().year + 1
