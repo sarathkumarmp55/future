@@ -17,6 +17,7 @@ VISIBLE_WORKSPACES = {
 	"Admissions",
 	"Hostels",
 	"Payments",
+	"HR Addons",
 }
 
 
