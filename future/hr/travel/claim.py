@@ -39,6 +39,7 @@ from future.hr.travel.policy import SETTINGS, enabled
 from future.mobile.utils.receipts import ODOMETER_FIELDS
 
 ITEM_FIELD = "custom_travel_item"
+APPLICANT_FIELD = "custom_applicant_user"
 LEGACY_FIELD = "custom_legacy_travel"
 APPROVED_FIELD = "custom_exception_approved"
 # Items of an inland trip: beyond the local distance they need an approved Travel Request.
@@ -159,21 +160,31 @@ def exception_approvers(doc) -> set[str]:
 	return {u for u in (frappe.db.get_single_value(SETTINGS, "travel_hr_head"), management_user(doc)) if u}
 
 
+def applicant_users(doc) -> set[str]:
+	"""Everyone who is the claim's applicant (TR-14): the user stored on the claim when it was first saved
+	(custom_applicant_user), its owner, and the employee's current user. Unlinking the Employee's user
+	does not make its holder someone else."""
+	users = {doc.get(APPLICANT_FIELD), doc.get("owner")}
+	if doc.get("employee"):
+		users.add(frappe.db.get_value("Employee", doc.employee, "user_id"))
+	return users - {None, ""}
+
+
 def is_travel_approver(user: str, doc) -> bool:
 	"""approvers.guard_decided_claim_items: HR Head, Finance Head and Management are legitimate approvers
-	of a claim with travel lines while the policy is on (never the claim's own employee)."""
+	of a claim with travel lines while the policy is on (never the claim's applicant)."""
 	if not enabled() or not any(row.get(ITEM_FIELD) for row in doc.get("expenses") or []):
 		return False
-	if user == frappe.db.get_value("Employee", doc.employee, "user_id"):
+	if user in applicant_users(doc):
 		return False
 	finance = frappe.db.get_single_value(SETTINGS, "travel_finance_head")
 	return user in exception_approvers(doc) or bool(finance and user == finance)
 
 
 def may_approve_exception(user: str, doc) -> bool:
-	"""TR-12: the HR Head user, Management, HR Manager or System Manager; never the claim's own employee
-	(checked first, whatever their roles). Plain HR User may not."""
-	if not user or user == frappe.db.get_value("Employee", doc.employee, "user_id"):
+	"""TR-12: the HR Head user, Management, HR Manager or System Manager; never the claim's applicant
+	(applicant_users, checked first, whatever their roles). Plain HR User may not."""
+	if not user or user in applicant_users(doc):
 		return False
 	if EXCEPTION_ROLES.intersection(frappe.get_roles(user)):
 		return True
@@ -231,10 +242,13 @@ def set_onload(doc, method=None):
 
 def before_validate(doc, method=None):
 	"""Expense Claim before_validate (before HRMS totals the sanctioned amounts): price the travel lines,
-	apply the sanction rule, and check exception reasons and advances."""
-	if not enabled():
-		return
+	apply the sanction rule, and check exception reasons and advances. Switch off: only the applicant lock
+	and the approval field's guard (nothing else changes)."""
 	before = None if doc.is_new() else doc.get_doc_before_save()
+	_lock_applicant(doc, before)
+	if not enabled():
+		_guard_approval_while_off(doc, before)
+		return
 	old = {r.name: r for r in (before.get("expenses") if before else None) or []}
 	is_open = doc.docstatus == 0 and (doc.approval_status or "Draft") == "Draft"
 	created_on = getdate(before.creation) if before and before.get("creation") else getdate(nowdate())
@@ -265,6 +279,9 @@ def before_validate(doc, method=None):
 			continue
 		travel = True
 		row.set(ITEM_FIELD, item)
+		stale = previous is not None and not previous.get(ITEM_FIELD) and cint(previous.get(APPROVED_FIELD))
+		if stale and cint(row.get(APPROVED_FIELD)):
+			row.set(APPROVED_FIELD, 0)  # a tick stored when the line was not priced: never checked
 		_check_exception_approval(doc, row, previous)
 		if is_open or previous is None:
 			if employee is None:
@@ -284,6 +301,28 @@ def before_validate(doc, method=None):
 		check_advances(doc)
 
 
+def _lock_applicant(doc, before) -> None:
+	"""custom_applicant_user is the server's: the employee's user when the claim is first saved, then
+	kept as it was (TR-14)."""
+	if not doc.meta.has_field(APPLICANT_FIELD):
+		return
+	if before is None:
+		doc.set(APPLICANT_FIELD, frappe.db.get_value("Employee", doc.employee, "user_id") or None)
+	else:
+		doc.set(APPLICANT_FIELD, before.get(APPLICANT_FIELD))
+
+
+def _guard_approval_while_off(doc, before) -> None:
+	"""With the policy off nothing is priced, so nobody but an exception approver may tick a line's
+	approval (it would otherwise wait, unchecked, for the switch)."""
+	old = {r.name: r for r in (before.get("expenses") if before else None) or []}
+	for row in doc.get("expenses") or []:
+		previous = old.get(row.name)
+		was = cint(previous.get(APPROVED_FIELD)) if previous else 0
+		if cint(row.get(APPROVED_FIELD)) != was and not may_approve_exception(frappe.session.user, doc):
+			frappe.throw(_(APPROVER_MESSAGE))
+
+
 def _without_approval(previous):
 	"""The saved line as if its exception had never been approved (an employee swap withdraws it)."""
 	if previous is None or not cint(previous.get(APPROVED_FIELD)):
@@ -291,14 +330,10 @@ def _without_approval(previous):
 	return frappe._dict(previous.as_dict(), **{APPROVED_FIELD: 0})
 
 
-# What a line's deadline runs from: a change to any of these makes it a claim filed today (TR-13).
-DEADLINE_FIELDS = ("expense_date", "amount", "custom_trip_end")
-
-
 def _claimed_on(row, previous, created_on):
-	"""When the line was claimed (TR-13): today for a line new in this save or whose date, trip end or
-	amount changed; otherwise the day the claim was first saved."""
-	if previous is None or any(_value(previous, f) != _value(row, f) for f in DEADLINE_FIELDS):
+	"""When the line was claimed (TR-13, TR-14): today for a line new in this save or whose type or any
+	priced input changed (INPUT_FIELDS); otherwise the day the claim was first saved."""
+	if previous is None or any(_value(previous, f) != _value(row, f) for f in INPUT_FIELDS):
 		return getdate(nowdate())
 	return created_on
 

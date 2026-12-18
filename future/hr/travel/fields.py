@@ -27,6 +27,19 @@ TRAVEL_FIELDS = {
 			"description": "Approves the Management level of travel claims and requests of this department.",
 		},
 	],
+	"Expense Claim": [
+		{
+			"fieldname": "custom_applicant_user",
+			"label": "Applicant User",
+			"fieldtype": "Link",
+			"options": "User",
+			"read_only": 1,
+			"hidden": 1,
+			"insert_after": "employee_name",
+			"description": "Set by the server when the claim is first saved: this user never approves its "
+			"travel policy exceptions.",
+		},
+	],
 	"Employee": [
 		{
 			"fieldname": "custom_regular_traveller",

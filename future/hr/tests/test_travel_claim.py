@@ -619,12 +619,18 @@ class TestTravelClaim(IntegrationTestCase):
 		own.reload()
 		own.employee = self.employee
 		self.save_as(own, HR_USER)
-		own.expenses[0].custom_exception_approved = 1  # not their own claim any more: allowed
-		self.save_as(own, HR_USER)
-		self.assertEqual(own.expenses[0].sanctioned_amount, 5000)
-		own.employee = self.seed["hr_employee"]  # and back
-		self.save_as(own, HR_USER)
-		row = frappe.get_doc("Expense Claim", own.name).expenses[0]
+		own.expenses[0].custom_exception_approved = 1  # still her claim (TR-14 applicant lock)
+		with self.assertRaisesRegex(frappe.ValidationError, HR_ONLY):
+			self.save_as(own, HR_USER)
+
+		# An approval given for one employee does not move with the claim to another.
+		other = self.desk_claim(hotel(custom_exception_reason="Client site"))
+		other.expenses[0].custom_exception_approved = 1
+		self.save_as(other, HR_HEAD)
+		self.assertEqual(other.expenses[0].sanctioned_amount, 5000)
+		other.employee = self.seed["hr_employee"]
+		self.save_as(other, HR_USER)
+		row = frappe.get_doc("Expense Claim", other.name).expenses[0]
 		self.assertEqual((row.custom_exception_approved, row.sanctioned_amount), (0, 3500))
 
 	def test_deadline_per_line(self):
@@ -650,6 +656,71 @@ class TestTravelClaim(IntegrationTestCase):
 		first.custom_exception_reason = "Late"
 		self.save_as(old, EMPLOYEE_USER)
 		self.assertIn("10 days after", old.expenses[0].custom_policy_reasons)
+
+	# -- fix round 3: applicant lock, full deadline triggers, stale ticks --------------------------
+
+	def test_unlinked_user_cannot_self_approve(self):
+		"""An HR Manager unlinks their own Employee's user, approves their claim, relinks: refused."""
+		frappe.get_doc("User", HR_USER).add_roles("HR Manager")  # fixture
+		hr_employee = self.seed["hr_employee"]
+		own = self.desk_claim(
+			hotel(custom_exception_reason="Client site"), user=HR_USER, employee=hr_employee
+		)
+		self.assertEqual(own.custom_applicant_user, HR_USER)
+		frappe.set_user(HR_USER)
+		employee = frappe.get_doc("Employee", hr_employee)
+		employee.user_id = None
+		employee.save()
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.get_value("Employee", hr_employee, "user_id"))
+		own.expenses[0].custom_exception_approved = 1
+		own.custom_applicant_user = None  # and the stored applicant cannot be cleared from the form
+		with self.assertRaisesRegex(frappe.ValidationError, HR_ONLY):
+			self.save_as(own, HR_USER)
+		frappe.set_user(HR_USER)
+		employee.reload()
+		employee.user_id = HR_USER
+		employee.save()
+		frappe.set_user("Administrator")
+		row = frappe.get_doc("Expense Claim", own.name).expenses[0]
+		self.assertEqual((row.custom_exception_approved, row.sanctioned_amount), (0, 3500))
+
+	def _old_claim(self, line):
+		"""A claim filed 20 days ago with `line` dated 22 days ago: on time then."""
+		doc = self.desk_claim(
+			{"expense_date": add_days(nowdate(), -22), "custom_exception_reason": "Was travelling", **line}
+		)
+		frappe.db.set_value("Expense Claim", doc.name, "creation", add_days(nowdate(), -20))  # fixture
+		doc.reload()
+		self.save_as(doc, EMPLOYEE_USER)
+		self.assertNotIn("days after", doc.expenses[0].custom_policy_reasons or "")
+		return doc
+
+	def test_deadline_triggers_on_any_priced_input(self):
+		parking = self._old_claim({"expense_type": PARKING, "amount": 100})
+		parking.expenses[0].update(hotel(amount=3000))  # retyped: a hotel claimed today
+		self.save_as(parking, EMPLOYEE_USER)
+		self.assertIn("22 days after", parking.expenses[0].custom_policy_reasons)
+
+		stay = self._old_claim(hotel(amount=3000))
+		stay.expenses[0].custom_nights = 2  # one more night, claimed today
+		self.save_as(stay, EMPLOYEE_USER)
+		self.assertIn("22 days after", stay.expenses[0].custom_policy_reasons)
+
+	def test_tick_while_switch_off(self):
+		self.switch(False)
+		doc = self.desk_claim(hotel(custom_exception_reason="Client site"))
+		doc.expenses[0].custom_exception_approved = 1
+		with self.assertRaisesRegex(frappe.ValidationError, HR_ONLY):
+			self.save_as(doc, EMPLOYEE_USER)  # nobody but an approver ticks it, switch or not
+		# A tick stored while the line was not priced (fixture) never counts once the switch is on.
+		frappe.db.set_value("Expense Claim Detail", doc.expenses[0].name, "custom_exception_approved", 1)
+		self.switch(True)
+		doc.reload()
+		self.save_as(doc, EMPLOYEE_USER)
+		row = doc.expenses[0]
+		self.assertEqual((row.custom_exception_approved, row.custom_policy_amount), (0, 3500))
+		self.assertEqual(row.sanctioned_amount, 3500)
 
 	def test_one_photo_for_both_odometer_readings(self):
 		doc = self.desk_claim(own_vehicle(custom_exception_reason="Photos to follow"))
