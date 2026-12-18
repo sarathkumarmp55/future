@@ -22,8 +22,9 @@ after which HRMS's own `status` follows payment (Unpaid, Paid).
 - Deciding is atomic and full (PD6, kinds.base.atomic_decision): `approval_status`, the reason, the
   save and the submit (which posts the claim to the ledger, and which ERPNext may refuse: no
   payable account, a closed period) hold together or leave a clean Draft. Approving sanctions
-  every row in full (partial sanction stays in the desk); rejecting submits too, with nothing
-  sanctioned and nothing posted, as HRMS's own app does.
+  every row in full (partial sanction stays in the desk), except a travel line while the travel
+  policy is on, which keeps the policy's sanction (future.hr.travel.claim); rejecting submits too,
+  with nothing sanctioned and nothing posted, as HRMS's own app does.
 - A claim carrying taxes, allocated advances, "is paid" or a payable account other than the Company
   default (all but the advances only HR or finance can set: approvers.guard_claim_payment_terms;
   approvals.get offers no actions on it, decidable_in_app False) is not decided in
@@ -37,6 +38,7 @@ from frappe import _
 from frappe.model.meta import get_field_precision
 from frappe.utils import cint, flt, strip_html
 
+from future.hr.travel.claim import is_travel_line
 from future.mobile.kinds.advance import advance_totals, outstanding_advances
 from future.mobile.kinds.base import (
 	DECIDE_OWN_REQUEST,
@@ -347,7 +349,9 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 			full.approval_status = DECISION_STATUSES[decision]
 			if decision == "approve":
 				for row in full.expenses:
-					row.sanctioned_amount = row.amount
+					# A travel line keeps the travel policy's sanction (future.hr.travel.claim).
+					if not is_travel_line(row):
+						row.sanctioned_amount = row.amount
 			# The identity check is the authorisation for this write: approval_status is permlevel 1,
 			# and an approver HRMS shared the claim with may hold neither it nor write.
 			full.flags.ignore_permissions = True

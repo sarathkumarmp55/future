@@ -40,14 +40,19 @@ _TRUNCATION_LOCK = threading.Lock()
 FORMATS = {"image/jpeg": ("JPEG", "jpg"), "image/png": ("PNG", "png")}
 # The File name expense.create gives a receipt (normalise_receipt): "receipt-1.jpg".
 RECEIPT_NAME_RE = re.compile(r"receipt-[0-9]+\.(jpg|png)")
+# Expense Claim Detail fields holding a travel line's odometer photos (kept as taken, not receipts).
+ODOMETER_FIELDS = ("custom_odometer_start", "custom_odometer_end")
+STRIP_EXIF_SETTING = "strip_exif_metadata_from_uploaded_images"
 
 
 def claim_receipts(claim: str, fields=("name",)) -> list:
 	"""The receipts of Expense Claim `claim`, oldest first: Files hr_api's receipt flow stored
 	(private, on this site's disk, named receipt-<n>.jpg / .png), not every attachment. A PDF or a
 	link attached in the desk is not a receipt the app can show (and a link has no content to
-	serve), so it is neither listed nor served."""
-	fields = list(dict.fromkeys([*fields, "file_name"]))
+	serve), so it is neither listed nor served. Nor is an odometer photo of a travel line, whatever
+	its name (odometer_urls)."""
+	fields = list(dict.fromkeys([*fields, "file_name", "file_url"]))
+	odometer = odometer_urls(claim)
 	return [
 		f
 		for f in frappe.get_all(
@@ -63,8 +68,87 @@ def claim_receipts(claim: str, fields=("name",)) -> list:
 			fields=fields,
 			order_by="creation asc, file_name asc",
 		)
-		if RECEIPT_NAME_RE.fullmatch(f.file_name or "")
+		if RECEIPT_NAME_RE.fullmatch(f.file_name or "") and f.file_url not in odometer
 	]
+
+
+def odometer_urls(claim: str) -> set[str]:
+	"""The odometer photos the claim's lines point at (travel policy, Expense Claim Detail
+	custom_odometer_start / _end); empty before those fields exist."""
+	meta = frappe.get_meta("Expense Claim Detail")
+	fields = [f for f in ODOMETER_FIELDS if meta.has_field(f)]
+	if not fields:
+		return set()
+	rows = frappe.get_all(
+		"Expense Claim Detail",
+		filters={"parent": claim, "parenttype": "Expense Claim", "parentfield": "expenses"},
+		fields=fields,
+	)
+	return {row.get(f) for row in rows for f in fields if row.get(f)}
+
+
+def check_odometer_photo(raw: bytes, row: int, which: str) -> tuple[str, bytes]:
+	"""An odometer photo of travel line `row` (1-based), `which` "start" or "end", checked like a
+	receipt (size, JPEG/PNG signature, decodes within MAX_PIXELS) but stored as taken: the travel
+	policy wants it geotagged, so its EXIF (GPS position, time) is kept and it is never re-encoded.
+	It is not a receipt: not counted in MAX_RECEIPTS, not listed by claim_receipts.
+	-> (f"odometer-{row}-{which}.jpg" or ".png", raw)."""
+	label = _("Odometer photo ({0}) on line {1}").format(_(which), row)
+	if len(raw) > MAX_RECEIPT_BYTES:
+		frappe.throw(_("{0} is larger than {1} MB.").format(label, max_receipt_mb()))
+	content_type = sniff(raw)
+	if not content_type:
+		frappe.throw(_("{0} is not a JPG or PNG image.").format(label))
+	pillow_format, extension = FORMATS[content_type]
+	try:
+		with Image.open(BytesIO(raw), formats=[pillow_format]) as probe:
+			if probe.width * probe.height > MAX_PIXELS:
+				raise ValueError("too many pixels")
+			probe.verify()
+		with Image.open(BytesIO(raw), formats=[pillow_format]) as image, _complete_images_only():
+			image.load()
+	except Exception:  # Pillow's errors on bad data
+		frappe.throw(_("{0} is not a JPG or PNG image.").format(label))
+	return f"odometer-{row}-{which}.{extension}", raw
+
+
+def attach_odometer_photo(claim: str, file_name: str, content: bytes) -> str:
+	"""Store an odometer photo (check_odometer_photo) as a private File of Expense Claim `claim`, as
+	taken: System Settings' "strip EXIF metadata from uploaded images" is not applied to it, so its
+	GPS position stays. On disk it gets a unique name (see api/v1/expense._attach); its `file_name` is
+	then set back to `file_name`. -> the File's file_url, for the line's odometer field."""
+	stem, extension = file_name.rsplit(".", 1)
+	with _exif_kept():
+		file = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": f"{stem}-{frappe.generate_hash(length=16)}.{extension}",
+				"attached_to_doctype": "Expense Claim",
+				"attached_to_name": claim,
+				"is_private": 1,
+				"content": content,
+			}
+		)
+		file.insert()
+	if file.file_name != file_name:
+		file.db_set("file_name", file_name, update_modified=False)
+	return file.file_url
+
+
+@contextmanager
+def _exif_kept():
+	"""System Settings as this request sees them, with strip_exif_metadata_from_uploaded_images off
+	(frappe's File reads it through frappe.local.system_settings); restored afterwards."""
+	from frappe.core.doctype.system_settings.system_settings import get_system_settings
+
+	get_system_settings(STRIP_EXIF_SETTING)  # loads frappe.local.system_settings
+	saved = getattr(frappe.local, "system_settings", None)
+	if saved is not None:
+		frappe.local.system_settings = frappe._dict(saved.as_dict(), **{STRIP_EXIF_SETTING: 0})
+	try:
+		yield
+	finally:
+		frappe.local.system_settings = saved
 
 
 def sniff(raw: bytes) -> str | None:

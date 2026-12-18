@@ -940,6 +940,8 @@ def guard_decided_claim_items(doc, method=None):
 	- the claim's legitimate approver who is not its employee (whom guard_expense_approval_status
 	  lets decide): the sanctioned amounts and the totals that follow from them, never the claimed
 	  amounts;
+	- with the travel policy on, on a claim with travel lines, HR Head, Finance Head and Management
+	  (future.hr.travel.claim.is_travel_approver) as the approver above;
 	- Accounts User / Accounts Manager: the rows' expense account and cost center.
 	Without this the employee (who keeps write on their draft) could raise an amount after the
 	approver's "Approved" save, and the approver's submit would post the new amount.
@@ -960,12 +962,22 @@ def guard_decided_claim_items(doc, method=None):
 	if FINANCE_ROLES.intersection(frappe.get_roles(user)):
 		allowed |= FINANCE_MAY_CHANGE
 	if changed - allowed and (
-		approver_decides_expense(user, doc)
-		and user != frappe.db.get_value("Employee", doc.employee, "user_id")
+		(
+			approver_decides_expense(user, doc)
+			and user != frappe.db.get_value("Employee", doc.employee, "user_id")
+		)
+		or _travel_claim().is_travel_approver(user, doc)
 	):
 		allowed |= APPROVER_MAY_CHANGE
 	if changed - allowed:
 		frappe.throw(_("This claim has been decided. Its expenses and amounts can no longer be changed."))
+
+
+def _travel_claim():
+	"""future.hr.travel.claim, imported when used (it imports this module)."""
+	from future.hr.travel import claim
+
+	return claim
 
 
 def _claim_changes(before, doc) -> set[str]:

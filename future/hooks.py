@@ -196,7 +196,8 @@ doc_events = {
         ],
     },
     "Expense Claim": {
-        "before_validate": [_REQUEST_EMPLOYEE_GUARD, _CHAIN_START],
+        # Travel policy (switch on): price travel lines and apply the sanction rule before HRMS totals.
+        "before_validate": [_REQUEST_EMPLOYEE_GUARD, _CHAIN_START, "future.hr.travel.claim.before_validate"],
         "validate": [
             "future.mobile.utils.approvers.validate_expense_approver",
             "future.mobile.utils.approvers.guard_claim_payment_terms",
@@ -204,7 +205,7 @@ doc_events = {
             "future.mobile.utils.approvers.guard_decided_claim_items",
             _CHAIN_VALIDATE,
         ],
-        "onload": _CHAIN_ONLOAD,
+        "onload": [_CHAIN_ONLOAD, "future.hr.travel.claim.set_onload"],
         "on_trash": "future.mobile.utils.approvers.guard_expense_claim_delete",
         "after_delete": "future.mobile.kinds.base.remove_request_references",
     },
@@ -509,7 +510,8 @@ doctype_js = {
     "Leave Application" : "public/js/connect_chain.js",
     "Attendance Request" : "public/js/connect_chain.js",
     "Compensatory Leave Request" : "public/js/connect_chain.js",
-    "Expense Claim" : "public/js/connect_chain.js",
+    # Travel policy: travel line fields, and no sanctioned-amount overwrite on travel lines.
+    "Expense Claim" : ["public/js/connect_chain.js", "public/js/expense_claim_travel.js"],
     # Performance: "Create Scorecards" on the HRMS Appraisal Cycle.
     "Appraisal Cycle" : "public/js/appraisal_cycle.js",
     # Goals: "Refresh" and "Calculated from" on Admissions / Fee Revenue goals.

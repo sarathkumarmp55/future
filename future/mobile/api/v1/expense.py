@@ -22,6 +22,9 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, nowdate
 
+from future.hr.travel.claim import ITEM_FIELD as TRAVEL_ITEM
+from future.hr.travel.claim import LEGACY_FIELD as LEGACY_TRAVEL
+from future.hr.travel.claim import is_legacy_line, travel_item
 from future.mobile.kinds import get_kind
 from future.mobile.kinds.base import user_ref
 from future.mobile.kinds.expense import company_money, plain
@@ -150,7 +153,7 @@ def _create(employee: str, items: list[dict], remark: str, request_id: str, rece
 		),
 		"cost_center": cost_center,
 		"remark": remark,
-		"expenses": [dict(row, cost_center=cost_center, sanctioned_amount=row["amount"]) for row in rows],
+		"expenses": [_expense_row(row, cost_center) for row in rows],
 		REQUEST_ID_FIELD: request_id or None,
 	}
 
@@ -174,6 +177,14 @@ def _create(employee: str, items: list[dict], remark: str, request_id: str, rece
 		}
 
 	return create_once(employee, request_id, _existing, build, after, DUPLICATE_SAVEPOINT)
+
+
+def _expense_row(row: dict, cost_center: str) -> dict:
+	"""A claim row sanctioned in full, as today; a travel line (travel policy on) is sanctioned by the
+	policy instead (future.hr.travel.claim)."""
+	if row.get(TRAVEL_ITEM):
+		return dict(row, cost_center=cost_center)
+	return dict(row, cost_center=cost_center, sanctioned_amount=row["amount"])
 
 
 def _held_back() -> None:
@@ -263,14 +274,21 @@ def _validate_items(employee: str, company: str, items, precision: int) -> list[
 		description = description.strip()
 		if len(description) > MAX_DESCRIPTION_LENGTH:
 			frappe.throw(_("Description is too long."))
-		rows.append(
-			{
-				"expense_type": expense_type,
-				"expense_date": expense_date,
-				"amount": amount,
-				"description": description,
-			}
-		)
+		row = {
+			"expense_type": expense_type,
+			"expense_date": expense_date,
+			"amount": amount,
+			"description": description,
+		}
+		travel = travel_item(expense_type)
+		if travel:
+			# Travel policy on: a travel line from a build without travel details (Future Connect
+			# 1.0.5 or older) is accepted and flagged for HR Head (future.hr.travel.claim), never
+			# refused.
+			row[TRAVEL_ITEM] = travel
+			if is_legacy_line(item):
+				row[LEGACY_TRAVEL] = 1
+		rows.append(row)
 	return rows
 
 
