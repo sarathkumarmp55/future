@@ -1,21 +1,24 @@
-"""Travel approval routing (travel policy FHP001, TR-16..TR-18): who approves a travel claim (and, from Task 5,
-a Travel Request), from the approval matrix in Future HR Settings (`travel_approval_matrix`).
+"""Travel approval routing (travel policy FHP001, TR-16..TR-18): who approves a travel claim (and,
+from Task 5, a Travel Request), from the approval matrix in Future HR Settings
+(`travel_approval_matrix`).
 
-While `travel_policy_enabled` is on, a claim with at least one travel line is approved by the levels its lines'
-natures need, instead of the employee's HR Admin -> Team Lead -> Reporting Manager chain. The chain engine
-(future.mobile.connect.chain) stores the list on the document (`custom_approval_levels`) and runs it as it runs
-the employee's chain; this module only says who is on it.
+While `travel_policy_enabled` is on, a claim with at least one travel line is approved by the levels
+its lines' natures need, instead of the employee's HR Admin -> Team Lead -> Reporting Manager chain.
+The chain engine (future.mobile.connect.chain) stores the list on the document
+(`custom_approval_levels`) and runs it as it runs the employee's chain; this module only says who is
+on it.
 
-- natures(doc): Local Conveyance (an own-vehicle, public transport or parking line within the local distance),
-  Inland Travel (daily allowance, hotel and fare lines, or any line beyond the local distance), Policy
-  Exception (a line that needs one, a line filed from an older app included), Upgrade (a fare class outside the
-  entitlement, or a hotel above its limit: always a Policy Exception too), Travel Advance (a Travel Request
-  asking for an advance).
-- travel_levels(doc): the union of the natures' levels in the fixed order Reporting Manager, Department Head,
-  HR Head, Finance Head, Management; one person decides once (at their first place). "A / B" is A, else B
-  when A is nobody (or the applicant); an "A / B" level is already met when A or B is on the list for another
-  nature (one of them approves anyway). The claim's applicants (claim.applicant_users) are never on it. A
-  level with nobody set is skipped and named in a note to HR on the document (note_missing_levels)."""
+- natures(doc): Local Conveyance (an own-vehicle, public transport or parking line within the local
+  distance), Inland Travel (daily allowance, hotel and fare lines, or any line beyond the local
+  distance), Policy Exception (a line that needs one, a line filed from an older app included),
+  Upgrade (a fare class outside the entitlement, or a hotel above its limit: always a Policy
+  Exception too), Travel Advance (a Travel Request asking for an advance).
+- travel_levels(doc): the union of the natures' levels in the fixed order Reporting Manager,
+  Department Head, HR Head, Finance Head, Management; one person decides once (at their first place).
+  "A / B" is A, else B when A is nobody (or the applicant); an "A / B" level is already met when A or
+  B is on the list for another nature (one of them approves anyway). The claim's applicants
+  (claim.applicant_users) are never on it. A level with nobody set is skipped and named in a note to
+  HR on the document (note_missing_levels)."""
 
 import frappe
 from frappe import _

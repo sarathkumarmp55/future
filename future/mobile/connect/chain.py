@@ -339,6 +339,9 @@ def _refresh_levels(doc) -> None:
 	A changed route is completed after the save (finish_reroute)."""
 	if not has_stored_levels(doc.doctype) or _is_deciding(doc):
 		return
+	# A route left over from an earlier save of this request that failed before finish_reroute: gone.
+	(frappe.flags.get(_REROUTED) or {}).pop((doc.doctype, doc.name), None)
+	doc.__dict__.pop("get_doc_before_save", None)
 	before = doc.get_doc_before_save()
 	if before is None:
 		return
@@ -393,9 +396,16 @@ def _reroute(doc, before, value: str | None, level: int, approver: str | None) -
 	doc.update(routed)
 	copy = frappe.get_doc(before.as_dict())
 	copy.update(routed)
-	doc.get_doc_before_save = lambda: copy
+	real = Document.get_doc_before_save(doc)
+
+	def before_save_copy():
+		# this save's before-save copy only: a later save (after this one failed) loads its own
+		current = Document.get_doc_before_save(doc)
+		return copy if current is real else current
+
+	doc.get_doc_before_save = before_save_copy
 	rerouted = frappe.flags.get(_REROUTED) or {}
-	rerouted.setdefault((doc.doctype, doc.name), before.get(field))
+	rerouted[(doc.doctype, doc.name)] = before.get(field)  # this save's route, never an older one
 	frappe.flags[_REROUTED] = rerouted
 
 
@@ -408,7 +418,15 @@ def _same(a, b) -> bool:
 def finish_reroute(doc, method=None):
 	"""doc_events hook (on_update, Expense Claim): after a save `_refresh_levels` re-routed, the old
 	approver's share goes (with the system's permissions, as on a level move) and the new approver is
-	told as HRMS tells a new approver (HRMS's on_update has shared it with them)."""
+	told as HRMS tells a new approver (HRMS's on_update has shared it with them).
+
+	Removing the old approver's share whoever added it is what HRMS itself does on every approver
+	change (hrms.hr.utils.share_doc_with_approver removes the before-save approver's share
+	unconditionally), and what the chain's level moves and re-pointing do (_move_to_level, _repoint):
+	the share is how an approver reaches a claim routed to them, and they no longer hold it. Only
+	the old approver's own share goes; shares with anyone else are untouched. The chain only does it
+	here because HRMS's own removal would run with the saving employee's permissions, which cannot
+	delete a DocShare (_reroute hides the change from it)."""
 	rerouted = frappe.flags.get(_REROUTED) or {}
 	key = (doc.doctype, doc.name)
 	if key not in rerouted:
@@ -817,7 +835,8 @@ def repoint_open_requests(employee: str) -> dict[str, list[str]]:
 	if result["failed"]:
 		frappe.msgprint(
 			_(
-				"These requests could not be moved to the employee's current approvers: {0}. See the Error Log."
+				"These requests could not be moved to the employee's current approvers: {0}. "
+				"See the Error Log."
 			).format(", ".join(result["failed"])),
 			indicator="orange",
 		)

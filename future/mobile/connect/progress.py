@@ -2,8 +2,9 @@
 request now (`pending_with`), and the applicant's note when it moves to the next level.
 
 A chain request (custom_approval_level > 0) shows its levels as chain.doc_levels gives them (its own
-stored list, else the employee's chain), with the labels chain.py owns; a request outside the chain has one step, "Approver", named from the
-request's own approver field (empty when HRMS gives the doctype none)."""
+stored list, else the employee's chain), with the labels chain.py owns; a request outside the chain
+has one step, "Approver", named from the request's own approver field (empty when HRMS gives the
+doctype none)."""
 
 import json
 

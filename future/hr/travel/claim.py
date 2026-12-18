@@ -31,10 +31,12 @@ Approving the claim (api, Desk) never overwrites a travel line's sanctioned amou
 The approval that completes a travel claim's chain (TR-19: its levels include the Policy Exception's HR Head
 and Management, future.hr.travel.routing) approves every exception that has a reason: connect.chain.decide
 marks that decision (final_approval, a request-local flag no client input reaches) and the save ticks
-custom_exception_approved on those lines, so they are sanctioned as claimed. The deciding user is checked as
-for a tick by hand, except for the exception-approver role (the chain made them the approver): never one of
-the claim's applicants, and never on a claim whose employee has no login. A line filed from an older app
-stays for the HR Head to price.
+custom_exception_approved on those lines, so they are sanctioned as claimed. The deciding user must be one
+who may approve an exception by hand (may_approve_exception: the HR Head, Management, HR Manager or System
+Manager, never one of the claim's applicants) on a claim whose employee has a login (TR-26). When they are
+not (the HR Head and Management levels resolved to nobody, so the Reporting Manager decides last), the claim
+is still approved, its exceptions stay unapproved at min(claimed, policy) and a comment tells HR why. A line
+filed from an older app stays for the HR Head to price.
 
 Advances allocated to the claim may not exceed what is sanctioned: the rest goes back as an HRMS return."""
 
@@ -87,6 +89,18 @@ APPROVER_MESSAGE = (
 	"and never on their own claim."
 )
 NO_LOGIN_MESSAGE = "This employee has no login linked; link the user before approving a policy exception."
+# The final approval left the exceptions unapproved (TR-26): why, for HR.
+FINAL_NOT_APPROVER_NOTE = (
+	"Policy exceptions not approved: no HR Head / Management approver on this claim. "
+	"HR Head may approve them."
+)
+FINAL_APPLICANT_NOTE = (
+	"Policy exceptions not approved: the final approver is this claim's own applicant. "
+	"HR Head may approve them."
+)
+FINAL_NO_LOGIN_NOTE = (
+	"Policy exceptions not approved: this employee has no login linked. HR Head may approve them once it is."
+)
 # Roles that may approve a policy exception besides the named users (TR-12).
 EXCEPTION_ROLES = frozenset({"HR Manager", "System Manager"})
 # Set by the server only: restored from the saved line (or reset on a new one) on every save, then
@@ -305,7 +319,7 @@ def before_validate(doc, method=None):
 	# Another employee's claim now: approvals given for the old employee's lines do not carry over,
 	# and none may be given in this save (TR-13).
 	swapped = bool(before) and before.employee != doc.employee
-	final = _is_final_approval(doc) and not swapped
+	final = _is_final_approval(doc) and not swapped and _final_may_approve(doc)
 	employee = None
 	travel = False
 	for row in doc.get("expenses") or []:
@@ -335,7 +349,7 @@ def before_validate(doc, method=None):
 			row.set(APPROVED_FIELD, 0)  # a tick stored when the line was not priced: never checked
 		if final and row in exceptions_to_approve(doc):
 			row.set(APPROVED_FIELD, 1)  # the chain's final approval approves the exception (TR-19)
-		_check_exception_approval(doc, row, previous, final)
+		_check_exception_approval(doc, row, previous)
 		if is_open or previous is None:
 			if employee is None:
 				employee = frappe.db.get_value(
@@ -416,19 +430,37 @@ def _restore_server_fields(doc, row, previous) -> None:
 		row.set(LEGACY_FIELD, 1)
 
 
-def _check_exception_approval(doc, row, previous, final: bool = False) -> None:
-	"""Only the exception approvers (may_approve_exception) set or clear a line's approval. In the chain's
-	final approval (TR-19) the deciding user is its approver: only the applicant check stays."""
+def _final_may_approve(doc) -> bool:
+	"""The final approval under way approves the claim's exceptions (TR-19, TR-26) only when the deciding
+	user may approve an exception by hand and the employee has a login. Otherwise the claim is approved
+	without them and a comment says why (never a refusal: the claim's own approval stands)."""
+	if not exceptions_to_approve(doc):
+		return False
+	user = frappe.session.user
+	if user in applicant_users(doc):
+		note = FINAL_APPLICANT_NOTE
+	elif not may_approve_exception(user, doc):
+		note = FINAL_NOT_APPROVER_NOTE
+	elif not frappe.db.get_value("Employee", doc.employee, "user_id"):
+		note = FINAL_NO_LOGIN_NOTE
+	else:
+		return True
+	note = _(note)
+	# once: the decision saves the claim, then submits it (both saves run this)
+	filters = {"reference_doctype": doc.doctype, "reference_name": doc.name, "content": note}
+	if not frappe.db.exists("Comment", {**filters, "comment_type": "Comment"}):
+		doc.add_comment("Comment", note)
+	return False
+
+
+def _check_exception_approval(doc, row, previous) -> None:
+	"""Only the exception approvers (may_approve_exception) set or clear a line's approval, the chain's
+	final approval included (TR-26: no bypass)."""
 	# an approval counts only as given on a travel line (where this check ran)
 	was = cint(previous.get(APPROVED_FIELD)) if previous and previous.get(ITEM_FIELD) else 0
 	now = cint(row.get(APPROVED_FIELD))
-	if now != was:
-		user = frappe.session.user
-		allowed = (
-			(bool(user) and user not in applicant_users(doc)) if final else may_approve_exception(user, doc)
-		)
-		if not allowed:
-			frappe.throw(_(APPROVER_MESSAGE))
+	if now != was and not may_approve_exception(frappe.session.user, doc):
+		frappe.throw(_(APPROVER_MESSAGE))
 	_check_linked_login(doc, was, now)
 
 

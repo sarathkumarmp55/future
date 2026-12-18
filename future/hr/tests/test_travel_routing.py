@@ -1,10 +1,12 @@
-"""Travel approval routing (future.hr.travel.routing, connect.chain's stored level list, TR-16..TR-20): a travel
-claim is approved by the matrix's levels for its lines' natures instead of the employee's chain; the list is
-stored on the claim, follows its lines until the first decision and only grows after it; the final approval
-approves the policy exceptions; with the switch off (or on a claim without travel lines) routing is today's.
+"""Travel approval routing (future.hr.travel.routing, connect.chain's stored level list, TR-16..TR-20,
+TR-26): a travel claim is approved by the matrix's levels for its lines' natures instead of the
+employee's chain; the list is stored on the claim, follows its lines until the first decision and
+only grows after it; the final approval approves the policy exceptions when its approver may; with
+the switch off (or on a claim without travel lines) routing is today's.
 
-The seed gives fatma (employee, reports to salim, department Operations) and huda (HR User, here Operations'
-HOD: the Department Head). Every test runs inside a savepoint that is rolled back (as test_travel_claim)."""
+The seed gives fatma (employee, reports to salim, department Operations) and huda (HR User, here
+Operations' HOD: the Department Head). Every test runs inside a savepoint that is rolled back (as
+test_travel_claim)."""
 
 import json
 
@@ -16,9 +18,10 @@ from future.hr.tests import test_travel_claim as base
 from future.hr.tests.test_travel_claim import HOTEL, HR_HEAD, hotel, own_vehicle
 from future.hr.travel import claim, routing
 from future.hr.travel.policy import SETTINGS, TOP
-from future.mobile.api.v1 import approvals
+from future.mobile.api.v1 import approvals, attendance, leave
 from future.mobile.connect import chain, progress
 from future.mobile.tests.seed import EMPLOYEE_USER, HR_USER, MANAGER_USER
+from future.mobile.tests.test_leave import _free_week
 
 MGMT = "travel.mgmt@alnoor.test"
 FINANCE = "travel.finance@alnoor.test"
@@ -56,8 +59,9 @@ class TestTravelRouting(IntegrationTestCase):
 
 	def setUp(self):
 		base.TestTravelClaim.setUp(self)
-		# A final approver submits the claim with their own permissions: HRMS lets only a role with write on
-		# Expense Claim (Expense Approver) submit another employee's claim (ExpenseClaim.validate_employee_scope).
+		# A final approver submits the claim with their own permissions: HRMS lets only a role with
+		# write on Expense Claim (Expense Approver) submit another employee's claim
+		# (ExpenseClaim.validate_employee_scope).
 		_user(MGMT, "Mona", ("Employee", "Expense Approver"))
 		for email, name in ((FINANCE, "Faisal"), (ADMIN, "Aisha"), (LEAD, "Lateef")):
 			_user(email, name)
@@ -114,9 +118,10 @@ class TestTravelRouting(IntegrationTestCase):
 	# -- Review Focus 2 ----------------------------------------------------------------------------
 
 	def test_mixed_claim_levels_and_sanction(self):
-		"""A non-travel line, an own-vehicle line within the limits and an over-limit hotel: only the hotel needs
-		the exception; levels RM/DH (the Department Head, who meets both), HR Head, Management; the final
-		approval approves the hotel's exception (TR-19), the other lines keep their sanction."""
+		"""A non-travel line, an own-vehicle line within the limits and an over-limit hotel: only the
+		hotel needs the exception; levels RM/DH (the Department Head, who meets both), HR Head,
+		Management; the final approval approves the hotel's exception (TR-19), the other lines keep
+		their sanction."""
 		frappe.db.set_value("Employee", self.employee, "grade", TOP)  # Top: no odometer photos needed
 		doc = self.desk_claim(
 			{"expense_type": FOOD, "amount": 40},
@@ -170,9 +175,9 @@ class TestTravelRouting(IntegrationTestCase):
 	# -- Review Focus 5 ----------------------------------------------------------------------------
 
 	def test_switch_off_chain_identical(self):
-		"""Switch off: a travel-type claim, a leave, an attendance request and a comp-off request route as the
-		employee's chain says, nothing stored; switch on: the same for a claim without travel lines and the
-		other chains. Queues the same."""
+		"""Switch off: a travel-type claim, a leave, an attendance request and a comp-off request route as
+		the employee's chain says, nothing stored; switch on: the same for a claim without travel lines
+		and the other chains. Every level's queue the same, off and on."""
 		self.chain_data()
 		expected = [(ADMIN, "HR Admin"), (LEAD, "Team Lead"), (MANAGER_USER, "Reporting Manager")]
 		self.assertEqual(chain.levels(self.employee), expected)
@@ -195,7 +200,23 @@ class TestTravelRouting(IntegrationTestCase):
 				chain.start(doc)
 				check(doc, chain.approver_field(doctype))
 
+		# a real leave and attendance request waiting at level 1 (the HR Admin)
+		monday = _free_week(self.seed)
+		frappe.set_user(EMPLOYEE_USER)
+		leave_name = leave.apply("Annual Leave", str(monday), str(monday), reason="Family visit")["name"]
+		visit = "Official Meeting / Client Visit"
+		attendance_name = attendance.request_create(str(monday), str(monday), visit)["name"]
+		frappe.set_user("Administrator")
+		other_kinds = ("leave", "attendance", "compoff")
+
+		def other_queues():
+			return {(u, k): self.queue(u, k) for u in (ADMIN, LEAD, MANAGER_USER) for k in other_kinds}
+
 		self.switch(False)
+		queues_off = other_queues()
+		self.assertEqual(queues_off[(ADMIN, "leave")], [leave_name])
+		self.assertEqual(queues_off[(ADMIN, "attendance")], [attendance_name])
+		self.assertEqual(queues_off[(LEAD, "leave")], [])
 		off = self.desk_claim(hotel(amount=3000))
 		check(off, "expense_approver")
 		self.assertFalse(off.expenses[0].custom_travel_item)
@@ -212,7 +233,9 @@ class TestTravelRouting(IntegrationTestCase):
 		others()
 		self.assertEqual(self.queue(ADMIN), [plain.name, off.name])
 		self.assertEqual(self.queue(LEAD), [])
-		plain.remark = "Edited"  # a later save of a claim without travel lines: still the employee's chain
+		self.assertEqual(other_queues(), queues_off)
+		# a later save of a claim without travel lines: still the employee's chain
+		plain.remark = "Edited"
 		self.save_as(plain, EMPLOYEE_USER)
 		check(self.row_doc(plain.name), "expense_approver")
 		# the ported routing (no chain data) is untouched too
@@ -251,7 +274,8 @@ class TestTravelRouting(IntegrationTestCase):
 		self.assertEqual(self.row(doc.name).levels, [(HR_USER, "Department Head")])
 
 	def test_applicant_dropped_and_missing_level_noted(self):
-		"""The Department Head's own claim skips them; nobody set as Management: skipped, with a note for HR."""
+		"""The Department Head's own claim skips them; nobody set as Management: skipped, with a note
+		for HR."""
 		frappe.db.set_value("Department", self.department, "custom_hod", self.employee)
 		frappe.db.set_single_value(SETTINGS, "travel_management_user", None)
 		frappe.clear_document_cache(SETTINGS, SETTINGS)
@@ -328,7 +352,8 @@ class TestTravelRouting(IntegrationTestCase):
 		self.assertEqual((row.levels, row.expense_approver, row.custom_approval_level), ([], ADMIN, 1))
 
 	def test_stored_list_honoured_after_switch_off(self):
-		"""An open claim keeps its stored list when the switch goes off (TR-17); a new one does not get one."""
+		"""An open claim keeps its stored list when the switch goes off (TR-17); a new one does not get
+		one."""
 		doc = self.desk_claim(hotel(amount=3000))
 		self.switch(False)
 		self.save_as(self.row_doc(doc.name), EMPLOYEE_USER)
@@ -361,16 +386,43 @@ class TestTravelRouting(IntegrationTestCase):
 
 	# -- TR-19: the final approval approves the exceptions -----------------------------------------
 
-	def test_final_approval_by_applicant_refused(self):
-		"""The final approver is one of the claim's applicants (here its owner): the final approval may not
-		approve its exceptions, so it is refused as a whole (the applicant check stays, TR-19)."""
+	def notes(self, name):
+		return frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Expense Claim", "reference_name": name, "comment_type": "Comment"},
+			pluck="content",
+		)
+
+	def test_final_approve_by_rm_without_exception_level_keeps_policy_sanction(self):
+		"""TR-26: HR Head and Management resolve to nobody, so the list is the Department Head alone. Their
+		final approval approves the claim but not the exception (they are no exception approver): the
+		hotel stays at the policy amount, and HR is told."""
+		frappe.db.set_single_value(SETTINGS, {"travel_hr_head": None, "travel_management_user": None})
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
+		doc = self.desk_claim(
+			hotel(custom_exception_reason="Client site"), {"expense_type": FOOD, "amount": 40}
+		)
+		self.assertEqual(self.row(doc.name).levels, [(HR_USER, "Department Head")])
+		frappe.get_doc("User", HR_USER).remove_roles("HR Manager", "System Manager")  # plain HR User
+		self.act(HR_USER, doc.name)
+		doc.reload()
+		self.assertEqual((doc.docstatus, doc.approval_status), (1, "Approved"))
+		self.assertEqual([r.sanctioned_amount for r in doc.expenses], [3500, 40])
+		self.assertFalse(doc.expenses[0].custom_exception_approved)
+		self.assertEqual(self.notes(doc.name), [claim.FINAL_NOT_APPROVER_NOTE])
+
+	def test_final_approval_by_applicant_leaves_exceptions(self):
+		"""The final approver is one of the claim's applicants (here its owner): the claim is approved, its
+		exceptions are not (TR-26: the applicant check stays), and HR is told."""
 		doc = self.desk_claim(hotel(custom_exception_reason="Client site"))
 		self.act(HR_USER, doc.name)
 		self.act(HR_HEAD, doc.name)
 		frappe.db.set_value("Expense Claim", doc.name, "owner", MGMT, update_modified=False)
-		with self.assertRaisesRegex(frappe.ValidationError, "never on their own claim"):
-			self.act(MGMT, doc.name)
-		self.assertEqual(self.row(doc.name).approval_status, "Draft")
+		self.act(MGMT, doc.name)
+		doc.reload()
+		self.assertEqual((doc.approval_status, doc.expenses[0].sanctioned_amount), ("Approved", 3500))
+		self.assertFalse(doc.expenses[0].custom_exception_approved)
+		self.assertEqual(self.notes(doc.name), [claim.FINAL_APPLICANT_NOTE])
 
 	def test_final_approval_needs_linked_login(self):
 		frappe.db.set_value("Employee", self.employee, "grade", TOP)
@@ -379,11 +431,13 @@ class TestTravelRouting(IntegrationTestCase):
 		self.act(HR_HEAD, doc.name)
 		frappe.db.set_value("Employee", self.employee, "user_id", None)
 		try:
-			with self.assertRaisesRegex(frappe.ValidationError, "no login linked"):
-				self.act(MGMT, doc.name)
+			self.act(MGMT, doc.name)
 		finally:
 			frappe.db.set_value("Employee", self.employee, "user_id", EMPLOYEE_USER)
-		self.assertEqual(self.row(doc.name).approval_status, "Draft")
+		doc.reload()
+		self.assertEqual((doc.approval_status, doc.expenses[0].sanctioned_amount), ("Approved", 8000))
+		self.assertFalse(doc.expenses[0].custom_exception_approved)
+		self.assertEqual(self.notes(doc.name), [claim.FINAL_NO_LOGIN_NOTE])
 
 	def test_final_flag_not_reachable_from_desk_save(self):
 		"""The last level's approver approving by a plain Desk save would skip the exceptions: refused, the
