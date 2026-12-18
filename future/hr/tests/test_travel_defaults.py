@@ -6,7 +6,7 @@ import json
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from future.hr.travel import defaults, policy
+from future.hr.travel import defaults, policy, policy_data
 
 SETTINGS = policy.SETTINGS
 MATCHED = "Zonal Coordinator"  # Annexure 1: Primary Management
@@ -140,6 +140,92 @@ class TestTravelDefaults(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			_apply(dry_run=1)
 
+	def test_employee_role_user_is_refused(self):
+		email = "zz.travel.employee@example.com"
+		if not frappe.db.exists("User", email):
+			user = frappe.get_doc(
+				{"doctype": "User", "email": email, "first_name": "ZZ Travel", "send_welcome_email": 0}
+			)
+			user.append("roles", {"role": "Employee"})
+			user.insert(ignore_permissions=True)
+		self.assertNotIn("HR Manager", frappe.get_roles(email))
+		frappe.set_user(email)
+		with self.assertRaises(frappe.PermissionError):
+			_apply(dry_run=1)
+		with self.assertRaises(frappe.PermissionError):
+			_apply(dry_run=0)
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.count(policy.TABLES["travel_da_rates"]), 0)
+
+	def test_seeded_tables_equal_the_policy(self):
+		"""Every seeded row, and only those, against the PDF's values in policy_data."""
+		_apply()
+		pd = policy_data
+		cats = pd.CITY_CATEGORIES
+
+		def rows(field, fields):
+			return {tuple(r[f] for f in fields) for r in _rows(field, fields)}
+
+		self.assertEqual(
+			rows("travel_city_categories", ["city", "category"]),
+			{(city, cat) for cat, entries in pd.CITIES.items() for entry in entries for city in entry},
+		)
+		self.assertEqual(
+			rows("travel_conveyance_rates", ["grade", "vehicle", "rate", "km_limit", "odometer_required"]),
+			set(pd.CONVEYANCE),
+		)
+		self.assertEqual(
+			rows("travel_da_rates", ["grade", "city_category", "amount"]),
+			{(g, c, a) for g, amounts in pd.DA.items() for c, a in zip(cats, amounts, strict=True)},
+		)
+		self.assertEqual(
+			rows("travel_hotel_limits", ["grade", "city_category", "amount"]),
+			{(g, c, a) for g, amounts in pd.HOTEL.items() for c, a in zip(cats, amounts, strict=True)},
+		)
+		expected_fares = {
+			(g, mode, cls, int((g, mode, cls) in pd.FARE_APPROVAL), pd.FARE_REMARKS.get((g, mode)) or None)
+			for g, modes in pd.FARES.items()
+			for mode, classes in modes.items()
+			for cls in classes
+		}
+		seeded = {
+			(g, m, c, a, r or None)
+			for g, m, c, a, r in rows(
+				"travel_fare_entitlements", ["grade", "mode", "travel_class", "approval_required", "remarks"]
+			)
+		}
+		self.assertEqual(seeded, expected_fares)
+		matrix = [(r.nature, r.level) for r in _rows("travel_approval_matrix", ["nature", "level"])]
+		self.assertEqual(matrix, [(n, lv) for n, levels in pd.APPROVALS.items() for lv in levels])
+		designations = frappe.get_all("Designation", pluck="name")
+		self.assertEqual(
+			rows("travel_designation_grades", ["designation", "grade"]),
+			{(d, defaults.annexure_grade(d)) for d in designations if defaults.annexure_grade(d)},
+		)
+
+	def test_fare_classes_are_cumulative_and_canonical(self):
+		_apply()
+		fares = {
+			(r.grade, r.mode, r.travel_class)
+			for r in _rows("travel_fare_entitlements", ["grade", "mode", "travel_class"])
+		}
+		self.assertIn((policy.TOP, "Air", "Premium Economy"), fares)
+		self.assertNotIn((policy.MIDDLE, "Air", "Premium Economy"), fares)
+		self.assertIn((policy.PRIMARY, "Rail", "AC Chair Car"), fares)
+		self.assertIn((policy.ASSOCIATES, "Rail", "Second Sitting / General"), fares)
+		self.assertNotIn((policy.ASSOCIATES, "Rail", "AC Chair Car"), fares)
+		for _g, mode, cls in fares:
+			self.assertIn(cls, policy_data.FARE_CLASSES[mode])
+		chair = _row(
+			"travel_fare_entitlements", grade=policy.PRIMARY, mode="Rail", travel_class="AC Chair Car"
+		)
+		self.assertEqual(chair.remarks, policy_data.NO_VANDE_BHARAT)
+
+	def test_plural_designations_match(self):
+		for name in ("Senior Associates", "Senior Executives", "Team Leads"):
+			self.assertEqual(defaults.annexure_grade(name), policy.ASSOCIATES)
+		self.assertEqual(defaults.annexure_grade("  team   LEAD "), policy.ASSOCIATES)
+
 	# -- apply -----------------------------------------------------------------------------------
 
 	def test_apply_seeds_the_policy_tables(self):
@@ -199,6 +285,33 @@ class TestTravelDefaults(IntegrationTestCase):
 		self.assertEqual(again["changes"], [])
 		self.assertEqual(_apply()["changes"], [])
 		self.assertEqual(_state(), after_first)
+
+	def test_hr_zero_is_kept(self):
+		"""Ruling TR-3: a deliberate 0 on an existing row is HR's value (km limit 0 = no limit)."""
+		frappe.get_doc({"doctype": "Employee Grade", "__newname": policy.TOP}).insert()
+		_add_row("travel_conveyance_rates", grade=policy.TOP, vehicle="Four-Wheeler", rate=12, km_limit=0)
+		_add_row("travel_da_rates", grade=policy.TOP, city_category="A", amount=0)
+		result = _apply()
+		row = _row("travel_conveyance_rates", grade=policy.TOP, vehicle="Four-Wheeler")
+		self.assertEqual(row.km_limit, 0)
+		self.assertEqual(_row("travel_da_rates", grade=policy.TOP, city_category="A").amount, 0)
+		kept = {(k["doctype"], k["name"], k["field"]) for k in result["kept"]}
+		self.assertIn(("Travel Conveyance Rate", f"{policy.TOP} / Four-Wheeler", "km_limit"), kept)
+		self.assertIn(("Travel DA Rate", f"{policy.TOP} / A", "amount"), kept)
+		changed = {(c["doctype"], c["field"]) for c in result["changes"] if c["action"] == "set"}
+		self.assertNotIn(("Travel Conveyance Rate", "km_limit"), changed)
+		self.assertNotIn(("Travel DA Rate", "amount"), changed)
+
+	def test_missing_value_is_filled(self):
+		"""Only None / "" is missing: a row HR added without a grade gets the designation's grade. (Number
+		columns are NOT NULL DEFAULT 0 in the database, so a number is never missing: its 0 is kept.)"""
+		_add_row("travel_designation_grades", designation=self.matched, grade=None)
+		result = _apply()
+		self.assertEqual(_row("travel_designation_grades", designation=self.matched).grade, policy.PRIMARY)
+		self.assertIn(
+			("Travel Designation Grade", self.matched, "grade"),
+			{(c["doctype"], c["name"], c["field"]) for c in result["changes"] if c["action"] == "set"},
+		)
 
 	def test_never_overwrites_hr_values(self):
 		# HR's own value before the first apply

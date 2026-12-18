@@ -13,15 +13,18 @@ import frappe
 from frappe import _
 from frappe.utils import cint, escape_html, flt
 
-from future.hr.travel.policy import (
-	ASSOCIATES,
-	CLAIM_TYPES,
-	GRADES,
-	MIDDLE,
-	PRIMARY,
-	SETTINGS,
-	TABLES,
-	TOP,
+from future.hr.travel.policy import CLAIM_TYPES, GRADES, SETTINGS, TABLES
+from future.hr.travel.policy_data import (
+	ANNEXURE,
+	APPROVALS,
+	CITIES,
+	CITY_CATEGORIES,
+	CONVEYANCE,
+	DA,
+	FARE_APPROVAL,
+	FARE_REMARKS,
+	FARES,
+	HOTEL,
 )
 
 APPLIED_FIELD = "travel_defaults_applied"
@@ -31,150 +34,6 @@ MANAGER_ROLES = ("HR Manager", "System Manager")
 CLAIM_TYPE = "Expense Claim Type"
 GRADE = "Employee Grade"
 MATRIX = "travel_approval_matrix"
-
-# -- the policy's values ---------------------------------------------------------------------------
-
-# Annexure 1: grade -> entries; an entry is its Annexure wording followed by the other names that
-# match it (abbreviations, singulars). Designations are matched without regard to case or spacing.
-ANNEXURE = {
-	TOP: (
-		("Chairman",),
-		("Managing Director", "MD"),
-		("CEO", "Chief Executive Officer"),
-		("COO", "Chief Operating Officer"),
-		("CFO", "Chief Financial Officer"),
-		("CTO", "Chief Technology Officer"),
-		("Director",),
-		("Senior Vice President", "SVP"),
-		("Vice President", "VP"),
-		("Associate Vice President", "AVP"),
-	),
-	MIDDLE: (
-		("General Manager", "GM"),
-		("Deputy General Manager", "DGM"),
-		("Associate General Manager", "AGM"),
-	),
-	PRIMARY: (
-		("Senior Manager",),
-		("Manager",),
-		("Associate Manager",),
-		("Assistant Manager",),
-		("Academic Director",),
-		("Academic/Zonal Head", "Academic Head", "Zonal Head"),
-		("Academic/Zonal Coordinator", "Academic Coordinator", "Zonal Coordinator"),
-		("Faculties", "Faculty"),
-	),
-	ASSOCIATES: (
-		("Team Leads", "Team Lead", "Team Leader"),
-		("Senior Associates / Executives", "Senior Associate", "Senior Executive"),
-		("Associates / Executives", "Associate", "Executive"),
-		("Junior Associates / Executives", "Junior Associate", "Junior Executive"),
-	),
-}
-
-# City classification; each city followed by other names it goes by. Any other city is category C.
-CITIES = {
-	"A": (
-		("Bengaluru", "Bangalore"),
-		("Chennai", "Madras"),
-		(
-			"Delhi NCR",
-			"Delhi",
-			"New Delhi",
-			"Gurugram",
-			"Gurgaon",
-			"Noida",
-			"Greater Noida",
-			"Ghaziabad",
-			"Faridabad",
-		),
-		("Hyderabad",),
-		("Kolkata", "Calcutta"),
-		("Mumbai", "Bombay"),
-		("Pune",),
-		("Ahmedabad",),
-	),
-	"B": (
-		("Kochi", "Cochin", "Ernakulam"),
-		("Thiruvananthapuram", "Trivandrum"),
-		("Kozhikode", "Calicut"),
-		("Coimbatore",),
-		("Mysuru", "Mysore"),
-		("Indore",),
-		("Jaipur",),
-		("Lucknow",),
-		("Bhubaneswar",),
-		("Chandigarh",),
-		("Nagpur",),
-		("Visakhapatnam", "Vizag"),
-		("Vijayawada",),
-	),
-}
-
-# Local conveyance: (grade, vehicle, rate per km, km limit per day, odometer photos required).
-# The policy groups Middle and Primary Management; Associates have no four-wheeler rate.
-CONVEYANCE = (
-	(TOP, "Four-Wheeler", 12, 100, 0),
-	(TOP, "Two-Wheeler", 7, 50, 0),
-	(MIDDLE, "Four-Wheeler", 10, 100, 1),
-	(MIDDLE, "Two-Wheeler", 5, 50, 1),
-	(PRIMARY, "Four-Wheeler", 10, 100, 1),
-	(PRIMARY, "Two-Wheeler", 5, 50, 1),
-	(ASSOCIATES, "Two-Wheeler", 6, 50, 1),
-)
-
-# per day (DA) and per night incl. taxes (hotel), by city category A / B / C
-DA = {
-	TOP: (1500, 1250, 1000),
-	MIDDLE: (1000, 1000, 800),
-	PRIMARY: (750, 600, 600),
-	ASSOCIATES: (600, 500, 500),
-}
-HOTEL = {
-	TOP: (8000, 6000, 4500),
-	MIDDLE: (3500, 3000, 2500),
-	PRIMARY: (2500, 2500, 2000),
-	ASSOCIATES: (2000, 2000, 1750),
-}
-
-# Travel entitlement matrix: the classes each grade may use, its entitled class and every cheaper one
-# (the policy asks for the most economical mode). (class, approval required)
-NO_VANDE_BHARAT = "Excluding Vande Bharat trains"
-RAIL = ("AC 1-Tier", "AC 2-Tier", "AC 3-Tier", "Sleeper")
-FARES = {
-	TOP: {
-		"Air": (("Business", 0), ("Economy", 0)),
-		"Rail": [(c, 0) for c in RAIL],
-		"Bus": [
-			(c, 0)
-			for c in ("Volvo", "AC Sleeper", "Multi-Axle", "Semi-Sleeper", "AC Seater", "Non-AC Sleeper")
-		],
-	},
-	MIDDLE: {
-		"Air": (("Economy", 0),),
-		"Rail": [(c, 0) for c in RAIL[1:]],
-		"Bus": [(c, 0) for c in ("Volvo", "AC Sleeper", "Semi-Sleeper", "AC Seater", "Non-AC Sleeper")],
-	},
-	PRIMARY: {
-		"Air": (("Economy", 1),),
-		"Rail": [(c, 0) for c in RAIL[2:]],
-		"Bus": [(c, 0) for c in ("AC Sleeper", "Semi-Sleeper", "AC Seater", "Non-AC Sleeper")],
-	},
-	ASSOCIATES: {
-		"Air": (("Economy", 1),),
-		"Rail": [(c, 0) for c in RAIL[3:]],
-		"Bus": [(c, 0) for c in ("AC Seater", "Semi-Sleeper", "Non-AC Sleeper")],
-	},
-}
-
-# Approval matrix: nature -> approvers in order
-APPROVALS = {
-	"Local Conveyance": ("Reporting Manager / Department Head",),
-	"Inland Travel": ("Department Head", "HR Head"),
-	"Travel Advance": ("Department Head", "HR Head", "Finance Head"),
-	"Policy Exception": ("HR Head", "Management"),
-	"Upgrade": ("HR Head / Management",),
-}
 
 # table field -> (key fields, value fields)
 TABLE_FIELDS = {
@@ -202,7 +61,6 @@ def annexure_grade(designation) -> str | None:
 
 def _policy_rows(designations) -> dict:
 	"""table field -> [values dict], from the policy (and the site's designations for the grade map)."""
-	categories = ("A", "B", "C")
 	return {
 		"travel_designation_grades": [
 			{"designation": d, "grade": annexure_grade(d)} for d in designations if annexure_grade(d)
@@ -220,24 +78,24 @@ def _policy_rows(designations) -> dict:
 		"travel_da_rates": [
 			{"grade": g, "city_category": c, "amount": a}
 			for g, amounts in DA.items()
-			for c, a in zip(categories, amounts, strict=True)
+			for c, a in zip(CITY_CATEGORIES, amounts, strict=True)
 		],
 		"travel_hotel_limits": [
 			{"grade": g, "city_category": c, "amount": a}
 			for g, amounts in HOTEL.items()
-			for c, a in zip(categories, amounts, strict=True)
+			for c, a in zip(CITY_CATEGORIES, amounts, strict=True)
 		],
 		"travel_fare_entitlements": [
 			{
 				"grade": g,
 				"mode": mode,
 				"travel_class": cls,
-				"approval_required": approval,
-				"remarks": NO_VANDE_BHARAT if mode == "Rail" and g in (PRIMARY, ASSOCIATES) else "",
+				"approval_required": int((g, mode, cls) in FARE_APPROVAL),
+				"remarks": FARE_REMARKS.get((g, mode), ""),
 			}
 			for g, modes in FARES.items()
 			for mode, classes in modes.items()
-			for cls, approval in classes
+			for cls in classes
 		],
 	}
 
@@ -378,8 +236,8 @@ class _Plan:
 					continue
 				label = f"{table_label}: {_(child_meta.get_label(f))}"
 				remembered = row_entry in self.applied or (child, key, f) in self.applied
-				fillable = child_meta.get_field(f).fieldtype != "Check"
-				if _blank(now) and not remembered and fillable:
+				# ruling TR-3: only a missing value is filled; a 0 or an unticked box is HR's value
+				if now in (None, "") and not remembered:
 					self.fills.append((child, current.name, f, policy))
 					self._change("set", child, key, f, label, now, policy, (child, key, f))
 				else:
