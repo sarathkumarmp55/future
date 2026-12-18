@@ -254,6 +254,24 @@ class TestTravelMatrix(IntegrationTestCase):
 		)
 		self.assertNotIn(trip.name, self.queue(FINANCE, "travel"))
 
+	def test_finance_head_gives_the_final_approval(self):
+		"""The matrix variant where the Finance Head holds Expense Approver: Faisal's own final approval submits
+		the request and creates the submitted advance (no HR Manager on his behalf)."""
+		frappe.get_doc("User", FINANCE).add_roles("Expense Approver")
+		frappe.clear_cache(user=FINANCE)
+		trip = self.new_request(custom_advance_needed=1, custom_advance_amount=4000)
+		self.act(DH, "Travel Request", trip.name)
+		self.act(HR_HEAD, "Travel Request", trip.name)
+		self.assert_turn("Travel Request", trip.name, FINANCE, on_behalf=())
+		self.assertIn(trip.name, self.queue(FINANCE, "travel"))
+		self.act(FINANCE, "Travel Request", trip.name)
+
+		self.assertEqual(self.trail("Travel Request", trip.name), [(1, DH), (2, HR_HEAD), (3, FINANCE)])
+		self.assertEqual(frappe.db.get_value("Travel Request", trip.name, "docstatus"), 1)
+		(advance,) = self.advances(trip.name)
+		self.assertEqual((advance.docstatus, advance.advance_amount), (1, 4000))
+		self.assertNotIn(trip.name, self.queue(FINANCE, "travel"))
+
 	# -- Policy Exception -------------------------------------------------------------------------------
 
 	def test_policy_exception(self):

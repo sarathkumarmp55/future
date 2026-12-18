@@ -57,6 +57,7 @@ def travel_audit() -> dict:
 			_switch(),
 			_approver_users(),
 			_employee_grades(site),
+			_employee_logins(site),
 			_designations(site),
 			_departments(site),
 			_rates(site),
@@ -103,6 +104,7 @@ class _Site:
 				"designation",
 				"grade",
 				"employee_advance_account",
+				"user_id",
 			],
 			order_by="name asc",
 		)
@@ -189,6 +191,20 @@ def _employee_grades(site) -> dict:
 		items,
 		"Set the Grade on the Employee, or map the designation in Travel Grades & Cities. Without a grade "
 		"every travel line of the employee needs a policy exception.",
+	)
+
+
+def _employee_logins(site) -> dict:
+	"""TR-15: a policy exception is never approved on a claim whose employee has no login."""
+	items = [
+		_item(f"{e.name}: {e.employee_name}", _("no user linked")) for e in site.employees if not e.user_id
+	]
+	return _check(
+		"employee_logins",
+		"Active employees without a user",
+		items,
+		"Link a user to each employee who claims travel.",
+		bad=WARN,
 	)
 
 

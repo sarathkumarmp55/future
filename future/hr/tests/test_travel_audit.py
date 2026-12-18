@@ -23,6 +23,7 @@ KEYS = [
 	"switch",
 	"approver_users",
 	"employee_grades",
+	"employee_logins",
 	"designations",
 	"departments",
 	"rates",
@@ -134,6 +135,17 @@ class TestTravelAudit(IntegrationTestCase):
 		self.assertEqual(items["Finance Head"], "not set")
 		self.assertIn("disabled", items["Management user"])
 		self.assertNotIn("HR Head", items)  # HR_HEAD: enabled, Expense Approver
+
+	def test_employees_without_a_user(self):
+		"""TR-15: exception approval is refused for an employee without a login: a warning, count + first 50."""
+		check = self.run_audit()["employee_logins"]
+		self.assertNotIn(self.employee, " ".join(self.names(check)))  # fatma has a login
+		frappe.db.set_value("Employee", self.employee, "user_id", None)
+		check = self.run_audit()["employee_logins"]
+		self.assertEqual(check["status"], "warn")
+		self.assertTrue(any(n.startswith(f"{self.employee}:") for n in self.names(check)))
+		self.assertEqual(check["fix"], "Link a user to each employee who claims travel.")
+		self.assertGreaterEqual(check["count"], len(check["items"]))
 
 	def test_grades_and_designations(self):
 		designation = "ZZ Travel Audit Role"
