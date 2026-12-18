@@ -586,6 +586,172 @@ class TestTravelRequest(IntegrationTestCase):
 		with app_asks_for("travel"):
 			self.assertEqual(render.event_and_kind(row), ("other", "travel"))
 
+	# -- final fix wave (TR-48) ----------------------------------------------------------------------
+
+	def employee_advance(self, user=EMPLOYEE_USER, employee=None, **values):
+		"""An Employee Advance `user` saves (fatma's own by default), with frappe's permission check skipped:
+		what is tested is the travel guard (an employee holds create / write on Employee Advance)."""
+		frappe.set_user(user)
+		try:
+			doc = frappe.get_doc(
+				{
+					"doctype": "Employee Advance",
+					"employee": employee or self.employee,
+					"company": COMPANY,
+					"posting_date": nowdate(),
+					"purpose": "Trip money",
+					"advance_amount": 1000,
+					"currency": frappe.get_cached_value("Company", COMPANY, "default_currency"),
+					**values,
+				}
+			)
+			doc.flags.ignore_permissions = True
+			return doc.insert()
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_employee_made_advance_not_adopted(self):
+		"""An advance fatma raised and pointed at her request (as before the guard existed) is never taken as
+		the request's advance: the approval creates its own, at the approved amount."""
+		doc = self.new_request(custom_advance_amount=4000)
+		planted = self.employee_advance(advance_amount=99999)
+		frappe.db.set_value("Employee Advance", planted.name, request.ADVANCE_BACK_LINK_FIELD, doc.name)
+		self.approve_all(doc.name)
+		link = self.row(doc.name).get(request.ADVANCE_LINK_FIELD)
+		self.assertNotEqual(link, planted.name)
+		self.assertEqual(
+			frappe.db.get_value("Employee Advance", link, ["advance_amount", "docstatus"]), (4000, 1)
+		)
+
+	def test_employee_cannot_link_advance(self):
+		doc = self.new_request(custom_advance_amount=4000)
+		self.approve_all(doc.name)
+		with self.assertRaises(frappe.PermissionError):
+			self.employee_advance(advance_amount=1000, **{request.ADVANCE_BACK_LINK_FIELD: doc.name})
+		own = self.employee_advance()
+		own.set(request.ADVANCE_BACK_LINK_FIELD, doc.name)
+		own.flags.ignore_permissions = True
+		frappe.set_user(EMPLOYEE_USER)
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				own.save()
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_employee_cannot_raise_linked_draft_amount(self):
+		frappe.db.set_value("Company", COMPANY, "default_employee_advance_account", None)
+		frappe.db.set_value("Employee", self.employee, "employee_advance_account", None)
+		doc = self.new_request(custom_advance_amount=4000)
+		self.approve_all(doc.name)
+		(draft,) = self.advances(doc.name)
+		self.assertEqual(draft.docstatus, 0)
+		advance = frappe.get_doc("Employee Advance", draft.name)
+		advance.advance_amount = 40000
+		advance.flags.ignore_permissions = True
+		frappe.set_user(EMPLOYEE_USER)
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				advance.save()
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Employee Advance", draft.name, "advance_amount"), 4000)
+
+	def test_hr_can_link_within_limit(self):
+		approved = self.new_request(custom_advance_amount=4000)
+		self.approve_all(approved.name)
+		link = {request.ADVANCE_BACK_LINK_FIELD: approved.name}
+		ok = self.employee_advance(HR_MANAGER, advance_amount=3000, **link)
+		self.assertEqual(ok.get(request.ADVANCE_BACK_LINK_FIELD), approved.name)
+		with self.assertRaisesRegex(frappe.ValidationError, "more than the advance approved"):
+			self.employee_advance(HR_MANAGER, advance_amount=5000, **link)
+		draft = self.new_request(custom_advance_amount=4000)
+		with self.assertRaisesRegex(frappe.ValidationError, "not approved"):
+			self.employee_advance(HR_MANAGER, **{request.ADVANCE_BACK_LINK_FIELD: draft.name})
+		other = self.seed["hr_employee"]
+		with self.assertRaisesRegex(frappe.ValidationError, "another employee"):
+			self.employee_advance(HR_MANAGER, employee=other, **link)
+		# HR may change a linked advance's amount, within the request's
+		ok.advance_amount = 3500
+		frappe.set_user(HR_MANAGER)
+		try:
+			ok.flags.ignore_permissions = True
+			ok.save()
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_amended_request_keeps_the_open_advance(self):
+		doc = self.new_request(custom_advance_amount=4000)
+		self.approve_all(doc.name)
+		(first,) = self.advances(doc.name)
+		old = frappe.get_doc("Travel Request", doc.name)
+		old.flags.ignore_links = True  # the submitted advance links to it: Accounts keep it open
+		old.cancel()
+		amended = frappe.copy_doc(old, ignore_no_copy=False)  # as the desk's Amend copies
+		amended.amended_from = old.name
+		amended.docstatus = 0
+		frappe.set_user(EMPLOYEE_USER)
+		try:
+			amended.insert(ignore_permissions=True)
+		finally:
+			frappe.set_user("Administrator")
+		self.approve_all(amended.name)
+		self.assertEqual(self.row(amended.name).docstatus, 1)
+		self.assertEqual(self.advances(amended.name), [first])  # the same advance, now this request's
+		self.assertEqual(
+			frappe.get_all(
+				"Employee Advance", {"employee": self.employee, "docstatus": 1}, pluck="name"
+			).count(first.name),
+			1,
+		)
+		self.assertEqual(self.row(amended.name).get(request.ADVANCE_LINK_FIELD), first.name)
+		notes = frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Travel Request", "reference_name": amended.name},
+			pluck="content",
+		)
+		self.assertTrue(any("Accounts" in n and first.name in n for n in notes), notes)
+
+	def test_international_request_adds_management(self):
+		doc = self.new_request(travel_type="International", custom_advance_amount=4000)
+		self.assertEqual(
+			self.row(doc.name).levels,
+			[
+				(HR_USER, "Department Head"),
+				(HR_HEAD, "HR Head"),
+				(FINANCE, "Finance Head"),
+				(MGMT, "Management"),
+			],
+		)
+		domestic = self.new_request()
+		self.assertEqual(self.row(domestic.name).levels, [(HR_USER, "Department Head"), (HR_HEAD, "HR Head")])
+
+	def test_routed_requests_stay_in_the_queue_after_switch_off(self):
+		doc = self.new_request()
+		self.switch(False)
+		frappe.set_user(HR_USER)
+		try:
+			self.assertEqual([r["name"] for r in approvals.queue("travel")], [doc.name])
+			self.assertEqual(KINDS["travel"].count(HR_USER), 1)
+			with app_asks_for("travel"):
+				self.assertEqual(approvals.counts()["travel"], 1)
+		finally:
+			frappe.set_user("Administrator")
+		self.switch(False)
+		self.new_request()  # a stock request: never in a queue
+		self.assertEqual(KINDS["travel"].count(HR_USER), 1)
+
+	def test_cancelled_request_advance_not_reminded_or_listed(self):
+		from future.future.report.outstanding_travel_advances import outstanding_travel_advances as report
+
+		name, _advance = self.approved_with_advance(30)
+		self.assertIn(name, [r.travel_request for r in settlement.outstanding()])
+		old = frappe.get_doc("Travel Request", name)
+		old.flags.ignore_links = True
+		old.cancel()
+		self.assertNotIn(name, [r.travel_request for r in settlement.outstanding()])
+		self.assertEqual(settlement.remind()["reminded"], 0)
+		self.assertNotIn(name, [r.get("travel_request") for r in report.execute({})[1]])
+
 	# -- settlement (TR-30) ------------------------------------------------------------------------
 
 	def approved_with_advance(self, trip_end_days_ago: int, amount=4000, paid=True):

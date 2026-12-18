@@ -237,6 +237,8 @@ doc_events = {
     },
     "Employee Advance": {
         "before_validate": _REQUEST_EMPLOYEE_GUARD,
+        # Travel policy (TR-48): only the approval flow, HR or Accounts link an advance to a Travel Request.
+        "validate": "future.hr.travel.request.guard_employee_advance",
         "on_trash": "future.mobile.utils.approvers.guard_employee_advance_delete",
         "after_delete": "future.mobile.kinds.base.remove_request_references",
     },

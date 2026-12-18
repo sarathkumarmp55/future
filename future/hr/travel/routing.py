@@ -32,6 +32,8 @@ MATRIX_FIELD = "travel_approval_matrix"
 # The levels in their fixed order (TR-18); "A / B" levels resolve to one of these.
 ORDER = ("Reporting Manager", "Department Head", "HR Head", "Finance Head", "Management")
 ALTERNATIVE = " / "
+MANAGEMENT = "Management"
+INTERNATIONAL = "International"
 # Items of a local trip unless the line's one-way distance is beyond the local distance.
 INLAND_ITEMS = claim.INLAND_ITEMS
 # Fare reasons the engine gives a class outside the grade's entitlement (engine._fare).
@@ -58,6 +60,12 @@ def is_travel_doc(doc) -> bool:
 	if doc.get("doctype") == "Travel Request":
 		return True
 	return any(row.get(claim.ITEM_FIELD) for row in doc.get("expenses") or [])
+
+
+def is_international(doc) -> bool:
+	"""A Travel Request for international travel (HRMS travel_type): Management approves it, after the
+	matrix's levels (design: international = Management approval, no rate checks)."""
+	return doc.get("doctype") == "Travel Request" and doc.get("travel_type") == INTERNATIONAL
 
 
 def natures(doc) -> list[str]:
@@ -120,6 +128,8 @@ def travel_levels(doc, missing: list | None = None) -> list[tuple[str, str]]:
 		for level in table.get(nature, ()):
 			if level not in wanted:
 				wanted.append(level)
+	if is_international(doc) and MANAGEMENT not in wanted:
+		wanted.append(MANAGEMENT)  # international travel: Management approves (spec), after the others
 	if not wanted:
 		return []
 	who = _Resolver(doc)

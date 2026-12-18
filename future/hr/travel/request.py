@@ -96,6 +96,28 @@ UNROUTED_DECIDE_MESSAGE = (
 	"while the travel policy is on."
 )
 SAVEPOINT = "travel_request_advance"
+# frappe.flags (request-local, never from the client): create_advance is creating / re-linking an advance.
+ADVANCE_FLOW_FLAG = "travel_request_advance_flow"
+# Who may link an Employee Advance to a Travel Request, or change a linked advance's amount, by hand.
+ADVANCE_LINK_ROLES = frozenset({"HR Manager", "Accounts Manager", "System Manager"})
+LINK_REFUSED = "Only HR or Accounts can link an Employee Advance to a Travel Request."
+AMOUNT_REFUSED = (
+	"The amount of an advance for a Travel Request comes from the approved request. "
+	"Only HR or Accounts can change it."
+)
+LINK_NOT_APPROVED = (
+	"Travel Request {0} is not approved: an advance can only be linked to an approved request."
+)
+LINK_OTHER_EMPLOYEE = "Travel Request {0} belongs to another employee."
+LINK_ABOVE_REQUEST = "The advance ({0}) is more than the advance approved on Travel Request {1} ({2})."
+AMENDED_NOTE = (
+	"Employee Advance {0} of the amended request {1} is still open: it now belongs to this request, and no "
+	"second advance was created. Accounts: check it against this request's advance of {2}."
+)
+AMENDED_KEPT_NOTE = (
+	"Employee Advance {0} of the amended request {1} is still open, so no second advance was created. "
+	"Accounts: settle or cancel it, then create this request's advance of {2} by hand."
+)
 
 
 def is_routed(doc) -> bool:
@@ -325,13 +347,14 @@ def create_advance(doc) -> str | None:
 	amount = flt(doc.get(ADVANCE_FIELD), 2)
 	if amount <= 0 or not frappe.get_meta(ADVANCE_DOCTYPE).has_field(ADVANCE_BACK_LINK_FIELD):
 		return None
-	existing = doc.get(ADVANCE_LINK_FIELD) or frappe.db.get_value(
-		ADVANCE_DOCTYPE, {ADVANCE_BACK_LINK_FIELD: doc.name, "docstatus": ("<", 2)}, "name"
-	)
-	if existing and frappe.db.exists(ADVANCE_DOCTYPE, existing):
-		if doc.get(ADVANCE_LINK_FIELD) != existing:
-			doc.db_set(ADVANCE_LINK_FIELD, existing, update_modified=False)
+	# Adopted only from the server's own link (custom_employee_advance, set by this flow): never an advance
+	# found by its back-link, which an employee can set on an advance of their own (TR-48).
+	existing = _open_advance(doc.get(ADVANCE_LINK_FIELD))
+	if existing:
 		return existing
+	amended = _amended_chain_advance(doc)
+	if amended:
+		return _take_over(doc, *amended, amount)
 
 	employee = frappe.db.get_value(
 		"Employee", doc.employee, ["company", "salary_currency", "employee_advance_account"], as_dict=True
@@ -357,7 +380,8 @@ def create_advance(doc) -> str | None:
 	frappe.db.savepoint(SAVEPOINT)
 	try:
 		advance.flags.ignore_permissions = True
-		advance.insert()
+		with advance_flow():
+			advance.insert()
 	except frappe.ValidationError as e:
 		# not even a draft (a closed employee, a refused field ...): the approval stands, Accounts are told
 		frappe.db.rollback(save_point=SAVEPOINT)
@@ -370,7 +394,8 @@ def create_advance(doc) -> str | None:
 		frappe.db.savepoint(SAVEPOINT)
 		try:
 			advance.flags.ignore_permissions = True
-			advance.submit()
+			with advance_flow():
+				advance.submit()
 		except frappe.ValidationError as e:
 			frappe.db.rollback(save_point=SAVEPOINT)
 			frappe.clear_last_message()
@@ -382,6 +407,105 @@ def create_advance(doc) -> str | None:
 		doc.add_comment("Comment", note)
 		frappe.get_doc(ADVANCE_DOCTYPE, advance.name).add_comment("Comment", note)
 	return advance.name
+
+
+@contextmanager
+def advance_flow():
+	"""Within the block the Employee Advance saves are create_advance's own (guard_employee_advance)."""
+	was = frappe.flags.get(ADVANCE_FLOW_FLAG)
+	frappe.flags[ADVANCE_FLOW_FLAG] = True
+	try:
+		yield
+	finally:
+		frappe.flags[ADVANCE_FLOW_FLAG] = was
+
+
+def _open_advance(name) -> str | None:
+	"""`name` when it is an Employee Advance that is not cancelled."""
+	if not name:
+		return None
+	docstatus = frappe.db.get_value(ADVANCE_DOCTYPE, name, "docstatus")
+	return name if docstatus is not None and cint(docstatus) < 2 else None
+
+
+def _amended_chain_advance(doc) -> tuple[str, str] | None:
+	"""(advance, request) of an open advance the server linked to a request this one amends (at any depth)."""
+	seen = {doc.name}
+	name = doc.get("amended_from")
+	while name and name not in seen:
+		seen.add(name)
+		row = frappe.db.get_value(DOCTYPE, name, [ADVANCE_LINK_FIELD, "amended_from"], as_dict=True)
+		if not row:
+			return None
+		advance = _open_advance(row.get(ADVANCE_LINK_FIELD))
+		if advance:
+			return advance, name
+		name = row.amended_from
+	return None
+
+
+def _take_over(doc, advance: str, old_request: str, amount: float) -> str:
+	"""The amended request's open advance becomes this request's (no second advance, TR-48), when it is the
+	same employee's and within this request's advance; otherwise it stays where it is. Either way a comment
+	tells Accounts."""
+	row = frappe.db.get_value(
+		ADVANCE_DOCTYPE, advance, ["employee", "advance_amount", "currency"], as_dict=True
+	)
+	money = fmt_money(amount, 2, row.currency)
+	if row.employee == doc.employee and flt(row.advance_amount, 2) <= amount:
+		frappe.db.set_value(
+			ADVANCE_DOCTYPE, advance, ADVANCE_BACK_LINK_FIELD, doc.name, update_modified=False
+		)
+		doc.db_set(ADVANCE_LINK_FIELD, advance, update_modified=False)
+		note = _(AMENDED_NOTE).format(advance, old_request, money)
+	else:
+		note = _(AMENDED_KEPT_NOTE).format(advance, old_request, money)
+	doc.add_comment("Comment", note)
+	frappe.get_doc(ADVANCE_DOCTYPE, advance).add_comment("Comment", note)
+	return advance
+
+
+def guard_employee_advance(doc, method=None):
+	"""Employee Advance validate (TR-48). An employee may raise advances of their own, but only create_advance
+	(ADVANCE_FLOW_FLAG) or HR Manager / Accounts Manager / System Manager links one to a Travel Request
+	(custom_travel_request) or changes it, and only HR or Accounts change a linked advance's amount. A linked
+	advance belongs to an approved (submitted) request of the same employee and is at most the request's
+	approved advance."""
+	if not doc.meta.has_field(ADVANCE_BACK_LINK_FIELD):
+		return
+	from future.mobile.utils.approvers import SYSTEM_FLAGS
+
+	if any(frappe.flags.get(flag) for flag in SYSTEM_FLAGS):
+		return
+	before = None if doc.is_new() else doc.get_doc_before_save()
+	link = doc.get(ADVANCE_BACK_LINK_FIELD) or None
+	old_link = (before.get(ADVANCE_BACK_LINK_FIELD) or None) if before is not None else None
+	privileged = bool(frappe.flags.get(ADVANCE_FLOW_FLAG)) or bool(
+		ADVANCE_LINK_ROLES.intersection(frappe.get_roles(frappe.session.user))
+	)
+	if link != old_link and not privileged:
+		frappe.throw(_(LINK_REFUSED), frappe.PermissionError)
+	if not link:
+		return
+	if (
+		not privileged
+		and before is not None
+		and flt(doc.advance_amount, 2) != flt(before.get("advance_amount"), 2)
+	):
+		frappe.throw(_(AMOUNT_REFUSED), frappe.PermissionError)
+	request = frappe.db.get_value(DOCTYPE, link, ["docstatus", "employee", ADVANCE_FIELD], as_dict=True)
+	if not request or cint(request.docstatus) != 1:
+		frappe.throw(_(LINK_NOT_APPROVED).format(link))
+	if request.employee != doc.employee:
+		frappe.throw(_(LINK_OTHER_EMPLOYEE).format(link))
+	if flt(doc.advance_amount, 2) > flt(request.get(ADVANCE_FIELD), 2):
+		frappe.throw(
+			_(LINK_ABOVE_REQUEST).format(
+				fmt_money(doc.advance_amount, 2, doc.currency),
+				link,
+				fmt_money(request.get(ADVANCE_FIELD), 2, doc.currency),
+			)
+		)
 
 
 def _reason(error) -> str:

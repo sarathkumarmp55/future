@@ -210,25 +210,29 @@ class TravelKind(Kind):
 		return travel_request.may_decide_unrouted(user, doc) and hr_may_open(user, self.doctype, doc)
 
 	def has_queue(self, user: str) -> bool:
-		"""The policy on, the app build asks for the kind, and the user approves travel requests: one of the
-		settings' travel approvers, or the current approver of an open request."""
-		if KEY not in client_kinds() or not enabled():  # a released build: not even a query
+		"""The app build asks for the kind, and the user approves travel requests: one of the settings'
+		travel approvers while the policy is on, or the current approver of an open routed request (also
+		after the policy is switched off: a request already on its levels is still decided on them)."""
+		if KEY not in client_kinds():  # a released build: not even a query
 			return False
-		named = {
-			frappe.db.get_single_value(SETTINGS, field)
-			for field in ("travel_hr_head", "travel_finance_head", "travel_management_user")
-		}
-		return user in named or bool(self._rows(user, ["name"], 1))
+		if enabled():
+			named = {
+				frappe.db.get_single_value(SETTINGS, field)
+				for field in ("travel_hr_head", "travel_finance_head", "travel_management_user")
+			}
+			if user in named:
+				return True
+		return bool(self._rows(user, ["name"], 1))
 
 	def queue(self, user: str) -> list:
-		if not enabled():
-			return []
+		"""Open requests on their levels waiting for `user`, switch on or off (as the Desk and the expense
+		kind: a stored level list is honoured after the switch goes off)."""
 		rows = self._rows(user, list(QUEUE_FIELDS), QUEUE_LIMIT)
 		share_names(rows)
 		return rows
 
 	def count(self, user: str) -> int:
-		return len(self._rows(user, ["name"], 0)) if enabled() else 0
+		return len(self._rows(user, ["name"], 0))
 
 	def _rows(self, user: str, fields: list, limit: int) -> list:
 		"""Open requests at a level `user` holds now (chain.is_current_approver), never their own."""

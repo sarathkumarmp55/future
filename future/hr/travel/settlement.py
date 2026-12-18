@@ -97,8 +97,8 @@ def outstanding(today=None, filters: dict | None = None, permitted: bool = False
 	for a in advances:
 		trip = trips.get(a.custom_travel_request)
 		pending = flt(a.paid_amount) - flt(a.claimed_amount) - flt(a.return_amount)
-		if not trip or not trip.custom_trip_end or flt(pending, 2) <= 0:
-			continue
+		if not trip or cint(trip.docstatus) == 2 or not trip.custom_trip_end or flt(pending, 2) <= 0:
+			continue  # a cancelled request's advance is Accounts' (TR-48), not a settlement reminder
 		trip_end = getdate(get_datetime(trip.custom_trip_end))
 		worked = working_days_after(a.employee, trip_end, today)
 		rows.append(
