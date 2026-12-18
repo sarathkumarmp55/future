@@ -15,7 +15,11 @@ function preview_policy_defaults(frm) {
 		if (!message.changes.length) {
 			frappe.msgprint({
 				title: __("Apply Policy Defaults"),
-				message: [__("Nothing to change: every policy default is already set."), ...message.notes]
+				message: [
+					__("Nothing to change: every policy default is already set."),
+					...(message.kept || []).map((k) => `${k.name}: ${k.label} (${k.status})`),
+					...message.notes,
+				]
 					.map((line) => `<p>${frappe.utils.escape_html(line)}</p>`)
 					.join(""),
 			});
@@ -27,16 +31,25 @@ function preview_policy_defaults(frm) {
 			fields: [{ fieldtype: "HTML", fieldname: "preview" }],
 			primary_action_label: __("Apply"),
 			primary_action() {
-				frappe
-					.call({ method: POLICY_METHOD, args: { dry_run: 0 }, freeze: true })
-					.then(({ message: applied }) => {
+				const button = dialog.get_primary_btn();
+				if (button.prop("disabled")) return;
+				button.prop("disabled", true); // one apply at a time
+				frappe.call({
+					method: POLICY_METHOD,
+					args: { dry_run: 0 },
+					freeze: true,
+					callback({ message: applied }) {
 						dialog.hide();
 						frappe.show_alert({
 							message: __("{0} policy defaults applied", [applied.changes.length]),
 							indicator: "green",
 						});
 						frm.reload_doc();
-					});
+					},
+					always() {
+						button.prop("disabled", false);
+					},
+				});
 			},
 		});
 		dialog.fields_dict.preview.$wrapper.html(preview_html(message));
@@ -44,7 +57,7 @@ function preview_policy_defaults(frm) {
 	});
 }
 
-function preview_html({ changes, notes }) {
+function preview_html({ changes, kept, notes }) {
 	const esc = (value) => frappe.utils.escape_html(value == null || value === "" ? "" : String(value));
 	const rows = changes
 		.map(
@@ -53,6 +66,16 @@ function preview_html({ changes, notes }) {
 				<td>${esc(c.label)}</td>
 				<td class="text-muted">${c.action === "create" ? "" : esc(c.old) || __("(blank)")}</td>
 				<td>${c.action === "create" ? __("Created") : esc(c.new)}</td>
+			</tr>`
+		)
+		.join("");
+	const kept_rows = (kept || [])
+		.map(
+			(k) => `<tr>
+				<td>${esc(k.name)}</td>
+				<td>${esc(k.label)}</td>
+				<td>${esc(k.value) || __("(blank)")}</td>
+				<td class="text-muted">${esc(k.status)}</td>
 			</tr>`
 		)
 		.join("");
@@ -65,6 +88,6 @@ function preview_html({ changes, notes }) {
 				<th>${__("Leave Type / Setting")}</th><th>${__("Rule")}</th>
 				<th>${__("Now")}</th><th>${__("Will be")}</th>
 			</tr></thead>
-			<tbody>${rows}</tbody>
+			<tbody>${rows}${kept_rows}</tbody>
 		</table>`;
 }

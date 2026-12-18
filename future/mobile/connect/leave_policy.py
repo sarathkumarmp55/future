@@ -9,15 +9,20 @@ first: it then only says what it would change.
 `credit_earned_leave` is the daily job (switch: el_auto_credit, off by default) that credits Earned
 Leave on the first service anniversary and every 1 January."""
 
+import json
 from datetime import date
 
 import frappe
 from frappe import _
-from frappe.utils import add_months, cint, escape_html, flt, getdate, nowdate
+from frappe.utils import add_days, add_months, cint, escape_html, flt, getdate, nowdate
 
 from future.mobile.connect.context import clear_settings_cache, get_settings
 
 SETTINGS = "Future Connect Settings"
+# Ruling LP-10: every (doctype, name, field) the action has applied, as JSON in this hidden settings
+# field. A remembered entry is never filled again, even when HR has since cleared it to 0 / blank.
+APPLIED_FIELD = "leave_policy_applied"
+CREATED = "__created__"  # the field of the entry remembering that the action created a leave type
 MANAGER_ROLES = ("HR Manager", "System Manager")
 BACKDATE_LIMIT_DAYS = 5  # every policy leave type except Sick Leave
 
@@ -47,7 +52,8 @@ SETTINGS_DEFAULTS = {
 def _policy(role, names) -> dict:
 	"""The policy's default rules for a role's leave type (the design's defaults table)."""
 	values = {
-		"cl": {"custom_max_days_per_month": 2, "custom_min_notice_days": 1},
+		# ruling LP-8: no minimum notice on CL (emergency CL is applied on return; backdate 5 covers it)
+		"cl": {"custom_max_days_per_month": 2},
 		# ruling LP-5: no attachment rule on Sick Leave until the apps can attach leave documents
 		"sl": {"custom_allowed_in_notice": 1},
 		"el": {
@@ -98,22 +104,43 @@ def _blank(value) -> bool:
 
 @frappe.whitelist(methods=["POST"])
 def apply_policy_defaults(dry_run=1) -> dict:
-	"""Fill the leave policy's default rules in where they are blank. As a dry run (the default)
-	nothing changes and the result lists what would. Returns {dry_run, changes, notes}; each change is
-	{action, doctype, name, field, label, old, new}."""
+	"""Fill the leave policy's default rules in where they are blank and the action has not filled
+	them before. As a dry run (the default) nothing changes and the result lists what would. Returns
+	{dry_run, changes, kept, notes}; each change is {action, doctype, name, field, label, old, new};
+	`kept` lists the defaults applied before that HR has since changed (kept as HR's value)."""
 	frappe.only_for(MANAGER_ROLES)
 	dry_run = bool(cint(dry_run))
-	changes, notes, work = _plan(get_settings())
+	changes, kept, notes, work = _plan(get_settings())
 	if changes and not dry_run:
-		_apply(work)
+		_apply(work, changes)
 		_comment(changes, notes)
-	return {"dry_run": dry_run, "changes": changes, "notes": notes}
+	return {"dry_run": dry_run, "changes": changes, "kept": kept, "notes": notes}
+
+
+def applied_entries() -> set[tuple[str, str, str]]:
+	"""The (doctype, name, field) entries the action has applied (ruling LP-10)."""
+	raw = frappe.db.get_single_value(SETTINGS, APPLIED_FIELD) if _has_applied_field() else None
+	try:
+		return {tuple(entry) for entry in json.loads(raw or "[]")}
+	except (TypeError, ValueError):
+		return set()
+
+
+def _has_applied_field() -> bool:
+	return frappe.get_meta(SETTINGS).has_field(APPLIED_FIELD)
+
+
+def _remember(changes):
+	entries = applied_entries() | {(c["doctype"], c["name"], c["field"] or CREATED) for c in changes}
+	frappe.db.set_single_value(SETTINGS, APPLIED_FIELD, json.dumps(sorted(entries)))
 
 
 def _plan(settings):
-	"""(changes, notes, work): what the defaults would change, and how _apply makes the change."""
+	"""(changes, kept, notes, work): what the defaults would change, what HR changed after an earlier
+	apply (kept), and how _apply makes the change."""
 	names = {role: settings.get(field) or default for role, (field, default, _new) in ROLES.items()}
-	changes, notes = [], []
+	applied = applied_entries()
+	changes, kept, notes = [], [], []
 	work = {"create": {}, "update": {}, "settings": {}}
 	settings_meta, type_meta = frappe.get_meta(SETTINGS), frappe.get_meta("Leave Type")
 	for role, name in names.items():
@@ -121,9 +148,20 @@ def _plan(settings):
 		values = _policy(role, names)
 		if frappe.db.exists("Leave Type", name):
 			current = frappe.db.get_value("Leave Type", name, list(values), as_dict=True)
-			todo = {f: v for f, v in values.items() if _blank(current.get(f))}
+			for f, v in values.items():
+				if ("Leave Type", name, f) in applied and current.get(f) != v:
+					kept.append(_kept("Leave Type", name, f, _(type_meta.get_label(f)), current.get(f), v))
+			todo = {
+				f: v
+				for f, v in values.items()
+				if _blank(current.get(f)) and ("Leave Type", name, f) not in applied
+			}
 			if todo:
 				work["update"][name] = todo
+		elif ("Leave Type", name, CREATED) in applied:
+			# created by the action and since deleted by HR: not created again
+			kept.append(_kept("Leave Type", name, None, _("Leave type (deleted)"), None, name))
+			continue
 		elif may_create:
 			current, todo = {}, values
 			work["create"][name] = values
@@ -143,6 +181,12 @@ def _plan(settings):
 		if not settings_meta.has_field(field):
 			continue
 		current = frappe.db.get_single_value(SETTINGS, field)
+		if (SETTINGS, SETTINGS, field) in applied:
+			if flt(current) != value:
+				kept.append(
+					_kept(SETTINGS, SETTINGS, field, _(settings_meta.get_label(field)), current, value)
+				)
+			continue
 		blank = current is None or current == ""
 		if not blank and flt(current) == value:
 			continue
@@ -160,7 +204,20 @@ def _plan(settings):
 				"type: employees serving notice will then be able to apply only for {1}."
 			).format(_(" and ").join(notice), _(" or ").join(sorted({*notice, *already})))
 		)
-	return changes, notes, work
+	return changes, kept, notes, work
+
+
+def _kept(doctype, name, field, label, value, policy) -> dict:
+	"""A default applied before that HR has changed: kept as HR's value."""
+	return {
+		"doctype": doctype,
+		"name": name,
+		"field": field,
+		"label": label,
+		"value": value,
+		"policy": policy,
+		"status": _("kept (HR value)"),
+	}
 
 
 def _change(action, doctype, name, field, label, old, new) -> dict:
@@ -175,7 +232,7 @@ def _change(action, doctype, name, field, label, old, new) -> dict:
 	}
 
 
-def _apply(work):
+def _apply(work, changes):
 	for name, values in work["create"].items():
 		doc = frappe.new_doc("Leave Type")
 		doc.update({"leave_type_name": name, "is_lwp": 0, **values})
@@ -186,6 +243,8 @@ def _apply(work):
 		doc.save(ignore_permissions=True)
 	if work["settings"]:
 		frappe.db.set_single_value(SETTINGS, work["settings"])
+	if _has_applied_field():
+		_remember(changes)
 	clear_settings_cache()
 
 
@@ -220,45 +279,56 @@ def _shown(value) -> str:
 EL_TAG = "future-el-credit"  # in Leave Allocation.description: one credit per employee, year, reason
 ANNIVERSARY, ANNUAL = "anniversary", "annual"
 DAYS_PER_YEAR = 12
+CATCH_UP_DAYS = 30  # ruling LP-9: a missed run is caught up within this many days
 
 
-def credit_earned_leave(on_date=None) -> int:
+def credit_earned_leave(on_date=None) -> dict:
 	"""Daily job. With el_auto_credit on, credit Earned Leave as policy 6.8 says:
 	- on the first service anniversary (12 months from date_of_joining): one day for each month left
-	  in the year, the anniversary month counted only if its day is on or before the joiner cutoff day;
+	  in that year, the anniversary month counted only if its day is on or before the joiner cutoff day;
 	- every 1 January: 12 days to employees with 12 months of service that day (an anniversary on
 	  1 January itself gets this credit only).
-	Idempotent: an employee already credited for that year and reason is skipped. Returns the number
-	of allocations created."""
+	Ruling LP-9: it catches up, crediting anniversaries and a 1 January that fell in the last
+	CATCH_UP_DAYS days (today included), each from its own date. Idempotent: an employee already
+	credited for that year and reason is skipped.
+	Returns {created, skipped_no_joining_date}."""
+	result = {"created": 0, "skipped_no_joining_date": 0}
 	settings = get_settings()
+	if not cint(settings.el_auto_credit):
+		return result
 	leave_type = settings.el_leave_type
-	if not cint(settings.el_auto_credit) or not leave_type:
-		return 0
-	if not frappe.db.exists("Leave Type", leave_type):
+	if not leave_type or not frappe.db.exists("Leave Type", leave_type):
 		frappe.log_error(
 			title="Earned Leave credit skipped",
-			message=f"Leave Type {leave_type!r} does not exist; nothing credited.",
+			message=(
+				f"Leave Type {leave_type!r} does not exist; nothing credited."
+				if leave_type
+				else "Earned Leave Type is blank in Future Connect Settings; nothing credited."
+			),
 		)
-		return 0
-	on_date = getdate(on_date or nowdate())
-	year_end = date(on_date.year, 12, 31)
-	new_year = (on_date.month, on_date.day) == (1, 1)
+		return result
+	today = getdate(on_date or nowdate())
+	window_start = getdate(add_days(today, -CATCH_UP_DAYS))  # exclusive
+	new_year = date(today.year, 1, 1)
+	new_year_due = window_start < new_year <= today
 	cutoff_day = cint(settings.joiner_cutoff_day)
-	created = 0
-	for row in frappe.get_all(
-		"Employee",
-		filters={"status": "Active", "date_of_joining": ("is", "set")},
-		fields=["name", "date_of_joining"],
-	):
+	for row in frappe.get_all("Employee", filters={"status": "Active"}, fields=["name", "date_of_joining"]):
+		if not row.date_of_joining:
+			result["skipped_no_joining_date"] += 1
+			continue
 		anniversary = getdate(add_months(row.date_of_joining, 12))
-		if new_year:
-			if anniversary <= on_date:
-				created += _credit(row.name, leave_type, DAYS_PER_YEAR, on_date, year_end, ANNUAL)
-		elif anniversary == on_date:
+		if new_year_due and anniversary <= new_year:
+			result["created"] += _credit(row.name, leave_type, DAYS_PER_YEAR, new_year, ANNUAL)
+		if window_start < anniversary <= today and (anniversary.month, anniversary.day) != (1, 1):
 			months = anniversary_months(anniversary, cutoff_day)
 			if months:
-				created += _credit(row.name, leave_type, months, on_date, year_end, ANNIVERSARY)
-	return created
+				result["created"] += _credit(row.name, leave_type, months, anniversary, ANNIVERSARY)
+	if result["skipped_no_joining_date"]:
+		frappe.logger("future.leave_policy").warning(
+			f"Earned Leave credit: {result['skipped_no_joining_date']} active employee(s) skipped, "
+			"no date of joining."
+		)
+	return result
 
 
 def anniversary_months(anniversary, cutoff_day) -> int:
@@ -271,7 +341,9 @@ def anniversary_months(anniversary, cutoff_day) -> int:
 	return months
 
 
-def _credit(employee, leave_type, days, from_date, to_date, reason) -> int:
+def _credit(employee, leave_type, days, from_date, reason) -> int:
+	"""One allocation of `days` from from_date to the end of its year, unless already credited."""
+	to_date = date(from_date.year, 12, 31)
 	tag = f"{EL_TAG}:{reason}:{from_date.year}"
 	if frappe.db.exists(
 		"Leave Allocation",

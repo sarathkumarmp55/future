@@ -463,6 +463,16 @@ class TestLeaveRules(seed.RestoreConnectSettings, IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "only available to male"):
 			_check(_leave(self.emp, LT_A, late, late))
 
+	def test_hr_own_leave_not_exempt(self):
+		"""Ruling LP-11: the exemption is for recording someone else's leave, not HR's own."""
+		_set_rules(LT_A, backdate_limit_days=5)
+		late = self.today - timedelta(days=30)
+		own = frappe.db.get_value("Employee", {"user_id": seed.HR_USER})
+		frappe.set_user(seed.HR_USER)
+		with self.assertRaisesRegex(frappe.ValidationError, "must be applied within 5 days"):
+			_check(_leave(own, LT_A, late, late))
+		_check(_leave(self.emp, LT_A, late, late))  # someone else's: exempt
+
 	def test_hr_manager_exempt_from_backdate(self):
 		_set_rules(LT_A, backdate_limit_days=5)
 		late = self.today - timedelta(days=30)

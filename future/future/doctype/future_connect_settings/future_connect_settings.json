@@ -35,6 +35,7 @@
   "lwp_leave_type",
   "column_break_leave_policy",
   "el_auto_credit",
+  "leave_policy_applied",
   "section_2",
   "policy_gate",
   "post_moderation",
@@ -250,6 +251,15 @@
    "description": "Daily: on the first service anniversary, Earned Leave for the months left in the year (the anniversary month counts if its day is on or before the New Joiner Cutoff Day); every 1 January, 12 days to employees with 12 months of service."
   },
   {
+   "fieldname": "leave_policy_applied",
+   "fieldtype": "Long Text",
+   "label": "Leave Policy Defaults Applied",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Set by Apply Policy Defaults: the rules it has filled in (JSON). A rule listed here is never filled again."
+  },
+  {
    "fieldname": "section_2",
    "fieldtype": "Section Break",
    "label": "Posts and policies"
@@ -420,7 +430,7 @@
    "description": "Newest Future ESS version released. Leave blank for none."
   }
  ],
- "modified": "2026-12-18 14:00:00.000000",
+ "modified": "2026-12-18 16:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "permissions": [
