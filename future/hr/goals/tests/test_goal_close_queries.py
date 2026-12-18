@@ -152,3 +152,13 @@ class TestGoalCloseQueries(PerformanceTestCase):
 		self.assertEqual(daily.remind("2027-03-25"), {"reminded": 0})
 		self.set_settings(goal_update_reminder_day=25, goals_enabled=0)
 		self.assertEqual(daily.remind("2027-03-25"), {"reminded": 0})
+
+	def test_achieved_close_without_remarks_stays_closed(self):
+		goal = self._goal()
+		self._as(self.hod_user, flow.close, goal, "", 20)
+		with self.assertRaises(frappe.ValidationError):
+			self._as(self.emp_user, flow.answer, goal, "late")
+		doc = frappe.get_doc("Goal", goal)
+		doc.goal_name = "Renamed"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Goal", goal, "status"), "Completed")

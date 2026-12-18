@@ -195,6 +195,8 @@ def answer(goal: str, answer: str) -> None:
 	require_enabled(FEATURE)
 	doc = frappe.get_doc("Goal", goal)
 	user = frappe.session.user
+	if doc.status in policy.CLOSED:
+		frappe.throw(_("This goal is closed."))
 	if not policy.can_answer_role(user, doc):
 		frappe.throw(_("You cannot answer on this goal."), frappe.PermissionError)
 	answer = (answer or "").strip()
@@ -310,7 +312,7 @@ def _hold_status(doc) -> None:
 	from the progress. Archived (and HRMS's Closed) are left alone."""
 	if doc.status in ("Archived", "Closed"):
 		return
-	if doc.flags.closing or doc.custom_closure_remarks:
+	if doc.flags.closing or doc.custom_closure_remarks or doc.custom_result:
 		doc.status = COMPLETED
 	else:
 		doc.status = "Pending" if flt(doc.progress) == 0 else "In Progress"

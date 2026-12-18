@@ -196,3 +196,17 @@ class TestConnectGoals(PerformanceTestCase):
 		self.set_settings(goals_enabled=0)
 		with self.assertRaises(frappe.PermissionError):
 			self.as_user(self.emp_user, api.mine)
+
+	def test_close_result_ask_answer(self):
+		team = self.assign(self.hr_user, "Individual", employee=self.emp, target=20)
+		goal = self.goal_of(team, self.emp)
+		with self.assertRaisesRegex(frappe.ValidationError, "older app"):
+			self.as_user(self.hod_user, api.close, goal, "r", 15)
+		asked = self.as_user(self.hr_user, api.ask, goal, "Why?")
+		self.assertEqual(asked["queries"][0]["question"], "Why?")
+		answered = self.as_user(self.emp_user, api.answer, goal, "Because")
+		self.assertEqual(answered["queries"][0]["answer"], "Because")
+		closed = self.as_user(self.hod_user, api.close, goal, "r", 15, "Try again")
+		self.assertEqual(closed["status"], "Completed")
+		self.assertEqual(closed["result"], "Not Achieved")
+		self.assertEqual(closed["next_step"], "Try again")

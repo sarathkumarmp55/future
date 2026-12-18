@@ -52,6 +52,8 @@ GOAL_FIELDS = (
 	"custom_assignment",
 	"custom_assigned_by",
 	"custom_closure_remarks",
+	"custom_result",
+	"custom_next_step",
 )
 MAX_PAGE = 100
 
@@ -88,6 +90,18 @@ def get(name: str) -> dict:
 			"by_name": _user_name(row.by),
 		}
 		for row in reversed(doc.get("custom_updates") or [])
+	]
+	out["queries"] = [
+		{
+			"question": q.question,
+			"asked_by": q.asked_by,
+			"asked_by_name": _user_name(q.asked_by),
+			"asked_on": str(q.asked_on) if q.asked_on else None,
+			"answer": q.answer or None,
+			"answered_by": q.answered_by,
+			"answered_on": str(q.answered_on) if q.answered_on else None,
+		}
+		for q in doc.get("custom_queries") or []
 	]
 	out["calculated_from"] = _calculated_from(name) if doc.custom_source in sources.AUTO else None
 	return out
@@ -295,6 +309,8 @@ def goal_row(row) -> dict:
 		"assigned_by": row.custom_assigned_by or None,
 		"assigned_by_name": _user_name(row.custom_assigned_by),
 		"closure_remarks": row.custom_closure_remarks or None,
+		"result": row.custom_result or None,
+		"next_step": row.custom_next_step or None,
 		"closed": closed,
 		"overdue": _overdue(row),
 		"can_update": not closed and source == policy.MANUAL and policy.can_update(user, row.employee),
