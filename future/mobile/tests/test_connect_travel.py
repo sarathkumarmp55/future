@@ -241,6 +241,13 @@ class TestConnectTravel(IntegrationTestCase):
 		late = self.quote("Parking & Toll", amount=80, expense_date=str(add_days(nowdate(), -20)))
 		self.assertTrue(any("allows 7 days" in r for r in late["reasons"]))
 
+	def test_quote_takes_no_city_category_from_the_client(self):
+		"""The claim line takes no category: the quote does not either (only the city decides it)."""
+		result = self.quote("Hotel", city_category="A", distance_km=120, nights=1, amount=3000)
+		self.assertEqual(result["policy_amount"], 0.0)
+		self.assertIn("Give the city of the trip.", result["reasons"])
+		self.assertEqual(result["limits"]["city_category"], "C")
+
 	def test_quote_writes_nothing(self):
 		writes = frappe.db.transaction_writes
 		self.quote("Hotel", city="Bengaluru", distance_km=120, nights=1, amount=5000)
@@ -339,6 +346,35 @@ class TestConnectTravel(IntegrationTestCase):
 				self.as_employee(travel.trips_get, name, user=MANAGER_USER)  # salim, another employee
 		self.assertNotIn(
 			theirs.name, [r["name"] for r in self.as_employee(travel.trips_list, user=MANAGER_USER)]
+		)
+
+	def test_trips_create_ignores_server_fields(self):
+		"""Only the trip's own keys are read: who it is for, its company, levels, advance and status are the
+		server's."""
+		other = self.seed["manager"]
+		result = self.create_trip(
+			employee=other,
+			company="Another Company",
+			custom_approval_levels=json.dumps([[EMPLOYEE_USER, "Department Head"]]),
+			custom_employee_advance="HR-EAD-ZZ-TEST",
+			custom_approval_level=3,
+			custom_current_approver=EMPLOYEE_USER,
+			custom_approval_status="Approved",
+			level=3,
+			approver=EMPLOYEE_USER,
+			status="Approved",
+			docstatus=1,
+		)
+		doc = frappe.get_doc("Travel Request", result["name"])
+		self.assertEqual((doc.employee, doc.company, doc.docstatus), (self.employee, COMPANY, 0))
+		self.assertEqual(
+			(doc.custom_approval_level, doc.custom_current_approver, doc.custom_approval_status),
+			(1, HR_USER, "Pending"),
+		)
+		self.assertIsNone(doc.custom_employee_advance)
+		self.assertEqual(
+			[user for user, _label in chain.stored_levels(doc)],
+			[HR_USER, HR_HEAD, "travel.finance@alnoor.test"],
 		)
 
 	def test_trips_create_checks(self):
@@ -491,11 +527,32 @@ class TestConnectTravel(IntegrationTestCase):
 				{(0, "start"): gps_jpeg()},
 			),
 			"Invalid request.": ([vehicle_line()], {(3, "end"): gps_jpeg()}),
+			# a travel type from a build without travel details (legacy): no photo either
+			"Line 1 has no travel details: it takes no odometer photo.": (
+				[released_item(OWN_VEHICLE)],
+				{(0, "start"): gps_jpeg()},
+			),
 		}
 		for message, (items, odometers) in cases.items():
 			before = frappe.db.count("Expense Claim"), frappe.db.count("File")
 			with self.subTest(message), self.assertRaises(frappe.ValidationError) as ctx:
 				self.create(items, odometers)
+			self.assertEqual(str(ctx.exception), message)
+			self.assertEqual((frappe.db.count("Expense Claim"), frappe.db.count("File")), before)
+
+	def test_odometer_part_names(self):
+		"""Positions without leading zeros; one photo per line and side."""
+		cases = {
+			"Invalid request.": [("odometer_start_0", gps_jpeg()), ("odometer_start_00", gps_jpeg("black"))],
+			"Line 1 has more than one start odometer photo.": [
+				("odometer_start_0", gps_jpeg()),
+				("odometer_start_0", gps_jpeg("black")),
+			],
+		}
+		for message, parts in cases.items():
+			before = frappe.db.count("Expense Claim"), frappe.db.count("File")
+			with self.subTest(message), self.assertRaises(frappe.ValidationError) as ctx:
+				self.multipart([vehicle_line()], parts)
 			self.assertEqual(str(ctx.exception), message)
 			self.assertEqual((frappe.db.count("Expense Claim"), frappe.db.count("File")), before)
 
@@ -511,16 +568,28 @@ class TestConnectTravel(IntegrationTestCase):
 			self.files += frappe.get_all("File", {"file_url": url}, pluck="name")
 			return url
 
-		before = frappe.db.count("Expense Claim"), frappe.db.count("File")
+		def counts():
+			return (
+				frappe.db.count("Expense Claim"),
+				frappe.db.count("File"),
+				frappe.db.count("Comment", {"reference_doctype": "Expense Claim"}),
+			)
+
+		before = counts()
 		frappe.db.savepoint("odometer_failure")
 		with (
 			patch.object(expense, "attach_odometer_photo", attach),
 			self.assertRaisesRegex(frappe.ValidationError, "disk full"),
 		):
-			self.create([vehicle_line()], self.photos())
+			# the endpoint as the app calls it: multipart with both photos
+			self.multipart(
+				[vehicle_line()],
+				[("odometer_start_0", gps_jpeg("white")), ("odometer_end_0", gps_jpeg("black"))],
+			)
 		self.assertTrue(frappe.db.exists("Expense Claim", calls[0]))  # until the request rolls back
 		frappe.db.rollback(save_point="odometer_failure")  # what the failed request's rollback does
-		self.assertEqual((frappe.db.count("Expense Claim"), frappe.db.count("File")), before)
+		self.assertEqual(counts(), before)
+		self.assertFalse(frappe.db.exists("Comment", {"reference_name": calls[0]}))
 		self.assertFalse(
 			frappe.db.exists(
 				"PWA Notification",
@@ -638,6 +707,35 @@ class TestConnectTravel(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "Decide it in the desk."):
 			self.as_employee(approvals.act, "expense", name, "approve", user=HR_USER)
 		self.assertEqual(frappe.db.get_value("Expense Claim", name, "custom_approval_level"), level)
+
+	def test_queue_queries_do_not_grow_with_travel_rows(self):
+		"""The travel keys of a queue's claims cost the same few queries whatever its length."""
+
+		def queries_for_queue():
+			seen = []
+			real = frappe.db.sql
+
+			def spy(query, *args, **kwargs):
+				seen.append(str(query))
+				return real(query, *args, **kwargs)
+
+			frappe.set_user(HR_USER)
+			try:
+				with patch.object(frappe.db, "sql", spy):
+					rows = approvals.queue("expense")
+			finally:
+				frappe.set_user("Administrator")
+			self.assertTrue(all(TRAVEL_ROW_KEYS <= set(r) for r in rows))
+			return len(rows), len(seen)
+
+		self.travel_claim()
+		self.queue_as(HR_USER, "expense")  # warm the caches
+		one = queries_for_queue()
+		for _n in range(4):
+			self.travel_claim()
+		five = queries_for_queue()
+		self.assertEqual((one[0], five[0]), (1, 5))
+		self.assertLessEqual(five[1], one[1] + 2, (one, five))
 
 	def test_non_travel_and_switch_off_rows_unchanged(self):
 		plain = self.create([released_item(FOOD)])["name"]  # salim is fatma's expense approver

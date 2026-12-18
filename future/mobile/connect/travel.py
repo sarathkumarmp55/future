@@ -36,6 +36,9 @@ from future.mobile.utils.request_input import (
 	create_once,
 	invalid,
 	parse_amount,
+	parse_datetime,
+	parse_number,
+	parse_text,
 )
 
 DOCTYPE = travel_request.DOCTYPE
@@ -44,10 +47,8 @@ DENIED = "You cannot view this trip."
 TRIP_MODES = ("Air", "Rail", "Bus", "Own Vehicle")
 TRAVEL_TYPES = ("Domestic", "International")
 DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-DATETIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}(:[0-9]{2})?")
 MAX_TEXT = 140
 MAX_PURPOSE = 1000
-MAX_NUMBER = 1_000_000
 MAX_TRIPS = 100
 SAVEPOINT = "connect_travel_trip_create"
 EMPLOYEE_FIELDS = (
@@ -59,9 +60,10 @@ EMPLOYEE_FIELDS = (
 	"custom_vehicle_approved",
 )
 # quote: the line keys the engine reads (engine module docstring); vehicle approval and a company-booked
-# hotel are the server's (the Employee, the linked request), never the client's.
+# hotel are the server's (the Employee, the linked request), never the client's; so is the city category
+# (from the city, as on the claim line, which takes no category).
 QUOTE_NUMBERS = ("amount", "km", "distance_km", "nights")
-QUOTE_TEXTS = ("city", "city_category", "vehicle", "mode", "travel_class", "train_name", "travel_request")
+QUOTE_TEXTS = ("city", "vehicle", "mode", "travel_class", "train_name", "travel_request")
 QUOTE_FLAGS = ("odometer_start", "odometer_end")
 LIST_FIELDS = (
 	"name",
@@ -227,17 +229,17 @@ def quote(item: str, data: str = "{}") -> dict:
 	parsed = _json(data)
 	line = {}
 	for key in QUOTE_NUMBERS:
-		value = _number(parsed.get(key))
+		value = parse_number(parsed.get(key))
 		if value is not None:
 			line[key] = value
 	for key in QUOTE_TEXTS:
-		value = _text(parsed.get(key), MAX_TEXT)
+		value = parse_text(parsed.get(key), MAX_TEXT)
 		if value:
 			line[key] = value
 	for key in QUOTE_FLAGS:
 		line[key] = bool(parsed.get(key) is True or cint(parsed.get(key)) == 1)
 	for key in ("trip_start", "trip_end"):
-		value = _datetime_input(parsed.get(key))
+		value = parse_datetime(parsed.get(key))
 		if value:
 			line[key] = value
 	meals = parsed.get("meals")
@@ -329,33 +331,33 @@ def _trip_values(employee, data: dict) -> dict:
 	precision = company_money(company)[1]
 	values = {}
 	for key, field in (("from_city", "custom_from_city"), ("to_city", "custom_to_city")):
-		value = _text(data.get(key), MAX_TEXT)
+		value = parse_text(data.get(key), MAX_TEXT)
 		if not value:
 			frappe.throw(_("Give the city the trip goes from and to."))
 		values[field] = value
-	start, end = _datetime_input(data.get("trip_start")), _datetime_input(data.get("trip_end"))
+	start, end = parse_datetime(data.get("trip_start")), parse_datetime(data.get("trip_end"))
 	if not start or not end:
 		frappe.throw(_("Give the trip start and end."))
 	values.update(custom_trip_start=start, custom_trip_end=end)
-	purpose = _text(data.get("purpose"), MAX_PURPOSE)
+	purpose = parse_text(data.get("purpose"), MAX_PURPOSE)
 	if not purpose:
 		frappe.throw(_("Give the purpose of the trip."))
 	values["custom_purpose"] = purpose
 	values["purpose_of_travel"] = _purpose_of_travel(data.get("purpose_of_travel"))
-	travel_type = _text(data.get("travel_type"), MAX_TEXT) or "Domestic"
+	travel_type = parse_text(data.get("travel_type"), MAX_TEXT) or "Domestic"
 	if travel_type not in TRAVEL_TYPES:
 		invalid()
 	values["travel_type"] = travel_type
-	distance = _number(data.get("distance_km"))
+	distance = parse_number(data.get("distance_km"))
 	if distance is not None:
 		values["custom_distance_km"] = distance
-	mode = _text(data.get("mode"), MAX_TEXT)
+	mode = parse_text(data.get("mode"), MAX_TEXT)
 	if mode:
 		picked = engine._pick(mode, TRIP_MODES)
 		if not picked:
 			frappe.throw(_("Choose the mode: Air, Rail, Bus or Own Vehicle."))
 		values["custom_mode"] = picked
-	travel_class = _text(data.get("travel_class"), MAX_TEXT)
+	travel_class = parse_text(data.get("travel_class"), MAX_TEXT)
 	if travel_class:
 		values["custom_travel_class"] = travel_class
 	booked = data.get("company_booked_hotel")
@@ -373,7 +375,7 @@ def _trip_values(employee, data: dict) -> dict:
 
 def _purpose_of_travel(value) -> str:
 	"""The HRMS Purpose of Travel (required on a Travel Request): the one given, or the only one there is."""
-	value = _text(value, MAX_TEXT)
+	value = parse_text(value, MAX_TEXT)
 	if value:
 		if not frappe.db.exists("Purpose of Travel", value):
 			frappe.throw(_("Choose one of the purposes of travel."))
@@ -434,7 +436,7 @@ def _trip(name: str, employee: str | None = None) -> dict:
 	kind = get_kind("travel")
 	doc = frappe.get_doc(DOCTYPE, name)
 	result = kind.detail(doc, is_own=True)
-	result["progress"] = progress.steps(doc, DOCTYPE)
+	# result["progress"]: the kind's detail computed the steps once, for its levels too
 	result["pending_with"] = progress.pending_with(doc, DOCTYPE)
 	result["advance"] = _advance(doc.get(travel_request.ADVANCE_LINK_FIELD), result["precision"])
 	return result
@@ -476,42 +478,6 @@ def _json(value) -> dict:
 	if not isinstance(parsed, dict):
 		invalid()
 	return parsed
-
-
-def _number(value) -> float | None:
-	if value in (None, ""):
-		return None
-	if isinstance(value, bool) or not isinstance(value, int | float | str):
-		invalid()
-	try:
-		number = float(value)
-	except ValueError:
-		invalid()
-	if not 0 <= number <= MAX_NUMBER:  # NaN fails both
-		invalid()
-	return number
-
-
-def _text(value, limit: int) -> str:
-	if value is None:
-		return ""
-	if not isinstance(value, str):
-		invalid()
-	value = value.strip()
-	if len(value) > limit:
-		frappe.throw(_("Text is too long."))
-	return value
-
-
-def _datetime_input(value):
-	if value in (None, ""):
-		return None
-	if not isinstance(value, str) or not DATETIME_RE.fullmatch(value.strip()):
-		frappe.throw(_("Invalid date."))
-	try:
-		return get_datetime(value.strip().replace("T", " "))
-	except ValueError:
-		frappe.throw(_("Invalid date."))
 
 
 def _datetime(value) -> str | None:

@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import flt, get_datetime
 
 from future.mobile.utils.session import run_locked
 
@@ -17,6 +17,9 @@ REQUEST_ID_FIELD = "hr_api_request_id"
 REQUEST_ID_RE = re.compile(r"[0-9a-f]{32}")
 # A plain decimal: ASCII digits (the app converts Arabic-Indic ones, PD17), at most one point.
 AMOUNT_RE = re.compile(r"[0-9]{1,12}(\.[0-9]{1,9})?")
+# A date and time as the app sends it: "YYYY-MM-DD HH:MM[:SS]" (or with "T").
+DATETIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}(:[0-9]{2})?")
+MAX_NUMBER = 1_000_000
 
 
 def parse_amount(value, precision: int) -> float:
@@ -40,6 +43,46 @@ def parse_amount(value, precision: int) -> float:
 def invalid():
 	"""Refuse malformed input with one sentence that tells a prober nothing."""
 	frappe.throw(_("Invalid request."))
+
+
+def parse_number(value) -> float | None:
+	"""A number the client sends (km, distance, nights): None when not given; refused when it is not a
+	number from 0 to MAX_NUMBER."""
+	if value in (None, ""):
+		return None
+	if isinstance(value, bool) or not isinstance(value, int | float | str):
+		invalid()
+	try:
+		number = float(value)
+	except ValueError:
+		invalid()
+	if not 0 <= number <= MAX_NUMBER:  # NaN fails both
+		invalid()
+	return number
+
+
+def parse_text(value, limit: int) -> str:
+	"""Text the client sends, trimmed ("" when not given); refused when it is not text or too long."""
+	if value is None:
+		return ""
+	if not isinstance(value, str):
+		invalid()
+	value = value.strip()
+	if len(value) > limit:
+		frappe.throw(_("Text is too long."))
+	return value
+
+
+def parse_datetime(value):
+	"""A date and time the client sends (DATETIME_RE) as a datetime; None when not given."""
+	if value in (None, ""):
+		return None
+	if not isinstance(value, str) or not DATETIME_RE.fullmatch(value.strip()):
+		frappe.throw(_("Invalid date."))
+	try:
+		return get_datetime(value.strip().replace("T", " "))
+	except ValueError:
+		frappe.throw(_("Invalid date."))
 
 
 def create_once(

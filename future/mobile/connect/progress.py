@@ -106,11 +106,12 @@ def pending_with(row, doctype: str, cache: dict | None = None) -> dict | None:
 	return {"name": _name(user, cache), "label": _(SINGLE_LABEL), "level": 1, "of": 1}
 
 
-def steps(doc, doctype: str) -> list[dict]:
+def steps(doc, doctype: str, cache: dict | None = None) -> list[dict]:
 	"""The request's progress: [{level, label, name, status, at, remark}], status approved |
-	rejected | current | waiting."""
+	rejected | current | waiting. `cache` is shared by a caller listing many requests (names looked up
+	once, as pending_with)."""
 	row = doc if isinstance(doc, dict) else frappe._dict(doc.as_dict())
-	cache: dict = {}
+	cache = {} if cache is None else cache
 	is_open = _is_open(row, doctype)
 	levels, level = _position(row, doctype, cache)
 	if not levels:

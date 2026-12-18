@@ -28,7 +28,8 @@ from future.mobile.utils.approvers import hr_may_open
 from future.mobile.utils.session import get_session_employee
 
 KEY = "travel"
-KEY_DOCTYPE = travel_request.DOCTYPE
+# A queue row's shared name cache (share_names), never sent.
+NAMES_KEY = "_names"
 REJECTED_FIELD = chain.CLR_REJECTED_FIELD
 DOCSTATUS_STATUSES = {1: "Approved", 2: "Cancelled"}
 TRIP_FIELDS = (
@@ -64,6 +65,7 @@ QUEUE_FIELDS = (
 	chain.LEVEL_FIELD,
 	chain.CURRENT_APPROVER_FIELD,
 	chain.LEVELS_FIELD,
+	chain.TRAIL_FIELD,
 )
 QUEUE_LIMIT = 100
 
@@ -147,9 +149,12 @@ class TravelKind(Kind):
 		}
 
 	def detail(self, doc, is_own: bool) -> dict:
+		from future.mobile.connect import progress  # progress imports the kinds
+
 		currency, precision = _money(doc.company)
 		levels = chain.doc_levels(doc, self.doctype)
 		level = chain.level_of(doc, self.doctype)
+		steps = progress.steps(doc, self.doctype)  # once: the levels' states and the progress
 		return {
 			"name": doc.name,
 			"kind": self.key,
@@ -186,7 +191,8 @@ class TravelKind(Kind):
 			"level": level,
 			# the level holding an open request; none once it is decided
 			"level_label": _(levels[level - 1][1]) if self.is_open(doc) and 0 < level <= len(levels) else "",
-			"levels": _levels(doc, levels),
+			"levels": _levels(levels, steps),
+			"progress": steps,
 		}
 
 	# --- deciding
@@ -215,7 +221,11 @@ class TravelKind(Kind):
 		return user in named or bool(self._rows(user, ["name"], 1))
 
 	def queue(self, user: str) -> list:
-		return self._rows(user, list(QUEUE_FIELDS), QUEUE_LIMIT) if enabled() else []
+		if not enabled():
+			return []
+		rows = self._rows(user, list(QUEUE_FIELDS), QUEUE_LIMIT)
+		share_names(rows)
+		return rows
 
 	def count(self, user: str) -> int:
 		return len(self._rows(user, ["name"], 0)) if enabled() else 0
@@ -259,7 +269,7 @@ class TravelKind(Kind):
 			"advance_amount": flt(row.custom_advance_amount, precision),
 			"currency": currency,
 			"precision": precision,
-			**level_summary(row, self.doctype),
+			**level_summary(row, self.doctype, row.get(NAMES_KEY)),
 		}
 
 	def self_decision_blocked(self, doc, decision: str) -> bool:
@@ -279,12 +289,10 @@ class TravelKind(Kind):
 		frappe.throw(_("A travel request cannot be withdrawn here. Ask your approver to reject it."))
 
 
-def _levels(doc, levels) -> list[dict]:
+def _levels(levels, steps: list[dict]) -> list[dict]:
 	"""Each level: {level, label, approver, user_name, state} (TR-36), state as connect.progress.steps gives
 	it (approved, rejected, current, waiting)."""
-	from future.mobile.connect import progress  # progress imports the kinds
-
-	steps = {s["level"]: s for s in progress.steps(doc, KEY_DOCTYPE)} if levels else {}
+	steps = {s["level"]: s for s in steps} if levels else {}
 	return [
 		{
 			"level": i,
@@ -297,16 +305,29 @@ def _levels(doc, levels) -> list[dict]:
 	]
 
 
-def level_summary(row, doctype: str) -> dict:
-	"""What an approvals row of a request on its own levels shows (TR-36): `levels` [{label, user_name,
-	state}] and the current level's `level_label`."""
+def share_names(rows: list) -> None:
+	"""One lookup of the full names of every approver on the rows' stored levels, shared by the rows
+	(NAMES_KEY) for level_summary: a queue costs the same whatever its length."""
 	from future.mobile.connect import progress  # progress imports the kinds
 
-	pending = progress.pending_with(row, doctype)
+	cache: dict = {}
+	users = {user for row in rows for user, _label in (chain.parse_levels(row.get(chain.LEVELS_FIELD)) or [])}
+	progress.prefetch_names(users, cache)
+	for row in rows:
+		row[NAMES_KEY] = cache
+
+
+def level_summary(row, doctype: str, cache: dict | None = None) -> dict:
+	"""What an approvals row of a request on its own levels shows (TR-36): `levels` [{label, user_name,
+	state}] and the current level's `level_label`. `cache`: names shared across rows (share_names)."""
+	from future.mobile.connect import progress  # progress imports the kinds
+
+	cache = {} if cache is None else cache
+	pending = progress.pending_with(row, doctype, cache)
 	return {
 		"levels": [
 			{"label": s["label"], "user_name": s["name"], "state": s["status"]}
-			for s in progress.steps(row, doctype)
+			for s in progress.steps(row, doctype, cache)
 		],
 		"level_label": pending["label"] if pending else "",
 	}

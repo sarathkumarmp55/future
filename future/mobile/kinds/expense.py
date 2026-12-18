@@ -62,7 +62,13 @@ from future.mobile.kinds.base import (
 	timeline,
 	user_ref,
 )
-from future.mobile.connect.chain import LEVEL_FIELD, LEVELS_FIELD, has_stored_levels, is_chain_approver
+from future.mobile.connect.chain import (
+	LEVEL_FIELD,
+	LEVELS_FIELD,
+	TRAIL_FIELD,
+	has_stored_levels,
+	is_chain_approver,
+)
 from future.mobile.utils.approvers import (
 	EXPENSE_APPROVER_ROLE,
 	EXPENSE_APPROVER_TABLE,
@@ -96,6 +102,8 @@ QUEUE_FIELDS = (
 )
 # What can_decide_expense needs; enough for the count.
 COUNT_FIELDS = ("name", "employee", "expense_approver", LEVEL_FIELD)
+# A queue row's shared name cache (kinds.travel.share_names), never sent.
+NAMES_KEY = "_names"
 # Travel policy (TR-36): what a travel line adds to the claim's detail.
 TRAVEL_LINE_FIELDS = (
 	TRAVEL_ITEM,
@@ -358,7 +366,7 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 					precision,
 				),
 				needs_exception=any(cint(line.custom_needs_exception) for line in lines),
-				**travel_claim(row, self.doctype),
+				**travel_claim(row, self.doctype, row.get("_desk_only"), row.get(NAMES_KEY)),
 			)
 		return result
 
@@ -447,18 +455,23 @@ def travel_line(line, precision: int) -> dict:
 	}
 
 
-def travel_claim(doc, doctype: str) -> dict:
-	"""A travel claim's approval levels, current level label and whether it is decided in the desk."""
+def travel_claim(doc, doctype: str, desk_only: bool | None = None, cache: dict | None = None) -> dict:
+	"""A travel claim's approval levels, current level label and whether it is decided in the desk
+	(`desk_only` when the caller already knows it, as the queue's prefetch does; `cache`: shared names)."""
 	from future.mobile.kinds.travel import level_summary
 
-	return {
-		**level_summary(doc, doctype),
-		"decide_in_desk": bool(desk_only_reason(frappe.get_doc(doctype, doc.name))),
-	}
+	if desk_only is None:
+		desk_only = bool(desk_only_reason(frappe.get_doc(doctype, doc.name)))
+	return {**level_summary(doc, doctype, cache), "decide_in_desk": bool(desk_only)}
 
 
 def _prefetch_travel_lines(rows: list) -> None:
-	"""The lines of every claim in the queue, in one query, as `_travel_lines` (queue_row's travel totals)."""
+	"""What queue_row adds to the queue's travel claims, in a fixed number of queries whatever the queue's
+	length: every claim's lines (`_travel_lines`); for the travel claims their trail, whether they are
+	decided in the desk (`_desk_only`: payment fields, taxes, allocated advances) and their approvers' names
+	(share_names)."""
+	from future.mobile.kinds.travel import share_names
+
 	names = [r.name for r in rows]
 	lines = {name: [] for name in names}
 	if names:
@@ -471,6 +484,53 @@ def _prefetch_travel_lines(rows: list) -> None:
 			lines[d.parent].append(d)
 	for row in rows:
 		row["_travel_lines"] = lines[row.name]
+	travel = [r for r in rows if any(line.get(TRAVEL_ITEM) for line in r["_travel_lines"])]
+	if not travel:
+		return
+	names = [r.name for r in travel]
+	claims = {
+		c.name: c
+		for c in frappe.get_all(
+			"Expense Claim",
+			filters={"name": ("in", names)},
+			fields=["name", "company", "is_paid", "mode_of_payment", "payable_account", TRAIL_FIELD],
+		)
+	}
+	taxed = set(
+		frappe.get_all(
+			"Expense Taxes and Charges",
+			filters={"parent": ("in", names), "parenttype": "Expense Claim", "parentfield": "taxes"},
+			pluck="parent",
+			distinct=True,
+		)
+	)
+	advanced = set(
+		frappe.get_all(
+			"Expense Claim Advance",
+			filters={
+				"parent": ("in", names),
+				"parenttype": "Expense Claim",
+				"parentfield": "advances",
+				"allocated_amount": ("!=", 0),
+			},
+			pluck="parent",
+			distinct=True,
+		)
+	)
+	for row in travel:
+		claim = claims[row.name]
+		row[TRAIL_FIELD] = claim.get(TRAIL_FIELD)
+		row["_desk_only"] = bool(
+			_desk_only(
+				claim.company,
+				row.name in taxed,
+				row.name in advanced,
+				claim.is_paid,
+				claim.mode_of_payment,
+				claim.payable_account,
+			)
+		)
+	share_names(travel)
 
 
 def desk_only_reason(doc) -> str | None:
@@ -478,15 +538,27 @@ def desk_only_reason(doc) -> str | None:
 	allocated advances, "is paid", a mode of payment or a payable account other than the Company
 	default is decided in the desk, where all of it is shown. (Rejecting one is not safe either: a
 	fixed tax still posts, and allocated advances make HRMS refuse the rejection.)"""
-	default_payable = doc.company and frappe.get_cached_value(
-		"Company", doc.company, "default_expense_claim_payable_account"
+	return _desk_only(
+		doc.company,
+		bool(doc.get("taxes")),
+		any(flt(a.allocated_amount) for a in doc.get("advances") or []),
+		doc.get("is_paid"),
+		doc.get("mode_of_payment"),
+		doc.get("payable_account"),
+	)
+
+
+def _desk_only(company, taxes: bool, advances: bool, is_paid, mode_of_payment, payable_account) -> str | None:
+	"""desk_only_reason from the claim's values (the queue's prefetch has them without the documents)."""
+	default_payable = company and frappe.get_cached_value(
+		"Company", company, "default_expense_claim_payable_account"
 	)
 	if (
-		doc.get("taxes")
-		or any(flt(a.allocated_amount) for a in doc.get("advances") or [])
-		or cint(doc.get("is_paid"))
-		or doc.get("mode_of_payment")
-		or (doc.get("payable_account") and doc.payable_account != default_payable)
+		taxes
+		or advances
+		or cint(is_paid)
+		or mode_of_payment
+		or (payable_account and payable_account != default_payable)
 	):
 		return _("This claim has taxes, advances or a payment set. Decide it in the desk.")
 	return None

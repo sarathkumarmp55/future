@@ -33,7 +33,7 @@ import re
 import erpnext
 import frappe
 from frappe import _
-from frappe.utils import get_datetime, getdate, nowdate
+from frappe.utils import getdate, nowdate
 
 from future.hr.travel.claim import DEFER_REASONS_FLAG, MEAL_FIELDS, is_legacy_line, travel_item
 from future.hr.travel.claim import ITEM_FIELD as TRAVEL_ITEM
@@ -63,6 +63,9 @@ from future.mobile.utils.request_input import (
 	create_once,
 	invalid,
 	parse_amount,
+	parse_datetime,
+	parse_number,
+	parse_text,
 )
 from future.mobile.utils.session import get_session_employee
 
@@ -73,10 +76,8 @@ MAX_REMARK_LENGTH = 1000
 RECEIPT_FOLDER = "Home/Attachments"
 DUPLICATE_SAVEPOINT = "hr_api_expense_create"
 # Travel lines (TR-35): an odometer photo's file part, "odometer_start_0" (the line's position in items).
-ODOMETER_PART_RE = re.compile(r"odometer_(start|end)_([0-9]{1,2})")
-DATETIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}(:[0-9]{2})?")
+ODOMETER_PART_RE = re.compile(r"odometer_(start|end)_([0-9]+)")
 MAX_TRAVEL_TEXT_LENGTH = 140
-MAX_TRAVEL_NUMBER = 1_000_000
 # travel key -> Expense Claim Detail field
 TRAVEL_TEXT_FIELDS = {
 	"city": "custom_city",
@@ -149,7 +150,8 @@ def create(items: str, remark: str = "", request_id: str = "") -> dict:
 
 def _odometer_parts() -> dict[tuple[int, str], bytes]:
 	"""{(line position, "start" | "end"): bytes} of the request's odometer file parts (TR-35), each read
-	up to one byte past MAX_RECEIPT_BYTES. One part per name; at most two per allowed line."""
+	up to one byte past MAX_RECEIPT_BYTES. A position is written without leading zeros; one photo per line
+	and side; at most two per allowed line."""
 	files = frappe.request.files if frappe.request and frappe.request.files else None
 	if not files:
 		return {}
@@ -157,12 +159,15 @@ def _odometer_parts() -> dict[tuple[int, str], bytes]:
 	names = [(name, match) for name, match in names if match]
 	if len(names) > 2 * MAX_ITEMS:
 		invalid()
+	if any(len(match[2]) > 1 and match[2].startswith("0") for _name, match in names):
+		invalid()  # "odometer_start_00": one line under two names
 	parts = {}
 	for name, match in names:
+		key = (int(match[2]), match[1])
 		found = files.getlist(name)
-		if len(found) != 1:
-			invalid()
-		parts[(int(match[2]), match[1])] = found[0].stream.read(MAX_RECEIPT_BYTES + 1)
+		if len(found) != 1 or key in parts:
+			frappe.throw(_("Line {0} has more than one {1} odometer photo.").format(key[0] + 1, _(key[1])))
+		parts[key] = found[0].stream.read(MAX_RECEIPT_BYTES + 1)
 	return parts
 
 
@@ -270,6 +275,10 @@ def _odometer_photos(rows: list[dict], odometers: dict[tuple[int, str], bytes]) 
 		if not rows[position].get(TRAVEL_ITEM):
 			frappe.throw(
 				_("Line {0} is not a travel expense: it takes no odometer photo.").format(position + 1)
+			)
+		if rows[position].get(LEGACY_TRAVEL):
+			frappe.throw(
+				_("Line {0} has no travel details: it takes no odometer photo.").format(position + 1)
 			)
 		file_name, content = check_odometer_photo(raw, position + 1, which)
 		photos.append((position, which, file_name, content))
@@ -399,35 +408,29 @@ def _travel_values(employee: str, item: dict, n: int) -> dict:
 	odometer keys are not read: only the photos sent as file parts count."""
 	values = {}
 	for key, field in TRAVEL_NUMBER_FIELDS.items():
-		value = _number(item.get(key))
+		value = parse_number(item.get(key))
 		if value is not None:
 			values[field] = value
-	nights = _number(item.get("nights"))
+	nights = parse_number(item.get("nights"))
 	if nights is not None:
 		if nights != int(nights):
 			invalid()
 		values["custom_nights"] = int(nights)
 	for key, field in TRAVEL_TEXT_FIELDS.items():
-		value = _text(item.get(key), MAX_TRAVEL_TEXT_LENGTH)
+		value = parse_text(item.get(key), MAX_TRAVEL_TEXT_LENGTH)
 		if value:
 			values[field] = value
 	for key, field in TRAVEL_DATETIME_FIELDS.items():
-		value = item.get(key)
-		if value in (None, ""):
-			continue
-		if not isinstance(value, str) or not DATETIME_RE.fullmatch(value.strip()):
-			frappe.throw(_("Invalid date."))
-		try:
-			values[field] = get_datetime(value.strip().replace("T", " "))
-		except ValueError:
-			frappe.throw(_("Invalid date."))
+		value = parse_datetime(item.get(key))
+		if value:
+			values[field] = value
 	if item.get("vehicle") not in (None, ""):
-		vehicle = _pick(_text(item.get("vehicle"), MAX_TRAVEL_TEXT_LENGTH), VEHICLES)
+		vehicle = _pick(parse_text(item.get("vehicle"), MAX_TRAVEL_TEXT_LENGTH), VEHICLES)
 		if not vehicle:
 			frappe.throw(_("Line {0}: choose the vehicle (Two-Wheeler or Four-Wheeler).").format(n))
 		values["custom_vehicle"] = vehicle
 	if item.get("mode") not in (None, ""):
-		mode = _pick(_text(item.get("mode"), MAX_TRAVEL_TEXT_LENGTH), MODES)
+		mode = _pick(parse_text(item.get("mode"), MAX_TRAVEL_TEXT_LENGTH), MODES)
 		if not mode:
 			frappe.throw(_("Line {0}: choose the travel mode (Air, Rail or Bus).").format(n))
 		values["custom_fare_mode"] = mode
@@ -436,47 +439,19 @@ def _travel_values(employee: str, item: dict, n: int) -> dict:
 		if not isinstance(meals, list):
 			invalid()
 		for meal in meals:
-			field = MEAL_FIELDS.get(_pick(_text(meal, MAX_TRAVEL_TEXT_LENGTH), MEAL_FIELDS) or "")
+			field = MEAL_FIELDS.get(_pick(parse_text(meal, MAX_TRAVEL_TEXT_LENGTH), MEAL_FIELDS) or "")
 			if not field:
 				invalid()
 			values[field] = 1
-	request = _text(item.get("travel_request"), MAX_TRAVEL_TEXT_LENGTH)
+	request = parse_text(item.get("travel_request"), MAX_TRAVEL_TEXT_LENGTH)
 	if request:
 		if frappe.db.get_value("Travel Request", request, "employee") != employee:
 			frappe.throw(_("Line {0}: Travel Request {1} is not one of your trips.").format(n, request))
 		values["custom_travel_request"] = request
-	reason = _text(item.get("exception_reason"), MAX_REMARK_LENGTH)
+	reason = parse_text(item.get("exception_reason"), MAX_REMARK_LENGTH)
 	if reason:
 		values["custom_exception_reason"] = reason
 	return values
-
-
-def _number(value) -> float | None:
-	"""A travel line's number (km, distance, nights): None when not given; refused when it is not a
-	number from 0 to MAX_TRAVEL_NUMBER."""
-	if value in (None, ""):
-		return None
-	if isinstance(value, bool) or not isinstance(value, int | float | str):
-		invalid()
-	try:
-		number = float(value)
-	except ValueError:
-		invalid()
-	if not 0 <= number <= MAX_TRAVEL_NUMBER:  # NaN fails both
-		invalid()
-	return number
-
-
-def _text(value, limit: int) -> str:
-	"""A travel line's text, trimmed ("" when not given); refused when it is not text or too long."""
-	if value is None:
-		return ""
-	if not isinstance(value, str):
-		invalid()
-	value = value.strip()
-	if len(value) > limit:
-		frappe.throw(_("Text is too long."))
-	return value
 
 
 def configured_types(company: str | None) -> set[str]:
