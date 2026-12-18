@@ -29,15 +29,14 @@ TRAVEL_FIELDS = {
 	],
 	"Expense Claim": [
 		{
-			"fieldname": "custom_applicant_user",
-			"label": "Applicant User",
-			"fieldtype": "Link",
-			"options": "User",
+			"fieldname": "custom_applicant_users",
+			"label": "Applicant Users",
+			"fieldtype": "Small Text",
 			"read_only": 1,
 			"hidden": 1,
 			"insert_after": "employee_name",
-			"description": "Set by the server when the claim is first saved: this user never approves its "
-			"travel policy exceptions.",
+			"description": "Set by the server (one user a line): every user who has been this claim's "
+			"employee's login. None of them approves its travel policy exceptions.",
 		},
 	],
 	"Employee": [

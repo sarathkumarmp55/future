@@ -666,7 +666,7 @@ class TestTravelClaim(IntegrationTestCase):
 		own = self.desk_claim(
 			hotel(custom_exception_reason="Client site"), user=HR_USER, employee=hr_employee
 		)
-		self.assertEqual(own.custom_applicant_user, HR_USER)
+		self.assertEqual(claim.stored_applicants(own), [HR_USER])
 		frappe.set_user(HR_USER)
 		employee = frappe.get_doc("Employee", hr_employee)
 		employee.user_id = None
@@ -674,7 +674,7 @@ class TestTravelClaim(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		self.assertFalse(frappe.db.get_value("Employee", hr_employee, "user_id"))
 		own.expenses[0].custom_exception_approved = 1
-		own.custom_applicant_user = None  # and the stored applicant cannot be cleared from the form
+		own.custom_applicant_users = None  # and the stored applicant cannot be cleared from the form
 		with self.assertRaisesRegex(frappe.ValidationError, HR_ONLY):
 			self.save_as(own, HR_USER)
 		frappe.set_user(HR_USER)
@@ -684,6 +684,74 @@ class TestTravelClaim(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		row = frappe.get_doc("Expense Claim", own.name).expenses[0]
 		self.assertEqual((row.custom_exception_approved, row.sanctioned_amount), (0, 3500))
+
+	def unlink_own_user(self):
+		"""huda (HR Manager) clears her own Employee's user_id, with a real save; returns the Employee."""
+		frappe.set_user(HR_USER)
+		employee = frappe.get_doc("Employee", self.seed["hr_employee"])
+		employee.user_id = None
+		employee.save()
+		frappe.set_user("Administrator")
+		return employee
+
+	def relink_own_user(self, employee):
+		frappe.set_user(HR_USER)
+		employee.reload()
+		employee.user_id = HR_USER
+		employee.save()
+		frappe.set_user("Administrator")
+
+	def test_swap_then_approve_refused(self):
+		"""TR-15 probe: fatma's claim, huda unlinks her login, moves the claim to herself, approves next
+		save, relinks: refused, and the claim ends unapproved at the policy amount."""
+		frappe.get_doc("User", HR_USER).add_roles("HR Manager")  # fixture
+		doc = self.desk_claim(hotel(custom_exception_reason="Client site"))
+		employee = self.unlink_own_user()
+		doc.employee = self.seed["hr_employee"]
+		self.save_as(doc, HR_USER)
+		doc.expenses[0].custom_exception_approved = 1
+		with self.assertRaisesRegex(frappe.ValidationError, "no login linked"):
+			self.save_as(doc, HR_USER)
+		self.relink_own_user(employee)
+		doc.reload()
+		doc.save()  # any later save (here Administrator's) records huda's login as an applicant
+		self.assertIn(HR_USER, claim.stored_applicants(doc))
+		self.assertIn(EMPLOYEE_USER, claim.stored_applicants(doc))
+		doc.expenses[0].custom_exception_approved = 1
+		with self.assertRaisesRegex(frappe.ValidationError, HR_ONLY):
+			self.save_as(doc, HR_USER)
+		row = frappe.get_doc("Expense Claim", doc.name).expenses[0]
+		self.assertEqual((row.custom_exception_approved, row.sanctioned_amount), (0, 3500))
+
+		# Linked while the claim is moved to her: her login is stored at once.
+		other = self.desk_claim(hotel(custom_exception_reason="Client site"))
+		other.employee = self.seed["hr_employee"]
+		self.save_as(other, HR_USER)
+		self.assertEqual(claim.stored_applicants(other), [EMPLOYEE_USER, HR_USER])
+		other.custom_applicant_users = EMPLOYEE_USER  # the client cannot drop her
+		self.save_as(other, HR_USER)
+		self.assertIn(HR_USER, claim.stored_applicants(other))
+
+	def test_no_linked_user_refuses_approval(self):
+		"""A claim filed for an employee with no login (here huda's, unlinked first): nobody approves its
+		exception until the login is linked."""
+		frappe.get_doc("User", HR_USER).add_roles("HR Manager")  # fixture
+		employee = self.unlink_own_user()
+		doc = self.desk_claim(
+			hotel(custom_exception_reason="Client site"), user="Administrator", employee=employee.name
+		)
+		self.assertFalse(claim.stored_applicants(doc))
+		for user in (HR_USER, HR_HEAD):
+			doc.reload()
+			doc.expenses[0].custom_exception_approved = 1
+			with self.assertRaisesRegex(frappe.ValidationError, "no login linked"):
+				self.save_as(doc, user)
+		self.relink_own_user(employee)
+		doc.reload()
+		doc.expenses[0].custom_exception_approved = 1
+		self.save_as(doc, HR_HEAD)  # linked: the HR Head approves
+		self.assertEqual(doc.expenses[0].sanctioned_amount, 5000)
+		self.assertIn(HR_USER, claim.stored_applicants(doc))
 
 	def _old_claim(self, line):
 		"""A claim filed 20 days ago with `line` dated 22 days ago: on time then."""

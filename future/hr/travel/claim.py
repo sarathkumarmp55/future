@@ -39,7 +39,7 @@ from future.hr.travel.policy import SETTINGS, enabled
 from future.mobile.utils.receipts import ODOMETER_FIELDS
 
 ITEM_FIELD = "custom_travel_item"
-APPLICANT_FIELD = "custom_applicant_user"
+APPLICANT_FIELD = "custom_applicant_users"
 LEGACY_FIELD = "custom_legacy_travel"
 APPROVED_FIELD = "custom_exception_approved"
 # Items of an inland trip: beyond the local distance they need an approved Travel Request.
@@ -76,6 +76,7 @@ APPROVER_MESSAGE = (
 	"Only the HR Head, Management, an HR Manager or a System Manager can approve a policy exception, "
 	"and never on their own claim."
 )
+NO_LOGIN_MESSAGE = "This employee has no login linked; link the user before approving a policy exception."
 # Roles that may approve a policy exception besides the named users (TR-12).
 EXCEPTION_ROLES = frozenset({"HR Manager", "System Manager"})
 # Set by the server only: restored from the saved line (or reset on a new one) on every save, then
@@ -161,10 +162,10 @@ def exception_approvers(doc) -> set[str]:
 
 
 def applicant_users(doc) -> set[str]:
-	"""Everyone who is the claim's applicant (TR-14): the user stored on the claim when it was first saved
-	(custom_applicant_user), its owner, and the employee's current user. Unlinking the Employee's user
-	does not make its holder someone else."""
-	users = {doc.get(APPLICANT_FIELD), doc.get("owner")}
+	"""Everyone who is the claim's applicant (TR-14, TR-15): every user stored on the claim
+	(custom_applicant_users: each employee's login the claim has had), its owner, and the employee's current
+	user. Unlinking the Employee's user does not make its holder someone else."""
+	users = {*stored_applicants(doc), doc.get("owner")}
 	if doc.get("employee"):
 		users.add(frappe.db.get_value("Employee", doc.employee, "user_id"))
 	return users - {None, ""}
@@ -301,15 +302,29 @@ def before_validate(doc, method=None):
 		check_advances(doc)
 
 
+def stored_applicants(doc) -> list[str]:
+	"""The users in custom_applicant_users (one a line)."""
+	return [u.strip() for u in (doc.get(APPLICANT_FIELD) or "").splitlines() if u.strip()]
+
+
 def _lock_applicant(doc, before) -> None:
-	"""custom_applicant_user is the server's: the employee's user when the claim is first saved, then
-	kept as it was (TR-14)."""
+	"""custom_applicant_users is the server's (TR-15): rebuilt on every save from the saved value (never the
+	client's), plus the claim's employee's current login when it has one. A claim moved to another
+	employee keeps every earlier applicant."""
 	if not doc.meta.has_field(APPLICANT_FIELD):
 		return
-	if before is None:
-		doc.set(APPLICANT_FIELD, frappe.db.get_value("Employee", doc.employee, "user_id") or None)
-	else:
-		doc.set(APPLICANT_FIELD, before.get(APPLICANT_FIELD))
+	users = stored_applicants(before) if before is not None else []
+	current = doc.get("employee") and frappe.db.get_value("Employee", doc.employee, "user_id")
+	if current and current not in users:
+		users.append(current)
+	doc.set(APPLICANT_FIELD, "\n".join(users) or None)
+
+
+def _check_linked_login(doc, was, now) -> None:
+	"""TR-15: no exception is approved on a claim whose employee has no login: whoever held it could not
+	be told apart from an approver."""
+	if now and not was and not frappe.db.get_value("Employee", doc.employee, "user_id"):
+		frappe.throw(_(NO_LOGIN_MESSAGE))
 
 
 def _guard_approval_while_off(doc, before) -> None:
@@ -319,8 +334,10 @@ def _guard_approval_while_off(doc, before) -> None:
 	for row in doc.get("expenses") or []:
 		previous = old.get(row.name)
 		was = cint(previous.get(APPROVED_FIELD)) if previous else 0
-		if cint(row.get(APPROVED_FIELD)) != was and not may_approve_exception(frappe.session.user, doc):
+		now = cint(row.get(APPROVED_FIELD))
+		if now != was and not may_approve_exception(frappe.session.user, doc):
 			frappe.throw(_(APPROVER_MESSAGE))
+		_check_linked_login(doc, was, now)
 
 
 def _without_approval(previous):
@@ -351,8 +368,10 @@ def _check_exception_approval(doc, row, previous) -> None:
 	"""Only the exception approvers (may_approve_exception) set or clear a line's approval."""
 	# an approval counts only as given on a travel line (where this check ran)
 	was = cint(previous.get(APPROVED_FIELD)) if previous and previous.get(ITEM_FIELD) else 0
-	if cint(row.get(APPROVED_FIELD)) != was and not may_approve_exception(frappe.session.user, doc):
+	now = cint(row.get(APPROVED_FIELD))
+	if now != was and not may_approve_exception(frappe.session.user, doc):
 		frappe.throw(_(APPROVER_MESSAGE))
+	_check_linked_login(doc, was, now)
 
 
 def _value(row, field):
