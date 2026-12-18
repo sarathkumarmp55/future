@@ -63,7 +63,7 @@
    "modified_by": "Administrator",
    "owner": "Administrator",
    "is_system_generated": 0,
-   "options": "Number\nAmount (\u20b9)\nPercent",
+   "options": "Number\nAmount (₹)\nPercent",
    "default": "Number"
   },
   {

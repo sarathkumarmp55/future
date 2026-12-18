@@ -7,6 +7,17 @@ from future.hr.goals import scoring
 from future.hr.performance import policy
 
 D = datetime.date
+NINE = (
+	"goal_setter_roles",
+	"goal_rm_hod_assign",
+	"goal_management_hods_only",
+	"goal_weight_rule",
+	"goal_amber_gap",
+	"goal_update_reminder_day",
+	"mrf_verifier_role",
+	"mrf_director_approval",
+	"mrf_hr_department",
+)
 
 
 def goal(**kw):
@@ -77,14 +88,23 @@ class TestScoring(IntegrationTestCase):
 		self.assertEqual(scoring.quarter_bounds(D(2027, 12, 31)), (D(2027, 10, 1), D(2027, 12, 31)))
 
 	def test_settings_defaults(self):
-		for field in policy.OWNED[-9:]:
-			frappe.db.set_single_value(policy.SETTINGS, field, "" if field != "goal_amber_gap" else 0)
+		originals = {f: frappe.db.get_single_value(policy.SETTINGS, f) for f in NINE}
+
+		def restore():
+			for field, value in originals.items():
+				frappe.db.set_single_value(policy.SETTINGS, field, value)
+			frappe.clear_document_cache(policy.SETTINGS, policy.SETTINGS)
+
+		self.addCleanup(restore)
+		for field in NINE:
+			frappe.db.set_single_value(policy.SETTINGS, field, "")
 		policy.store_defaults()
 		s = policy.settings()
 		self.assertEqual(s.goal_setter_roles, f"HR Manager\n{s.performance_management_role}")
 		self.assertEqual(s.goal_rm_hod_assign, 0)
 		self.assertEqual(s.goal_management_hods_only, 1)
 		self.assertEqual(s.goal_weight_rule, "Warn")
+		self.assertEqual(s.goal_amber_gap, 20)
 		self.assertEqual(s.goal_update_reminder_day, 25)
 		self.assertEqual(s.mrf_verifier_role, "HR Manager")
 		self.assertEqual(s.mrf_director_approval, 1)
