@@ -193,6 +193,10 @@ class Kind:
 		None (the default) when it may be. approvals.get then offers no actions."""
 		return None
 
+	def check_app_decision(self, doc) -> None:
+		"""Refuse (a plain sentence) a decision the app may not take on this request at any level of its
+		approval, before anything is written. Nothing by default (ExpenseKind: travel claims)."""
+
 	def self_decision_blocked(self, doc, decision: str) -> bool:
 		"""The caller may not take `decision` ("approve" or "reject") on this request because it
 		is their own."""

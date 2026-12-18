@@ -489,6 +489,19 @@ TRAVEL_REQUEST_FIELDS = [
 		"insert_after": "custom_approval_trail",
 		"description": "Set by the server (travel approval matrix): the request's approvers in order.",
 	},
+	# PD15 for a trip planned in Future Connect (connect.travel.trips_create): the app's one id per form
+	# session, so a retried create answers with the request it made. Unique, as on Expense Claim.
+	{
+		"fieldname": "hr_api_request_id",
+		"label": "App Request ID",
+		"fieldtype": "Data",
+		"unique": 1,
+		"read_only": 1,
+		"hidden": 1,
+		"no_copy": 1,
+		"print_hide": 1,
+		"insert_after": "custom_approval_levels",
+	},
 ]
 TRAVEL_FIELDS["Travel Request"] = TRAVEL_REQUEST_FIELDS
 

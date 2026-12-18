@@ -12,7 +12,20 @@ retry). A known id answers with the claim it made (`duplicate: true`) and writes
 
 Nothing the client sends decides who the claim is for, whom it goes to, which company, accounts or
 cost center it books to, or what is sanctioned: the employee is the session's, the approver is
-default_expense_approver's, the rest comes from the Employee and the Company."""
+default_expense_approver's, the rest comes from the Employee and the Company.
+
+Travel policy (switch on, TR-35): a travel line (its Expense Claim Type has a travel item) may carry the
+travel keys (claim.TRAVEL_KEYS: vehicle, km, distance_km, city, trip_start, trip_end, meals, nights, mode,
+travel_class, train_name, travel_request, exception_reason), copied onto its Expense Claim Detail row
+for the travel engine to price (future.hr.travel.claim); a travel line with none of them comes from an
+older build and is flagged, never refused. Its odometer photos come as file parts named
+`odometer_start_<i>` / `odometer_end_<i>`, i = the line's position in `items` counted from 0: checked
+like a receipt before anything is written, but kept as taken (GPS) and not counted as receipts
+(utils.receipts.check_odometer_photo). The claim is inserted, the photos attached to it
+(attach_odometer_photo) and set on their lines, and the claim saved again, in the one request: any
+failure leaves nothing. A claim with travel lines needs no expense approver of the employee's own: the
+travel matrix routes it (TR-25). With the switch off, the travel keys and odometer parts are ignored, as
+before."""
 
 import json
 import re
@@ -20,12 +33,14 @@ import re
 import erpnext
 import frappe
 from frappe import _
-from frappe.utils import getdate, nowdate
+from frappe.utils import get_datetime, getdate, nowdate
 
+from future.hr.travel.claim import DEFER_REASONS_FLAG, MEAL_FIELDS, is_legacy_line, travel_item
 from future.hr.travel.claim import ITEM_FIELD as TRAVEL_ITEM
 from future.hr.travel.claim import LEGACY_FIELD as LEGACY_TRAVEL
 from future.hr.travel.claim import LEGACY_FLAG as LEGACY_LINES
-from future.hr.travel.claim import is_legacy_line, travel_item
+from future.hr.travel.engine import MODES, VEHICLES, _pick
+from future.hr.travel.policy import enabled as travel_enabled
 from future.mobile.kinds import get_kind
 from future.mobile.kinds.base import user_ref
 from future.mobile.kinds.expense import company_money, plain
@@ -36,6 +51,8 @@ from future.mobile.utils.receipts import (
 	MAX_ITEMS,
 	MAX_RECEIPT_BYTES,
 	MAX_RECEIPTS,
+	attach_odometer_photo,
+	check_odometer_photo,
 	claim_receipts,
 	normalise_receipt,
 	sniff,
@@ -55,6 +72,20 @@ MAX_DESCRIPTION_LENGTH = 500
 MAX_REMARK_LENGTH = 1000
 RECEIPT_FOLDER = "Home/Attachments"
 DUPLICATE_SAVEPOINT = "hr_api_expense_create"
+# Travel lines (TR-35): an odometer photo's file part, "odometer_start_0" (the line's position in items).
+ODOMETER_PART_RE = re.compile(r"odometer_(start|end)_([0-9]{1,2})")
+DATETIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}(:[0-9]{2})?")
+MAX_TRAVEL_TEXT_LENGTH = 140
+MAX_TRAVEL_NUMBER = 1_000_000
+# travel key -> Expense Claim Detail field
+TRAVEL_TEXT_FIELDS = {
+	"city": "custom_city",
+	"travel_class": "custom_fare_class",
+	"train_name": "custom_train_name",
+}
+TRAVEL_NUMBER_FIELDS = {"km": "custom_km", "distance_km": "custom_distance_km"}
+TRAVEL_DATETIME_FIELDS = {"trip_start": "custom_trip_start", "trip_end": "custom_trip_end"}
+NO_APPROVER = "No expense approver is set for you. Contact HR."
 
 
 @frappe.whitelist(methods=["GET"])
@@ -111,11 +142,40 @@ def create(items: str, remark: str = "", request_id: str = "") -> dict:
 		parsed = None
 	if not isinstance(parsed, list):
 		invalid()
+	if travel_enabled():
+		return _create(employee, parsed, remark, request_id, receipts, _odometer_parts())
 	return _create(employee, parsed, remark, request_id, receipts)
 
 
-def _create(employee: str, items: list[dict], remark: str, request_id: str, receipts: list[bytes]) -> dict:
-	"""The body of `create` (see the module docstring for the order of the checks)."""
+def _odometer_parts() -> dict[tuple[int, str], bytes]:
+	"""{(line position, "start" | "end"): bytes} of the request's odometer file parts (TR-35), each read
+	up to one byte past MAX_RECEIPT_BYTES. One part per name; at most two per allowed line."""
+	files = frappe.request.files if frappe.request and frappe.request.files else None
+	if not files:
+		return {}
+	names = [(name, ODOMETER_PART_RE.fullmatch(name)) for name in files]
+	names = [(name, match) for name, match in names if match]
+	if len(names) > 2 * MAX_ITEMS:
+		invalid()
+	parts = {}
+	for name, match in names:
+		found = files.getlist(name)
+		if len(found) != 1:
+			invalid()
+		parts[(int(match[2]), match[1])] = found[0].stream.read(MAX_RECEIPT_BYTES + 1)
+	return parts
+
+
+def _create(
+	employee: str,
+	items: list[dict],
+	remark: str,
+	request_id: str,
+	receipts: list[bytes],
+	odometers: dict[tuple[int, str], bytes] | None = None,
+) -> dict:
+	"""The body of `create` (see the module docstring for the order of the checks). `odometers`: the
+	odometer photos of travel lines, {(position in items, "start" | "end"): bytes}."""
 	request_id = (request_id or "").strip() if isinstance(request_id, str) else invalid()
 	if request_id and not REQUEST_ID_RE.fullmatch(request_id):
 		invalid()
@@ -136,10 +196,14 @@ def _create(employee: str, items: list[dict], remark: str, request_id: str, rece
 	if len(receipts) > MAX_RECEIPTS:
 		frappe.throw(_("A claim can have at most {0} receipts.").format(MAX_RECEIPTS))
 	files = [normalise_receipt(raw, n) for n, raw in enumerate(receipts, 1)]
+	photos = _odometer_photos(rows, odometers or {})
 	# An employee with an approval chain goes to its level 1 (connect.chain.start sets it too).
 	approver = first_approver(employee) or default_expense_approver(employee)
-	if not approver:
-		frappe.throw(_("No expense approver is set for you. Contact HR."))
+	# A claim with travel lines (policy on) is routed by the travel matrix instead (TR-25): its approver
+	# comes from its own levels (connect.chain.start), checked once it is inserted.
+	travel = any(row.get(TRAVEL_ITEM) for row in rows)
+	if not approver and not travel:
+		frappe.throw(_(NO_APPROVER))
 
 	cost_center = erpnext.get_default_cost_center(company)
 	values = {
@@ -165,11 +229,17 @@ def _create(employee: str, items: list[dict], remark: str, request_id: str, rece
 		# HRMS tells the approver from after_insert, as a push that no rollback recalls: held back
 		# until the receipts are stored too.
 		doc.notify_approver = _held_back
+		if photos:
+			doc.flags[DEFER_REASONS_FLAG] = True  # checked by the save that adds the photos
 		return doc
 
 	def after(doc):
+		if not doc.expense_approver:
+			frappe.throw(_(NO_APPROVER))  # nobody on the travel levels either
 		for file_name, content in files:
 			_attach(doc.name, file_name, content)
+		if photos:
+			_attach_odometers(doc, photos)
 		del doc.notify_approver
 		doc.notify_approver()
 		return {
@@ -188,6 +258,33 @@ def _expense_row(row: dict, cost_center: str) -> dict:
 	if row.get(TRAVEL_ITEM):
 		return dict(row, cost_center=cost_center)
 	return dict(row, cost_center=cost_center, sanctioned_amount=row["amount"])
+
+
+def _odometer_photos(rows: list[dict], odometers: dict[tuple[int, str], bytes]) -> list[tuple]:
+	"""[(position, "start" | "end", file name, bytes)] of the odometer photos, each checked
+	(check_odometer_photo) before anything is written. Only a travel line takes one."""
+	photos = []
+	for (position, which), raw in sorted(odometers.items()):
+		if position >= len(rows):
+			invalid()
+		if not rows[position].get(TRAVEL_ITEM):
+			frappe.throw(
+				_("Line {0} is not a travel expense: it takes no odometer photo.").format(position + 1)
+			)
+		file_name, content = check_odometer_photo(raw, position + 1, which)
+		photos.append((position, which, file_name, content))
+	return photos
+
+
+def _attach_odometers(doc, photos: list[tuple]) -> None:
+	"""Attach each odometer photo to the inserted claim as taken (GPS kept), set its line's field to the
+	File, and save the claim again: the save prices the lines with their photos and checks the exception
+	reasons the insert left for it (claim.DEFER_REASONS_FLAG)."""
+	for position, which, file_name, content in photos:
+		url = attach_odometer_photo(doc.name, file_name, content)
+		doc.expenses[position].set(f"custom_odometer_{which}", url)
+	doc.flags.pop(DEFER_REASONS_FLAG, None)
+	doc.save()
 
 
 def _held_back() -> None:
@@ -291,8 +388,95 @@ def _validate_items(employee: str, company: str, items, precision: int) -> list[
 			row[TRAVEL_ITEM] = travel
 			if is_legacy_line(item):
 				row[LEGACY_TRAVEL] = 1
+			else:
+				row.update(_travel_values(employee, item, len(rows) + 1))
 		rows.append(row)
 	return rows
+
+
+def _travel_values(employee: str, item: dict, n: int) -> dict:
+	"""The Expense Claim Detail fields of travel line `n` (1-based) from its travel keys (TR-35). The
+	odometer keys are not read: only the photos sent as file parts count."""
+	values = {}
+	for key, field in TRAVEL_NUMBER_FIELDS.items():
+		value = _number(item.get(key))
+		if value is not None:
+			values[field] = value
+	nights = _number(item.get("nights"))
+	if nights is not None:
+		if nights != int(nights):
+			invalid()
+		values["custom_nights"] = int(nights)
+	for key, field in TRAVEL_TEXT_FIELDS.items():
+		value = _text(item.get(key), MAX_TRAVEL_TEXT_LENGTH)
+		if value:
+			values[field] = value
+	for key, field in TRAVEL_DATETIME_FIELDS.items():
+		value = item.get(key)
+		if value in (None, ""):
+			continue
+		if not isinstance(value, str) or not DATETIME_RE.fullmatch(value.strip()):
+			frappe.throw(_("Invalid date."))
+		try:
+			values[field] = get_datetime(value.strip().replace("T", " "))
+		except ValueError:
+			frappe.throw(_("Invalid date."))
+	if item.get("vehicle") not in (None, ""):
+		vehicle = _pick(_text(item.get("vehicle"), MAX_TRAVEL_TEXT_LENGTH), VEHICLES)
+		if not vehicle:
+			frappe.throw(_("Line {0}: choose the vehicle (Two-Wheeler or Four-Wheeler).").format(n))
+		values["custom_vehicle"] = vehicle
+	if item.get("mode") not in (None, ""):
+		mode = _pick(_text(item.get("mode"), MAX_TRAVEL_TEXT_LENGTH), MODES)
+		if not mode:
+			frappe.throw(_("Line {0}: choose the travel mode (Air, Rail or Bus).").format(n))
+		values["custom_fare_mode"] = mode
+	meals = item.get("meals")
+	if meals not in (None, ""):
+		if not isinstance(meals, list):
+			invalid()
+		for meal in meals:
+			field = MEAL_FIELDS.get(_pick(_text(meal, MAX_TRAVEL_TEXT_LENGTH), MEAL_FIELDS) or "")
+			if not field:
+				invalid()
+			values[field] = 1
+	request = _text(item.get("travel_request"), MAX_TRAVEL_TEXT_LENGTH)
+	if request:
+		if frappe.db.get_value("Travel Request", request, "employee") != employee:
+			frappe.throw(_("Line {0}: Travel Request {1} is not one of your trips.").format(n, request))
+		values["custom_travel_request"] = request
+	reason = _text(item.get("exception_reason"), MAX_REMARK_LENGTH)
+	if reason:
+		values["custom_exception_reason"] = reason
+	return values
+
+
+def _number(value) -> float | None:
+	"""A travel line's number (km, distance, nights): None when not given; refused when it is not a
+	number from 0 to MAX_TRAVEL_NUMBER."""
+	if value in (None, ""):
+		return None
+	if isinstance(value, bool) or not isinstance(value, int | float | str):
+		invalid()
+	try:
+		number = float(value)
+	except ValueError:
+		invalid()
+	if not 0 <= number <= MAX_TRAVEL_NUMBER:  # NaN fails both
+		invalid()
+	return number
+
+
+def _text(value, limit: int) -> str:
+	"""A travel line's text, trimmed ("" when not given); refused when it is not text or too long."""
+	if value is None:
+		return ""
+	if not isinstance(value, str):
+		invalid()
+	value = value.strip()
+	if len(value) > limit:
+		frappe.throw(_("Text is too long."))
+	return value
 
 
 def configured_types(company: str | None) -> set[str]:

@@ -246,6 +246,7 @@ def _act_directly(kind, row, decision: str, reason: str) -> None:
 	if not frappe_allows(kind.doctype, row.name, kind.decide_ptype):
 		_deny_frappe_permission()
 	_check_self_decision(kind, row, "reject" if decision == "reject" else "approve")
+	kind.check_app_decision(row)
 	if extra:
 		kind.decide(row, decision, reason)
 	else:
@@ -265,6 +266,7 @@ def _act_by_workflow(kind, row, workflow: str, decision: str, reason: str) -> No
 	if rejection and not reason:
 		frappe.throw(_("Please give a reason for rejecting."))
 	_check_self_decision(kind, row, "reject" if rejection else "approve")
+	kind.check_app_decision(row)
 	# frappe's apply_workflow raises WorkflowTransitionError for an unknown action. The kind stores
 	# the reason as its direct `decide` does (kinds.base.add_reason).
 	kind.apply_workflow_action(doc, decision, rejection, reason)

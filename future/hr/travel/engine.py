@@ -132,6 +132,12 @@ def _tables() -> frappe._dict:
 	)
 
 
+def tables() -> frappe._dict:
+	"""The settings' rates and limits as the engine reads them (cached for the request): what
+	connect.travel.options shows the app."""
+	return _tables()
+
+
 def clear_cache():
 	"""Forget the tables loaded in this request (after HR changes the settings in the same request)."""
 	cache = getattr(frappe.local, "request_cache", None)

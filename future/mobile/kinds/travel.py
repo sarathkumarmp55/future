@@ -28,6 +28,7 @@ from future.mobile.utils.approvers import hr_may_open
 from future.mobile.utils.session import get_session_employee
 
 KEY = "travel"
+KEY_DOCTYPE = travel_request.DOCTYPE
 REJECTED_FIELD = chain.CLR_REJECTED_FIELD
 DOCSTATUS_STATUSES = {1: "Approved", 2: "Cancelled"}
 TRIP_FIELDS = (
@@ -183,11 +184,9 @@ class TravelKind(Kind):
 			"currency": currency,
 			"precision": precision,
 			"level": level,
-			"level_label": _(levels[level - 1][1]) if 0 < level <= len(levels) else "",
-			"levels": [
-				{"level": i, "label": _(label), "approver": user_ref(user)}
-				for i, (user, label) in enumerate(levels, start=1)
-			],
+			# the level holding an open request; none once it is decided
+			"level_label": _(levels[level - 1][1]) if self.is_open(doc) and 0 < level <= len(levels) else "",
+			"levels": _levels(doc, levels),
 		}
 
 	# --- deciding
@@ -260,6 +259,7 @@ class TravelKind(Kind):
 			"advance_amount": flt(row.custom_advance_amount, precision),
 			"currency": currency,
 			"precision": precision,
+			**level_summary(row, self.doctype),
 		}
 
 	def self_decision_blocked(self, doc, decision: str) -> bool:
@@ -277,6 +277,39 @@ class TravelKind(Kind):
 
 	def withdraw(self, name: str, employee: str) -> dict:
 		frappe.throw(_("A travel request cannot be withdrawn here. Ask your approver to reject it."))
+
+
+def _levels(doc, levels) -> list[dict]:
+	"""Each level: {level, label, approver, user_name, state} (TR-36), state as connect.progress.steps gives
+	it (approved, rejected, current, waiting)."""
+	from future.mobile.connect import progress  # progress imports the kinds
+
+	steps = {s["level"]: s for s in progress.steps(doc, KEY_DOCTYPE)} if levels else {}
+	return [
+		{
+			"level": i,
+			"label": _(label),
+			"approver": user_ref(user),
+			"user_name": (steps.get(i) or {}).get("name") or "",
+			"state": (steps.get(i) or {}).get("status") or "",
+		}
+		for i, (user, label) in enumerate(levels, start=1)
+	]
+
+
+def level_summary(row, doctype: str) -> dict:
+	"""What an approvals row of a request on its own levels shows (TR-36): `levels` [{label, user_name,
+	state}] and the current level's `level_label`."""
+	from future.mobile.connect import progress  # progress imports the kinds
+
+	pending = progress.pending_with(row, doctype)
+	return {
+		"levels": [
+			{"label": s["label"], "user_name": s["name"], "state": s["status"]}
+			for s in progress.steps(row, doctype)
+		],
+		"level_label": pending["label"] if pending else "",
+	}
 
 
 def _title(row) -> str:

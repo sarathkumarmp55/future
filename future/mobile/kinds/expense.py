@@ -29,7 +29,13 @@ after which HRMS's own `status` follows payment (Unpaid, Paid).
   default (all but the advances only HR or finance can set: approvers.guard_claim_payment_terms;
   approvals.get offers no actions on it, decidable_in_app False) is not decided in
   the app (Plan 4 I1): the approver sees only the expense rows, and the posting would include what
-  they never saw. One plain sentence sends it to the desk (check_desk_only)."""
+  they never saw. One plain sentence sends it to the desk (check_desk_only).
+- Travel policy (switch on, TR-36): a claim with travel lines also shows, additively, its approval
+  `levels` [{label, user_name, state}], the current `level_label`, `decide_in_desk` (Builder check 5: a
+  claim that settles advances is decided in the desk, and the app's act on it is refused at every level,
+  check_app_decision), and per travel line `policy_amount`, `claimed`, `needs_exception`, `reasons`,
+  `exception_approved`; a queue row its `claimed` and `policy_amount` totals and `needs_exception`. Any
+  other claim, and every claim with the switch off, is answered exactly as before."""
 
 import html
 
@@ -38,7 +44,9 @@ from frappe import _
 from frappe.model.meta import get_field_precision
 from frappe.utils import cint, flt, strip_html
 
+from future.hr.travel.claim import ITEM_FIELD as TRAVEL_ITEM
 from future.hr.travel.claim import is_travel_line
+from future.hr.travel.policy import enabled as travel_enabled
 from future.mobile.kinds.advance import advance_totals, outstanding_advances
 from future.mobile.kinds.base import (
 	DECIDE_OWN_REQUEST,
@@ -88,6 +96,16 @@ QUEUE_FIELDS = (
 )
 # What can_decide_expense needs; enough for the count.
 COUNT_FIELDS = ("name", "employee", "expense_approver", LEVEL_FIELD)
+# Travel policy (TR-36): what a travel line adds to the claim's detail.
+TRAVEL_LINE_FIELDS = (
+	TRAVEL_ITEM,
+	"custom_policy_amount",
+	"custom_needs_exception",
+	"custom_policy_reasons",
+	"custom_exception_approved",
+	"custom_exception_reason",
+	"custom_legacy_travel",
+)
 
 
 class ExpenseKind(WithdrawDeletesDraft, Kind):
@@ -192,13 +210,22 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 
 	def detail(self, doc, is_own: bool) -> dict:
 		currency, precision = company_money(doc.company)
+		travel = travel_enabled()
 		items = frappe.get_all(
 			DETAIL_TABLE,
 			filters={"parent": doc.name, "parenttype": self.doctype, "parentfield": "expenses"},
-			fields=["expense_type", "expense_date", "amount", "sanctioned_amount", "description"],
+			fields=[
+				"expense_type",
+				"expense_date",
+				"amount",
+				"sanctioned_amount",
+				"description",
+				*(TRAVEL_LINE_FIELDS if travel else ()),
+			],
 			order_by="idx asc",
 		)
-		return {
+		travel = travel and any(i.get(TRAVEL_ITEM) for i in items)
+		result = {
 			"name": doc.name,
 			"kind": self.key,
 			"title": items[0].expense_type if items else None,
@@ -220,6 +247,7 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 					"amount": flt(i.amount, precision),
 					"sanctioned_amount": flt(i.sanctioned_amount, precision),
 					"description": plain(i.description),
+					**(travel_line(i, precision) if travel else {}),
 				}
 				for i in items
 			],
@@ -233,6 +261,9 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 			"payment_status": payment_status(doc),
 			"remark": doc.remark or "",
 		}
+		if travel:
+			result.update(travel_claim(doc, self.doctype))
+		return result
 
 	# --- deciding
 
@@ -258,6 +289,8 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 	def queue(self, user: str) -> list:
 		rows = self._queue_rows(user, QUEUE_FIELDS)
 		self.prefetch_summaries(rows)  # titles and item counts of the whole queue, one query
+		if travel_enabled():
+			_prefetch_travel_lines(rows)
 		return rows
 
 	def count(self, user: str) -> int:
@@ -298,7 +331,7 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 		if types is None:
 			types = claim_types(row.name)
 		currency, precision = company_money(row.company)
-		return {
+		result = {
 			"name": row.name,
 			"kind": self.key,
 			"title": types[0] if types else None,
@@ -313,6 +346,21 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 			"precision": precision,
 			"item_count": len(types),
 		}
+		lines = row.get("_travel_lines")
+		if lines and any(line.get(TRAVEL_ITEM) for line in lines):
+			result.update(
+				claimed=flt(row.total_claimed_amount, precision),
+				policy_amount=flt(
+					sum(
+						flt(line.custom_policy_amount) if line.get(TRAVEL_ITEM) else flt(line.amount)
+						for line in lines
+					),
+					precision,
+				),
+				needs_exception=any(cint(line.custom_needs_exception) for line in lines),
+				**travel_claim(row, self.doctype),
+			)
+		return result
 
 	def context(self, doc) -> dict:
 		"""What the applicant still owes from advances (kinds.advance.outstanding_advances): an
@@ -327,6 +375,16 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 	def not_decidable_reason(self, doc) -> str | None:
 		"""desk_only_reason of the full claim (taxes and advances are child tables)."""
 		return desk_only_reason(frappe.get_doc(self.doctype, doc.name))
+
+	def check_app_decision(self, doc) -> None:
+		"""Builder check 5 (TR-36): a travel claim that settles advances (or carries taxes or a payment) is
+		decided in the desk at every level of its approval, not only at the last (decide). Any other claim
+		as before."""
+		if not travel_enabled():
+			return
+		full = frappe.get_doc(self.doctype, doc.name)
+		if any(row.get(TRAVEL_ITEM) for row in full.expenses):
+			check_desk_only(full)
 
 	def self_decision_blocked(self, doc, decision: str) -> bool:
 		"""PD5: nobody decides their own claim, approve or reject."""
@@ -371,6 +429,48 @@ class ExpenseKind(WithdrawDeletesDraft, Kind):
 		with atomic_decision(doc, DECIDE_SAVEPOINT) as outcome:
 			outcome.notify = apply_workflow_or_reload(doc, action)
 			add_reason(doc, rejection, reason)
+
+
+def travel_line(line, precision: int) -> dict:
+	"""A travel line's policy figures (TR-36); nothing for any other line of a travel claim."""
+	if not line.get(TRAVEL_ITEM):
+		return {}
+	return {
+		"travel_item": line.get(TRAVEL_ITEM),
+		"claimed": flt(line.amount, precision),
+		"policy_amount": flt(line.custom_policy_amount, precision),
+		"needs_exception": bool(cint(line.custom_needs_exception)),
+		"reasons": [r for r in (line.custom_policy_reasons or "").splitlines() if r.strip()],
+		"exception_reason": line.custom_exception_reason or "",
+		"exception_approved": bool(cint(line.custom_exception_approved)),
+		"legacy": bool(cint(line.custom_legacy_travel)),
+	}
+
+
+def travel_claim(doc, doctype: str) -> dict:
+	"""A travel claim's approval levels, current level label and whether it is decided in the desk."""
+	from future.mobile.kinds.travel import level_summary
+
+	return {
+		**level_summary(doc, doctype),
+		"decide_in_desk": bool(desk_only_reason(frappe.get_doc(doctype, doc.name))),
+	}
+
+
+def _prefetch_travel_lines(rows: list) -> None:
+	"""The lines of every claim in the queue, in one query, as `_travel_lines` (queue_row's travel totals)."""
+	names = [r.name for r in rows]
+	lines = {name: [] for name in names}
+	if names:
+		for d in frappe.get_all(
+			DETAIL_TABLE,
+			filters={"parent": ("in", names), "parenttype": "Expense Claim", "parentfield": "expenses"},
+			fields=["parent", "amount", TRAVEL_ITEM, "custom_policy_amount", "custom_needs_exception"],
+			order_by="parent asc, idx asc",
+		):
+			lines[d.parent].append(d)
+	for row in rows:
+		row["_travel_lines"] = lines[row.name]
 
 
 def desk_only_reason(doc) -> str | None:

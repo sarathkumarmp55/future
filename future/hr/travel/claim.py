@@ -114,6 +114,9 @@ SERVER_FIELDS = {
 	LEGACY_FIELD: 0,
 }
 LEGACY_FLAG = "travel_legacy_lines"
+# doc.flags, set only by api/v1/expense._create (TR-35): the claim is inserted before its odometer photos can
+# be attached to it, so the exception-reason check waits for the save that adds them, in the same request.
+DEFER_REASONS_FLAG = "travel_defer_reasons"
 # frappe.flags (request-local, never from the client): {(doctype, name)} of claims whose chain the decision
 # being saved completes (final_approval, TR-19).
 FINAL_APPROVAL_FLAG = "travel_final_approval"
@@ -362,7 +365,7 @@ def before_validate(doc, method=None):
 		_withdraw_stale_approval(row, previous)
 		if doc.approval_status != "Rejected":  # HRMS zeroes a rejected claim's lines
 			_sanction(row, previous)
-	if travel and is_open:
+	if travel and is_open and not doc.flags.get(DEFER_REASONS_FLAG):
 		_check_reasons(doc)
 	if travel:
 		check_advances(doc)
@@ -553,6 +556,11 @@ def _block(result, reason) -> None:
 	result["policy_amount"] = 0.0
 	result["needs_exception"] = True
 	result["reasons"].append(reason)
+
+
+def apply_preconditions(row, item, data, employee, request, result, claimed_on) -> None:
+	"""_preconditions for a line not (yet) on a claim: connect.travel.quote prices it as the claim will."""
+	_preconditions(None, row, item, data, employee, request, result, claimed_on)
 
 
 def _preconditions(doc, row, item, data, employee, request, result, claimed_on) -> None:
