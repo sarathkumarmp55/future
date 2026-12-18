@@ -16,6 +16,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, cint, escape_html, flt, getdate, nowdate
 
+from future.hr.consultant.policy import is_consultant
+from future.mobile.connect import leave_rules
 from future.mobile.connect.context import clear_settings_cache, get_settings
 
 SETTINGS = "Future Connect Settings"
@@ -25,6 +27,8 @@ APPLIED_FIELD = "leave_policy_applied"
 CREATED = "__created__"  # the field of the entry remembering that the action created a leave type
 MANAGER_ROLES = ("HR Manager", "System Manager")
 BACKDATE_LIMIT_DAYS = 5  # every policy leave type except Sick Leave
+# the leave types the action creates: without an allocation the apps do not offer them
+NEW_TYPE_ROLES = ("marriage", "bereavement", "paternity", "maternity")
 
 # role -> (settings field naming the leave type, name used when it is blank, created when missing)
 ROLES = {
@@ -91,7 +95,11 @@ def _policy(role, names) -> dict:
 			"custom_max_days_per_event": 7,
 			"custom_event_window_days": 120,
 		},
-		"maternity": {"custom_allowed_gender": "Female", "custom_permanent_only": 1},
+		"maternity": {
+			"custom_allowed_gender": "Female",
+			"custom_permanent_only": 1,
+			"custom_max_days_per_application": 182,  # ruling LP-15: 26 weeks
+		},
 	}[role]
 	if role != "sl":  # Sick Leave: no backdate limit
 		values["custom_backdate_limit_days"] = BACKDATE_LIMIT_DAYS
@@ -195,6 +203,12 @@ def _plan(settings):
 			changes.append(
 				_change("set", SETTINGS, SETTINGS, field, _(settings_meta.get_label(field)), current, value)
 			)
+	notes.append(_permanent_note(settings))
+	notes.append(
+		_(
+			"Allocate {0} (Leave Policy or Leave Allocation) — until then they are not offered in the apps."
+		).format(" / ".join(names[role] for role in NEW_TYPE_ROLES))
+	)
 	notice = [c["name"] for c in changes if c["field"] == "custom_allowed_in_notice"]
 	if notice:
 		already = frappe.get_all("Leave Type", {"custom_allowed_in_notice": 1}, pluck="name")
@@ -205,6 +219,41 @@ def _plan(settings):
 			).format(_(" and ").join(notice), _(" or ").join(sorted({*notice, *already})))
 		)
 	return changes, kept, notes, work
+
+
+def permanent_counts(on_date=None) -> dict:
+	"""Active employees permanent on the date (today) under each Permanent Employee Rule, and how
+	many of them are female: {rule: {"total": n, "female": n}} (ruling LP-14)."""
+	on_date = getdate(on_date or nowdate())
+	by_rule = {
+		leave_rules.CONFIRMATION_DATE: {"final_confirmation_date": ("<=", on_date)},
+		leave_rules.EMPLOYMENT_TYPE: {"employment_type": ("in", leave_rules.permanent_employment_types())},
+	}
+	counts = {}
+	for rule, filters in by_rule.items():
+		filters = {"status": "Active", **filters}
+		counts[rule] = {
+			"total": frappe.db.count("Employee", filters),
+			"female": frappe.db.count("Employee", {**filters, "gender": "Female"}),
+		}
+	return counts
+
+
+def _permanent_note(settings) -> str:
+	"""How many active employees each Permanent Employee Rule makes permanent today, so HR picks one."""
+	counts = permanent_counts()
+	by_date, by_type = counts[leave_rules.CONFIRMATION_DATE], counts[leave_rules.EMPLOYMENT_TYPE]
+	return _(
+		"Active employees permanent today: {0} under Confirmation Date ({1} female, for DOT Leave); "
+		"{2} under Employment Type ({3}) ({4} female). The Permanent Employee Rule is now {5}."
+	).format(
+		by_date["total"],
+		by_date["female"],
+		by_type["total"],
+		", ".join(leave_rules.permanent_employment_types(settings)),
+		by_type["female"],
+		_(settings.permanent_rule or leave_rules.CONFIRMATION_DATE),
+	)
 
 
 def _kept(doctype, name, field, label, value, policy) -> dict:
@@ -291,8 +340,11 @@ def credit_earned_leave(on_date=None) -> dict:
 	Ruling LP-9: it catches up, crediting anniversaries and a 1 January that fell in the last
 	CATCH_UP_DAYS days (today included), each from its own date. Idempotent: an employee already
 	credited for that year and reason is skipped.
-	Returns {created, skipped_no_joining_date}."""
-	result = {"created": 0, "skipped_no_joining_date": 0}
+	Ruling LP-12: consultants are never credited, and a credit is given only to an employee permanent
+	(leave_rules.is_permanent) on its date.
+	Returns {created, skipped_no_joining_date, skipped_consultant, skipped_not_permanent}: the skips
+	count employees with a credit due."""
+	result = {"created": 0, "skipped_no_joining_date": 0, "skipped_consultant": 0, "skipped_not_permanent": 0}
 	settings = get_settings()
 	if not cint(settings.el_auto_credit):
 		return result
@@ -317,18 +369,35 @@ def credit_earned_leave(on_date=None) -> dict:
 			result["skipped_no_joining_date"] += 1
 			continue
 		anniversary = getdate(add_months(row.date_of_joining, 12))
+		due = []  # (days, credit date, reason)
 		if new_year_due and anniversary <= new_year:
-			result["created"] += _credit(row.name, leave_type, DAYS_PER_YEAR, new_year, ANNUAL)
+			due.append((DAYS_PER_YEAR, new_year, ANNUAL))
 		if window_start < anniversary <= today and (anniversary.month, anniversary.day) != (1, 1):
 			months = anniversary_months(anniversary, cutoff_day)
 			if months:
-				result["created"] += _credit(row.name, leave_type, months, anniversary, ANNIVERSARY)
-	if result["skipped_no_joining_date"]:
-		frappe.logger("future.leave_policy").warning(
-			f"Earned Leave credit: {result['skipped_no_joining_date']} active employee(s) skipped, "
-			"no date of joining."
-		)
+				due.append((months, anniversary, ANNIVERSARY))
+		if not due:
+			continue
+		if is_consultant(row.name):
+			result["skipped_consultant"] += 1
+			continue
+		permanent = [d for d in due if leave_rules.is_permanent(row.name, d[1])]
+		if len(permanent) < len(due):
+			result["skipped_not_permanent"] += 1
+		for days, credit_date, reason in permanent:
+			result["created"] += _credit(row.name, leave_type, days, credit_date, reason)
+	_log_skips(result)
 	return result
+
+
+def _log_skips(result):
+	if result["skipped_no_joining_date"] or result["skipped_consultant"] or result["skipped_not_permanent"]:
+		frappe.logger("future.leave_policy").warning(
+			"Earned Leave credit: active employees skipped: "
+			f"{result['skipped_no_joining_date']} no date of joining, "
+			f"{result['skipped_consultant']} consultant(s), "
+			f"{result['skipped_not_permanent']} not permanent on the credit date."
+		)
 
 
 def anniversary_months(anniversary, cutoff_day) -> int:

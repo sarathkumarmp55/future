@@ -1,11 +1,13 @@
 """The "Apply policy defaults" HR action and Earned Leave crediting (connect.leave_policy)."""
 
 from datetime import date
+from unittest import mock
 
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import cint, flt
 
+from future.hr.consultant.policy import consultant_group
 from future.mobile.connect import leave_policy, leave_rules
 from future.mobile.connect.context import clear_settings_cache
 from future.mobile.tests import seed
@@ -209,6 +211,7 @@ class TestApplyPolicyDefaults(_Base):
 		self.assertEqual(flt(v(PATERNITY, "custom_max_days_per_event")), 7)
 		self.assertEqual(cint(v(PATERNITY, "custom_event_window_days")), 120)
 		self.assertEqual(v(MATERNITY, "custom_allowed_gender"), "Female")
+		self.assertEqual(flt(v(MATERNITY, "custom_max_days_per_application")), 182)  # LP-15: 26 weeks
 		# settings (ruling LP-5: el_max_days 0 = no maximum)
 		settings = frappe.get_meta("Future Connect Settings")
 		self.assertEqual(flt(frappe.db.get_single_value("Future Connect Settings", "el_max_days")), 0)
@@ -308,6 +311,42 @@ class TestApplyPolicyDefaults(_Base):
 		self.assertEqual(leave_policy.apply_policy_defaults(dry_run=0)["changes"], [])
 		self.assertFalse(frappe.db.exists("Leave Type", MATERNITY))
 
+	def _permanent_note(self, notes):
+		return next(note for note in notes if "permanent today" in note)
+
+	def test_dry_run_counts_permanent_employees_under_both_rules(self):
+		"""Ruling LP-14: HR sees how many active employees each Permanent Employee Rule makes permanent
+		(and how many of them are female, for DOT Leave) before choosing one."""
+		frappe.db.set_single_value("Future Connect Settings", "permanent_employment_types", "Full-time")
+		clear_settings_cache()
+		before = leave_policy.permanent_counts()
+		yesterday = frappe.utils.add_days(frappe.utils.nowdate(), -1)
+		_employee("Confirmed", "2020-01-01", final_confirmation_date=yesterday, employment_type="Contract")
+		_employee("Typed", "2020-01-01", employment_type="Full-time", gender="Male")
+		_employee("Later", "2020-01-01", final_confirmation_date=frappe.utils.add_days(yesterday, 30))
+		_employee(
+			"Left", "2020-01-01", final_confirmation_date=yesterday, status="Left", relieving_date=yesterday
+		)
+		after = leave_policy.permanent_counts()
+		by_date, by_type = leave_rules.CONFIRMATION_DATE, leave_rules.EMPLOYMENT_TYPE
+		self.assertEqual(after[by_date]["total"], before[by_date]["total"] + 1)
+		self.assertEqual(after[by_date]["female"], before[by_date]["female"] + 1)
+		self.assertEqual(after[by_type]["total"], before[by_type]["total"] + 1)
+		self.assertEqual(after[by_type]["female"], before[by_type]["female"])
+		for dry_run in (1, 0):
+			note = self._permanent_note(leave_policy.apply_policy_defaults(dry_run=dry_run)["notes"])
+			self.assertIn(f"{after[by_date]['total']} under Confirmation Date", note)
+			self.assertIn(f"({after[by_date]['female']} female", note)
+			self.assertIn(f"{after[by_type]['total']} under Employment Type (Full-time)", note)
+			self.assertIn(f"({after[by_type]['female']} female)", note)
+
+	def test_notes_say_new_leave_types_need_an_allocation(self):
+		for dry_run in (1, 0):
+			notes = leave_policy.apply_policy_defaults(dry_run=dry_run)["notes"]
+			note = next(n for n in notes if "not offered in the apps" in n)
+			self.assertIn(f"Allocate {MARRIAGE} / {BEREAVEMENT} / {PATERNITY} / {MATERNITY}", note)
+			self.assertIn("(Leave Policy or Leave Allocation)", note)
+
 	def test_hr_manager_may_apply(self):
 		user = "lpd.hrmanager@alnoor.test"
 		if not frappe.db.exists("User", user):
@@ -336,8 +375,15 @@ class TestApplyPolicyDefaults(_Base):
 class TestEarnedLeaveCredit(_Base):
 	def setUp(self):
 		super().setUp()
-		frappe.db.set_single_value("Future Connect Settings", "el_auto_credit", 1)
+		frappe.db.set_single_value(
+			"Future Connect Settings", {"el_auto_credit": 1, "permanent_rule": leave_rules.CONFIRMATION_DATE}
+		)
 		clear_settings_cache()
+
+	def _confirmed(self, first, joining, **kw):
+		"""An employee confirmed (permanent) from the day they joined, unless kw says otherwise."""
+		kw.setdefault("final_confirmation_date", joining)
+		return _employee(first, joining, **kw)
 
 	def _allocations(self, employee):
 		return frappe.get_all(
@@ -350,9 +396,9 @@ class TestEarnedLeaveCredit(_Base):
 	def test_anniversary_examples(self):
 		"""Policy 6.8: months left in the leave year, the anniversary month counted only up to the joiner
 		cutoff day (15)."""
-		july = _employee("July", "2026-07-15")
-		may = _employee("May", "2026-05-01")
-		december = _employee("Dec", "2026-12-17")
+		july = self._confirmed("July", "2026-07-15")
+		may = self._confirmed("May", "2026-05-01")
+		december = self._confirmed("Dec", "2026-12-17")
 		leave_policy.credit_earned_leave(date(2027, 7, 15))
 		rows = self._allocations(july)
 		self.assertEqual(len(rows), 1)
@@ -366,9 +412,9 @@ class TestEarnedLeaveCredit(_Base):
 		self.assertEqual(len(self._allocations(july)), 1)
 
 	def test_january_first_credit(self):
-		long_serving = _employee("Long", "2026-07-15")
-		short = _employee("Short", "2027-06-01")
-		on_new_year = _employee("Newyear", "2027-01-01")  # first anniversary is 1 January itself
+		long_serving = self._confirmed("Long", "2026-07-15")
+		short = self._confirmed("Short", "2027-06-01")
+		on_new_year = self._confirmed("Newyear", "2027-01-01")  # first anniversary is 1 January itself
 		leave_policy.credit_earned_leave(date(2028, 1, 1))
 		rows = self._allocations(long_serving)
 		self.assertEqual([flt(r.new_leaves_allocated) for r in rows], [12])
@@ -378,8 +424,8 @@ class TestEarnedLeaveCredit(_Base):
 		self.assertEqual([flt(r.new_leaves_allocated) for r in self._allocations(on_new_year)], [12])
 
 	def test_el_credit_idempotent(self):
-		july = _employee("Twice", "2026-07-15")
-		long_serving = _employee("Twicelong", "2025-03-01")
+		july = self._confirmed("Twice", "2026-07-15")
+		long_serving = self._confirmed("Twicelong", "2025-03-01")
 		self.assertGreaterEqual(leave_policy.credit_earned_leave(date(2027, 7, 15))["created"], 1)
 		self.assertEqual(leave_policy.credit_earned_leave(date(2027, 7, 15))["created"], 0)
 		self.assertEqual(len(self._allocations(july)), 1)
@@ -399,14 +445,14 @@ class TestEarnedLeaveCredit(_Base):
 		)
 		frappe.db.set_single_value("Future Connect Settings", "el_auto_credit", 0)
 		clear_settings_cache()
-		july = _employee("Off", "2026-07-15")
+		july = self._confirmed("Off", "2026-07-15")
 		self.assertEqual(leave_policy.credit_earned_leave(date(2027, 7, 15))["created"], 0)
 		self.assertEqual(leave_policy.credit_earned_leave(date(2028, 1, 1))["created"], 0)
 		self.assertEqual(self._allocations(july), [])
 
 	def test_catch_up_three_days_after_anniversary(self):
 		"""Ruling LP-9: a missed anniversary is credited from its own date."""
-		july = _employee("Late", "2026-07-15")
+		july = self._confirmed("Late", "2026-07-15")
 		self.assertGreaterEqual(leave_policy.credit_earned_leave(date(2027, 7, 18))["created"], 1)
 		rows = self._allocations(july)
 		self.assertEqual([flt(r.new_leaves_allocated) for r in rows], [6])
@@ -417,7 +463,7 @@ class TestEarnedLeaveCredit(_Base):
 		self.assertEqual(len(self._allocations(july)), 1)
 
 	def test_no_catch_up_after_thirty_days(self):
-		july = _employee("Toolate", "2026-07-15")
+		july = self._confirmed("Toolate", "2026-07-15")
 		leave_policy.credit_earned_leave(date(2027, 8, 15))  # 31 days after
 		self.assertEqual(self._allocations(july), [])
 		leave_policy.credit_earned_leave(date(2027, 8, 14))  # 30 days after: today-30 < date is false
@@ -426,7 +472,7 @@ class TestEarnedLeaveCredit(_Base):
 		self.assertEqual(len(self._allocations(july)), 1)
 
 	def test_january_first_missed_by_two_days(self):
-		long_serving = _employee("Lateyear", "2026-03-01")
+		long_serving = self._confirmed("Lateyear", "2026-03-01")
 		leave_policy.credit_earned_leave(date(2028, 1, 3))
 		rows = self._allocations(long_serving)
 		self.assertEqual([flt(r.new_leaves_allocated) for r in rows], [12])
@@ -451,8 +497,55 @@ class TestEarnedLeaveCredit(_Base):
 		self.assertEqual(frappe.db.count("Error Log"), errors + 1)
 		frappe.db.set_single_value("Future Connect Settings", "el_leave_type", EL)
 		clear_settings_cache()
-		no_joining = _employee("Nodoj", "2026-07-15")
+		no_joining = self._confirmed("Nodoj", "2026-07-15")
 		frappe.db.set_value("Employee", no_joining, "date_of_joining", None)
 		result = leave_policy.credit_earned_leave(date(2027, 7, 15))
 		self.assertGreaterEqual(result["skipped_no_joining_date"], 1)
 		self.assertEqual(self._allocations(no_joining), [])
+
+	def test_consultants_are_not_credited(self):
+		"""Ruling LP-12: Earned Leave is for staff; consultants have their MCO leave."""
+		consultant = self._confirmed("Consultant", "2026-07-15")
+		frappe.db.set_value("Employee", consultant, "custom_payroll_group", consultant_group())
+		result = leave_policy.credit_earned_leave(date(2027, 7, 15))
+		self.assertEqual(self._allocations(consultant), [])
+		self.assertGreaterEqual(result["skipped_consultant"], 1)
+		leave_policy.credit_earned_leave(date(2028, 1, 1))
+		self.assertEqual(self._allocations(consultant), [])
+
+	def test_not_permanent_on_the_credit_date_is_not_credited(self):
+		"""Ruling LP-12: permanent (by the Permanent Employee Rule) on the day of the credit."""
+		late = self._confirmed("Lateconf", "2026-07-15", final_confirmation_date="2027-08-01")
+		never = self._confirmed("Neverconf", "2026-07-15", final_confirmation_date=None)
+		result = leave_policy.credit_earned_leave(date(2027, 7, 15))
+		self.assertEqual(self._allocations(late), [])
+		self.assertEqual(self._allocations(never), [])
+		self.assertGreaterEqual(result["skipped_not_permanent"], 2)
+		# permanent by 1 January: the year's credit is given
+		leave_policy.credit_earned_leave(date(2028, 1, 1))
+		self.assertEqual([flt(r.new_leaves_allocated) for r in self._allocations(late)], [12])
+		self.assertEqual(self._allocations(never), [])
+
+	def test_employment_type_rule_decides_permanent(self):
+		frappe.db.set_single_value(
+			"Future Connect Settings",
+			{"permanent_rule": leave_rules.EMPLOYMENT_TYPE, "permanent_employment_types": "Full-time"},
+		)
+		clear_settings_cache()
+		permanent = self._confirmed("Typeperm", "2026-07-15", employment_type="Full-time")
+		contract = self._confirmed("Typecontract", "2026-07-15", employment_type="Contract")
+		leave_policy.credit_earned_leave(date(2027, 7, 15))
+		self.assertEqual([flt(r.new_leaves_allocated) for r in self._allocations(permanent)], [6])
+		self.assertEqual(self._allocations(contract), [])
+
+	def test_skips_are_counted_and_logged(self):
+		consultant = self._confirmed("Logcons", "2026-07-15")
+		frappe.db.set_value("Employee", consultant, "custom_payroll_group", consultant_group())
+		self._confirmed("Lognotperm", "2026-07-15", final_confirmation_date=None)
+		with mock.patch.object(leave_policy.frappe, "logger") as logger:
+			result = leave_policy.credit_earned_leave(date(2027, 7, 15))
+		message = logger.return_value.warning.call_args[0][0]
+		self.assertIn(f"{result['skipped_consultant']} consultant(s)", message)
+		self.assertIn(f"{result['skipped_not_permanent']} not permanent", message)
+		self.assertGreaterEqual(result["skipped_consultant"], 1)
+		self.assertGreaterEqual(result["skipped_not_permanent"], 1)

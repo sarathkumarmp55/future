@@ -5,7 +5,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate, now_datetime
 
-from future.mobile.connect import rules
+from future.mobile.connect import leave_days, rules
 from future.mobile.connect.context import clear_settings_cache
 from future.mobile.tests import seed
 
@@ -224,12 +224,11 @@ class TestConnectRules(seed.RestoreConnectSettings, IntegrationTestCase):
 
 	# -- regularisation window (working days) --------------------------------------------------
 
-	def _age_request(self, employee, days_ago, reason="Biometric Device Malfunction", on_duty=False):
+	def _age_request(self, employee, days_ago, reason="Biometric Device Malfunction"):
 		day = add_days(getdate(), -days_ago)
 		return frappe.get_doc(
 			{"doctype": "Attendance Request", "employee": employee, "from_date": day, "to_date": day,
-			 "reason": "On Duty" if on_duty else "Work From Home",
-			 "custom_regularisation_reason": reason, "company": seed.COMPANY}
+			 "reason": "Work From Home", "custom_regularisation_reason": reason, "company": seed.COMPANY}
 		)
 
 	def _with_holidays(self, days_ago):
@@ -241,7 +240,9 @@ class TestConnectRules(seed.RestoreConnectSettings, IntegrationTestCase):
 			 "to_date": add_days(getdate(), 5),
 			 "holidays": [{"holiday_date": add_days(getdate(), -d), "description": "Off"} for d in days_ago]}
 		).insert(ignore_permissions=True)
-		return mock.patch.object(rules, "get_holiday_list_for_employee", return_value=name)
+		# a settings restore commits: delete it, or every run leaves one behind
+		self.addCleanup(frappe.delete_doc, "Holiday List", name, force=True, ignore_permissions=True)
+		return mock.patch.object(leave_days, "get_holiday_list_for_employee", return_value=name)
 
 	def _set_age(self, days):
 		"""Set the window, and act as a plain employee (Administrator is a System Manager: exempt)."""
@@ -274,11 +275,17 @@ class TestConnectRules(seed.RestoreConnectSettings, IntegrationTestCase):
 
 	def test_regularisation_age_on_duty_exempt(self):
 		self._set_age(3)
-		# an HRMS On Duty request with a reason that does not count toward the cap is not limited
-		reason = frappe.db.get_value("Regularisation Reason", {"counts_toward_limit": 0}, "name")
-		if not reason:
-			self.skipTest("no non-counting Regularisation Reason seeded")
-		rules.validate_attendance_request(self._age_request(self.female, 30, reason=reason))
+		# a request whose reason does not count toward the monthly cap (On Duty) is not limited either
+		frappe.set_user("Administrator")
+		reason = frappe.get_doc(
+			{"doctype": "Regularisation Reason", "reason": "Test Age On Duty " + frappe.generate_hash(length=6),
+			 "enabled": 1, "counts_toward_limit": 0}
+		).insert(ignore_permissions=True)
+		self.addCleanup(frappe.delete_doc, "Regularisation Reason", reason.name, force=True, ignore_permissions=True)
+		frappe.set_user("regage.emp@example.com")
+		rules.validate_attendance_request(self._age_request(self.female, 30, reason=reason.name))
+		with self.assertRaisesRegex(frappe.ValidationError, "within 3 working days"):
+			rules.validate_attendance_request(self._age_request(self.female, 30))  # a counting reason is limited
 
 	def test_regularisation_age_hr_for_someone_else_exempt_but_own_is_not(self):
 		self._set_age(3)

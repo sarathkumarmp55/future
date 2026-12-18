@@ -10,17 +10,27 @@ from datetime import date
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, add_months, cint, date_diff, flt, formatdate, getdate, nowdate
-
-from future.mobile.connect.context import get_settings
-from future.mobile.connect.rules import (
-	IGNORED_STATUSES,
-	_days,
-	_days_in_slice,
-	_num,
-	_off_days,
-	_validate_dot_not_adjacent,
+from frappe.utils import (
+	add_days,
+	add_months,
+	cint,
+	date_diff,
+	flt,
+	formatdate,
+	getdate,
+	nowdate,
 )
+
+from future.mobile.connect.context import get_settings, hr_records_for_other
+from future.mobile.connect.leave_days import (
+	days_in_slice,
+	leave_day_count,
+	num,
+	off_days,
+	working_day,
+)
+
+IGNORED_STATUSES = ("Rejected", "Cancelled")
 
 RULE_FIELDS = (
 	"custom_allowed_gender",
@@ -46,11 +56,6 @@ ROW_FIELDS = ["name", "employee", "leave_type", "from_date", "to_date", "half_da
 # then Notice Period, then Exit Clearance until the last working day.
 NOTICE_STATUSES = ("Approved", "Notice Period", "Exit Clearance")
 CONFIRMATION_DATE, EMPLOYMENT_TYPE = "Confirmation Date", "Employment Type"
-# The search for the working day next to a leave gives up after this many days off in a row.
-MAX_DAYS_OFF_IN_A_ROW = 31
-# Ruling LP-6: these roles record retroactive or same-day leave (and LWP) for others in Desk, so the
-# backdate limit and the minimum notice do not apply to that; every other rule does (LP-11: not their own).
-TIMING_EXEMPT_ROLES = ("HR Manager", "HR User", "System Manager")
 # Ruling LP-7: "None" as the no-club exception list = no other leave may be next to this one.
 NO_EXCEPTION = "none"
 
@@ -68,7 +73,7 @@ def validate(doc) -> None:
 		from_date=getdate(doc.from_date),
 		to_date=getdate(doc.to_date),
 	)
-	ctx.days = _days(
+	ctx.days = leave_day_count(
 		doc.employee, doc.leave_type, doc.from_date, doc.to_date, doc.half_day, doc.half_day_date, doc.name
 	)
 	for check in (
@@ -88,7 +93,7 @@ def validate(doc) -> None:
 	):
 		check(ctx)
 	if doc.leave_type == settings.dot_leave_type:
-		_validate_dot_not_adjacent(doc)
+		_check_dot_not_next_to_off_day(doc)
 
 
 def needs_check(doc) -> bool:
@@ -246,16 +251,10 @@ def _check_notice_period(ctx):
 
 
 def _timing_exempt(ctx) -> bool:
-	"""HR recording leave for someone else: no backdate limit or minimum notice. Their own leave is
-	held to the limits like anyone's (ruling LP-11)."""
+	"""HR recording leave for someone else (context.TIMING_EXEMPT_ROLES, ruling LP-6): no backdate
+	limit or minimum notice; every other rule applies. Their own leave is held to the limits like
+	anyone's (ruling LP-11)."""
 	return hr_records_for_other(ctx.doc.employee)
-
-
-def hr_records_for_other(employee) -> bool:
-	"""True when the signed-in user has an HR role and `employee` is someone else."""
-	if not set(TIMING_EXEMPT_ROLES) & set(frappe.get_roles()):
-		return False
-	return frappe.db.get_value("Employee", employee, "user_id") != frappe.session.user
 
 
 def _check_min_notice(ctx):
@@ -286,13 +285,13 @@ def _check_per_application(ctx):
 		if not low <= ctx.days <= high:
 			frappe.throw(
 				_("{0} must be between {1} and {2} days per application.").format(
-					ctx.label, _num(low), _num(high)
+					ctx.label, num(low), num(high)
 				)
 			)
 	elif low and ctx.days < low:
-		frappe.throw(_("{0} needs at least {1} days per application.").format(ctx.label, _num(low)))
+		frappe.throw(_("{0} needs at least {1} days per application.").format(ctx.label, num(low)))
 	elif high and ctx.days > high:
-		frappe.throw(_("{0} allows at most {1} days per application.").format(ctx.label, _num(high)))
+		frappe.throw(_("{0} allows at most {1} days per application.").format(ctx.label, num(high)))
 
 
 def _check_attachment(ctx):
@@ -305,7 +304,7 @@ def _check_attachment(ctx):
 		return
 	frappe.throw(
 		_("{0} of more than {1} days needs a supporting document. Attach it and apply again.").format(
-			ctx.label, _num(over)
+			ctx.label, num(over)
 		)
 	)
 
@@ -345,8 +344,8 @@ def _check_period_cap(ctx, cap, yearly):
 		others = _others(
 			ctx.doc, leave_type=ctx.doc.leave_type, from_date=("<=", last), to_date=(">=", first)
 		)
-		taken = sum(_days_in_slice(row, first, last) for row in others)
-		if taken + _days_in_slice(ctx.doc, slice_from, slice_to) <= cap:
+		taken = sum(days_in_slice(row, first, last) for row in others)
+		if taken + days_in_slice(ctx.doc, slice_from, slice_to) <= cap:
 			continue
 		if yearly:
 			msg = _("Only {0} day(s) of {1} are allowed per year ({2}); {3} already taken.")
@@ -354,7 +353,7 @@ def _check_period_cap(ctx, cap, yearly):
 		else:
 			msg = _("Only {0} day(s) of {1} are allowed per month ({2}); {3} already taken.")
 			period = f"{_(first.strftime('%B'))} {first.year}"
-		frappe.throw(msg.format(_num(cap), ctx.label, period, _num(taken)))
+		frappe.throw(msg.format(num(cap), ctx.label, period, num(taken)))
 
 
 def _check_per_month(ctx):
@@ -410,12 +409,12 @@ def _check_per_event(ctx):
 			_(
 				"{0} allows at most {1} days per event (leave starting within {2} days of the event's "
 				"first leave). With this application it would be {3} days."
-			).format(ctx.label, _num(cap), window, _num(total))
+			).format(ctx.label, num(cap), window, num(total))
 		)
 
 
 def _row_days(row) -> float:
-	return _days(row.employee, row.leave_type, row.from_date, row.to_date, row.half_day, row.half_day_date)
+	return leave_day_count(row.employee, row.leave_type, row.from_date, row.to_date, row.half_day, row.half_day_date)
 
 
 # -- next to other leave ---------------------------------------------------------------------------
@@ -429,7 +428,7 @@ def _check_no_club(ctx):
 		return  # no leave type has the rule
 	group = ctx.doc.get("custom_split_group")
 	employee = ctx.doc.employee
-	for day in (_working_day(employee, ctx.from_date, -1), _working_day(employee, ctx.to_date, 1)):
+	for day in (working_day(employee, ctx.from_date, -1), working_day(employee, ctx.to_date, 1)):
 		if not day:
 			continue
 		for row in _others(
@@ -446,6 +445,12 @@ def _check_no_club(ctx):
 			theirs = _club_rule(frappe.db.get_value("Leave Type", row.leave_type, "custom_no_club_except"))
 			if theirs is not None and not _listed(ctx.doc.leave_type, theirs):
 				_refuse_club(ctx.label, row.leave_type, day, theirs, _(row.leave_type))
+
+
+def _check_dot_not_next_to_off_day(doc):
+	before, after = getdate(add_days(doc.from_date, -1)), getdate(add_days(doc.to_date, 1))
+	if before in off_days(doc.employee, before) or after in off_days(doc.employee, after):
+		frappe.throw(_("DOT Leave cannot be next to a holiday or week off."))
 
 
 def _club_rule(value) -> list[str] | None:
@@ -468,17 +473,6 @@ def _refuse_club(label, other, day, allowed, ruled):
 			label, _(other), formatdate(day), _(" or ").join(_(a) for a in allowed), ruled
 		)
 	)
-
-
-def _working_day(employee, day, step):
-	"""The nearest working day before (step -1) or after (step 1) the day, skipping the holidays and
-	week offs of the employee's Holiday List."""
-	day = getdate(add_days(day, step))
-	for _i in range(MAX_DAYS_OFF_IN_A_ROW):
-		if day not in _off_days(employee, day):
-			return day
-		day = getdate(add_days(day, step))
-	return None
 
 
 def _names(value) -> list[str]:

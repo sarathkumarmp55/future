@@ -49,6 +49,7 @@ class TestConnectPlan3(seed.RestoreConnectSettings, IntegrationTestCase):
 				"sl_days_per_month": 1,
 				"el_min_days": 3,
 				"el_max_days": 7,
+				"dot_max_per_month": 1,
 				"comp_off_valid_days": 60,
 				"policy_gate": 1,
 			},
@@ -104,7 +105,7 @@ class TestConnectPlan3(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual(rows[EL_TYPE]["role"], "EL")
 		self.assertEqual(rows[EL_TYPE]["hint"], "3–7 days")
 		self.assertEqual(rows[DOT_TYPE]["role"], "DOT")
-		self.assertIsNone(rows[DOT_TYPE]["hint"])
+		self.assertEqual(rows[DOT_TYPE]["hint"], "up to 1 day a month")  # dot_max_per_month
 		self.assertIn("balance", rows["Annual Leave"])
 
 	def test_types_same_order_as_api_leave_types(self):
@@ -124,7 +125,53 @@ class TestConnectPlan3(seed.RestoreConnectSettings, IntegrationTestCase):
 		self.assertEqual(rows[EL_TYPE]["hint"], "3–7.5 days")
 
 	def test_comp_off_hint(self):
-		self.assertEqual(connect_leave.hint_for("COFF", connect_leave.get_settings()), "Valid 60 days")
+		settings = connect_leave.get_settings()
+		self.assertEqual(connect_leave.hint_for(COMP_TYPE, "COFF", settings), "Valid 60 days")
+
+	# --- hints from the Leave Type rules (ruling LP-13)
+
+	def _rules(self, name, **values):
+		before = frappe.db.get_value("Leave Type", name, list(values), as_dict=True)
+		frappe.db.set_value("Leave Type", name, values)
+		self.addCleanup(frappe.db.set_value, "Leave Type", name, before)
+
+	def _hint(self, name, role=None):
+		return connect_leave.hint_for(name, role, connect_leave.get_settings())
+
+	def test_el_hint_without_maximum_is_at_least(self):
+		"""Regression: el_max_days 0 (no maximum, ruling LP-5) read "3–0 days"."""
+		frappe.db.set_single_value("Future Connect Settings", "el_max_days", 0)
+		clear_settings_cache()
+		self.assertEqual(self._hint(EL_TYPE, "EL"), "at least 3 days")
+		self.assertEqual(self._types()[EL_TYPE]["hint"], "at least 3 days")
+
+	def test_el_hint_from_leave_type_rule(self):
+		self._rules(EL_TYPE, custom_min_days_per_application=2, custom_max_days_per_application=5)
+		self.assertEqual(self._hint(EL_TYPE, "EL"), "2–5 days")
+
+	def test_cl_hint_is_the_monthly_cap(self):
+		self._rules("Annual Leave", custom_max_days_per_month=2)
+		self.assertEqual(self._hint("Annual Leave", "CL"), "up to 2 days a month")
+		self.assertEqual(self._types()["Annual Leave"]["hint"], "up to 2 days a month")
+
+	def test_dot_hint_is_the_monthly_cap(self):
+		frappe.db.set_single_value("Future Connect Settings", "dot_max_per_month", 1)
+		clear_settings_cache()
+		self.assertEqual(self._hint(DOT_TYPE, "DOT"), "up to 1 day a month")
+		self._rules(DOT_TYPE, custom_max_days_per_month=2)
+		self.assertEqual(self._hint(DOT_TYPE, "DOT"), "up to 2 days a month")
+
+	def test_per_application_maximum_hint(self):
+		self._rules(COMP_TYPE, custom_max_days_per_application=10)
+		self.assertEqual(self._hint(COMP_TYPE, None), "up to 10 days at a time")
+		self._rules(COMP_TYPE, custom_max_days_per_month=4)
+		self.assertEqual(self._hint(COMP_TYPE, None), "up to 10 days at a time, up to 4 days a month")
+
+	def test_no_rule_falls_back_to_the_settings_text(self):
+		self._rules("Annual Leave", custom_max_days_per_month=0)
+		self.assertEqual(self._hint("Annual Leave", "CL"), "1 per month")
+		self.assertEqual(self._hint("Sick Leave", "SL"), "1 per month")
+		self.assertIsNone(self._hint("Sick Leave", None))
 
 	# --- documents
 

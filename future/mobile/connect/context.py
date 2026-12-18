@@ -44,6 +44,19 @@ def current_employee(throw: bool = True) -> frappe._dict | None:
 	return frappe.db.get_value("Employee", name, list(EMPLOYEE_FIELDS), as_dict=True)
 
 
+# Ruling LP-6: these roles record retroactive or same-day leave (and LWP) and late regularisations for
+# others in Desk, so the timing limits (backdate, minimum notice, regularisation age) do not apply to
+# that; LP-11: not to their own.
+TIMING_EXEMPT_ROLES = ("HR Manager", "HR User", "System Manager")
+
+
+def hr_records_for_other(employee) -> bool:
+	"""True when the signed-in user has an HR role and `employee` is someone else."""
+	if not set(TIMING_EXEMPT_ROLES) & set(frappe.get_roles()):
+		return False
+	return frappe.db.get_value("Employee", employee, "user_id") != frappe.session.user
+
+
 def connect_api(fn=None, **whitelist_kwargs):
 	"""frappe.whitelist() plus the employee guard: callers without an employee get a 403."""
 

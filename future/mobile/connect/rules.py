@@ -2,14 +2,12 @@
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, flt, get_first_day, get_last_day, getdate
-from hrms.hr.doctype.leave_application.leave_application import get_number_of_leave_days
-from hrms.utils.holiday_list import get_holiday_list_for_employee
+from frappe.utils import add_days, cint, get_first_day, get_last_day, getdate
 
 from future.hr.consultant.policy import validate_consultant_leave
-from future.mobile.connect.context import get_settings
-
-IGNORED_STATUSES = ("Rejected", "Cancelled")
+from future.mobile.connect import leave_rules
+from future.mobile.connect.context import get_settings, hr_records_for_other
+from future.mobile.connect.leave_days import working_days_since
 
 
 def split_by_month(from_date, to_date, half_day_date=None) -> list[tuple]:
@@ -28,55 +26,7 @@ def split_by_month(from_date, to_date, half_day_date=None) -> list[tuple]:
 
 def validate_leave_application(doc, method=None):
 	validate_consultant_leave(doc)
-	# local import: leave_rules uses this module's day counting
-	from future.mobile.connect import leave_rules
-
 	leave_rules.validate(doc)
-
-
-def _days(employee, leave_type, from_date, to_date, half_day=0, half_day_date=None, name=None):
-	return flt(
-		get_number_of_leave_days(
-			employee, leave_type, from_date, to_date, half_day, half_day_date, leave_application=name
-		)
-	)
-
-
-def _num(value):
-	value = flt(value)
-	return int(value) if value == int(value) else value
-
-
-def _days_in_slice(row, slice_from, slice_to):
-	"""Leave days of the application that fall in [slice_from, slice_to]; a half day counts in its own month."""
-	lo, hi = max(getdate(row.from_date), slice_from), min(getdate(row.to_date), slice_to)
-	if lo > hi:
-		return 0
-	half_day_date = getdate(row.half_day_date) if row.half_day and row.half_day_date else None
-	half = cint(row.half_day) and (
-		lo == hi == getdate(row.from_date) == getdate(row.to_date)
-		or (half_day_date and lo <= half_day_date <= hi)
-	)
-	return _days(row.employee, row.leave_type, lo, hi, 1 if half else 0, half_day_date if half else None)
-
-
-def _validate_dot_not_adjacent(doc):
-	before, after = getdate(add_days(doc.from_date, -1)), getdate(add_days(doc.to_date, 1))
-	if before in _off_days(doc.employee, before) or after in _off_days(doc.employee, after):
-		frappe.throw(_("DOT Leave cannot be next to a holiday or week off."))
-
-
-def _off_days(employee, day):
-	"""Holiday and week-off dates (as a set) of the employee's Holiday List, for the day given."""
-	holiday_list = get_holiday_list_for_employee(employee, raise_exception=False, as_on=day)
-	if not holiday_list:
-		return set()
-	return {
-		getdate(d)
-		for d in frappe.get_all(
-			"Holiday", {"parent": holiday_list, "holiday_date": day}, pluck="holiday_date"
-		)
-	}
 
 
 def validate_attendance_request(doc, method=None):
@@ -113,37 +63,14 @@ def _check_regularisation_age(doc):
 	limit = cint(get_settings().get("regularisation_max_age_days"))
 	if not limit or not (doc.is_new() or doc.has_value_changed("from_date")):
 		return
-	# local import: leave_rules uses this module's day counting
-	from future.mobile.connect.leave_rules import hr_records_for_other
-
 	if hr_records_for_other(doc.employee):
 		return
-	if _working_days_since(doc.employee, doc.from_date) > limit:
+	if working_days_since(doc.employee, doc.from_date) > limit:
 		frappe.throw(
 			_("A regularisation must be requested within {0} working days. {1} is too long ago.").format(
 				limit, frappe.utils.formatdate(doc.from_date)
 			)
 		)
-
-
-def _working_days_since(employee, from_date) -> int:
-	"""Working days after `from_date` up to and including today (holidays and week offs skipped)."""
-	today = getdate()
-	from_date = getdate(from_date)
-	if from_date >= today:
-		return 0
-	holiday_list = get_holiday_list_for_employee(employee, raise_exception=False, as_on=today)
-	off = set()
-	if holiday_list:
-		off = {
-			getdate(d)
-			for d in frappe.get_all(
-				"Holiday",
-				{"parent": holiday_list, "holiday_date": ("between", [add_days(from_date, 1), today])},
-				pluck="holiday_date",
-			)
-		}
-	return sum(1 for i in range(1, (today - from_date).days + 1) if add_days(from_date, i) not in off)
 
 
 def counting_reasons() -> list[str]:
