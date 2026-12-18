@@ -16,7 +16,7 @@
  "margin_left": 20.0,
  "margin_right": 20.0,
  "margin_top": 35.0,
- "modified": "2026-12-18 00:00:00",
+ "modified": "2026-12-18 15:00:00",
  "modified_by": "Administrator",
  "module": "future",
  "name": "Appointment Letter",
@@ -28,5 +28,5 @@
  "raw_printing": 0,
  "show_section_headings": 0,
  "standard": "Yes",
- "pdf_generator": "WeasyPrint"
+ "pdf_generator": "wkhtmltopdf"
 }

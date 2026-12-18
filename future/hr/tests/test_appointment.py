@@ -150,52 +150,95 @@ class TestAppointmentLetter(IntegrationTestCase):
 		# section 4 names Annexure A whether or not it is printed
 		self.assertIn("Annexure A – Job Description &amp; Responsibilities", plain_html)
 
-		self._check_pdf(emp.name, html)
+		# the Print menu before the Employee button: no number yet
+		draft = frappe.get_print("Employee", _employee().name, FORMAT)
+		self.assertIn("Ref. No.: DRAFT", draft)
+		self.assertIn('<p class="right">DRAFT</p>', draft)
 
-	def _check_pdf(self, employee, html):
+	def test_prepare_fills_a_missing_date(self):
+		emp = _employee()
+		frappe.db.set_value("Employee", emp.name, "custom_appointment_ref", "EDF/HR/AL/IMPORTED/1")
+		result = prepare(emp.name)
+		self.assertEqual(result["ref"], "EDF/HR/AL/IMPORTED/1")
+		self.assertEqual(getdate(result["date"]), getdate(today()))
+		self.assertEqual(
+			getdate(frappe.db.get_value("Employee", emp.name, "custom_appointment_date")), getdate(today())
+		)
+
+	def test_hr_user_can_prepare_and_download(self):
+		emp = _employee()
+		email = "appointment.hruser@example.com"
+		if not frappe.db.exists("User", email):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": email,
+					"first_name": "Hr",
+					"send_welcome_email": 0,
+					"roles": [{"role": "HR User"}, {"role": "Employee"}],
+				}
+			).insert(ignore_permissions=True)
+		frappe.set_user(email)
+		self.assertTrue(prepare(emp.name)["ref"])
+		self.assertTrue(self._download(emp.name).startswith(b"%PDF"))
+
+	def test_download_letter_has_letterhead_and_font(self):
+		emp = _employee()
+		pdf = self._download(emp.name)
+		self.assertEqual(frappe.local.response.type, "pdf")
+		self.assertEqual(frappe.local.response.filename, "Appointment Letter - Appointment Tester.pdf")
+		self.assertTrue(frappe.db.get_value("Employee", emp.name, "custom_appointment_ref"))
+
 		from io import BytesIO
-		from unittest.mock import patch
 
-		from pypdf import PdfReader, PdfWriter
+		from pypdf import PdfReader
 
-		from future.hr.appointment import letter_pdf
-
-		# 1. Frappe's PDF of this format goes through letter_pdf, which stamps every page.
-		blank = PdfWriter()
-		for _i in range(3):
-			blank.add_blank_page(595.28, 841.89)
-		buf = BytesIO()
-		blank.write(buf)
-		with patch("frappe.utils.pdf.get_pdf", return_value=buf.getvalue()) as wkhtmltopdf:
-			pdf = frappe.get_print("Employee", employee, FORMAT, as_pdf=True)
-		wkhtmltopdf.assert_called_once()
-		self._assert_stamped(PdfReader(BytesIO(pdf)).pages, 3)
-
-		# 2. The real wkhtmltopdf render. The page links the site's CSS by URL; a test site is not
-		# served, so the CSS is inlined from sites/assets (on a served site Frappe fetches it).
-		if not shutil.which("wkhtmltopdf"):
-			self.skipTest("wkhtmltopdf not installed: PDF render check skipped")
-		pages = PdfReader(BytesIO(letter_pdf(FORMAT, _offline(html), {}, None))).pages
-		self._assert_stamped(pages, 9)
+		pages = PdfReader(BytesIO(pdf)).pages
+		self.assertGreaterEqual(len(pages), 9)
+		fonts = set()
+		for page in pages:
+			resources = page["/Resources"]
+			# the letterhead is stamped under every page
+			self.assertTrue(resources.get("/XObject"), "page without the letterhead")
+			for font in (resources.get("/Font") or {}).values():
+				fonts.add(str(font.get_object()["/BaseFont"]))
+		html = frappe.get_print("Employee", emp.name, FORMAT)
+		self.assertIn('@font-face { font-family: "Caladea"; font-weight: bold;', html)
+		self.assertIn('src: url("data:font/ttf;base64,', html)
+		if _renderer_loads_web_fonts():
+			self.assertTrue(any("Caladea" in f for f in fonts), fonts)
+			self.assertTrue(any("Caladea-Bold" in f for f in fonts), fonts)
+		else:
+			print("wkhtmltopdf here loads no web font (embedded fonts: %s): PDF font check skipped" % fonts)
 		text = "".join(page.extract_text() for page in pages)
 		self.assertIn("EMPLOYEE WARRANTIES", text)
 		self.assertIn(f"Page 1 of {len(pages)}", " ".join(pages[0].extract_text().split()))
 
-	def _assert_stamped(self, pages, at_least):
-		self.assertGreaterEqual(len(pages), at_least)
-		for page in pages:
-			self.assertTrue(page["/Resources"].get("/XObject"), "page without the letterhead")
+	def _download(self, employee):
+		if not shutil.which("wkhtmltopdf"):
+			self.skipTest("wkhtmltopdf not installed: PDF check skipped")
+		from future.hr.appointment import download_letter
+
+		frappe.local.response = frappe._dict()
+		download_letter(employee)
+		return frappe.local.response.filecontent
 
 
-def _offline(html):
-	"""The print page with its stylesheets inlined and scripts dropped (no web server needed)."""
-	import os
-	import re
+def _renderer_loads_web_fonts() -> bool:
+	"""Whether this machine's wkhtmltopdf embeds an @font-face font at all (the macOS build embeds
+	Helvetica for every font, system or web; Linux builds load them)."""
+	from io import BytesIO
 
-	def inline(match):
-		path = os.path.join(frappe.local.sites_path, "assets", match.group(1).split("?")[0])
-		with open(path) as f:
-			return f"<style>{f.read()}</style>"
+	from frappe.utils.pdf import get_pdf
+	from pypdf import PdfReader
 
-	html = re.sub(r'<link[^>]+href="[^"]*/assets/([^"]+\.css)"[^>]*>', inline, html)
-	return re.sub(r'<script[^>]+src="[^"]*"[^>]*></script>', "", html)
+	from future.hr.appointment import FONTS, _data_uri
+
+	html = (
+		'<html><head><style>@font-face { font-family: "Probe"; src: url("%s") format("truetype"); }'
+		" .print-format p { font-family: Probe; }</style></head>"
+		'<body><div class="print-format"><p>probe</p></div></body></html>'
+	) % _data_uri(FONTS["normal"], "font/ttf")
+	page = PdfReader(BytesIO(get_pdf(html))).pages[0]
+	fonts = (page["/Resources"].get("/Font") or {}).values()
+	return any("Caladea" in str(f.get_object()["/BaseFont"]) for f in fonts)

@@ -4,12 +4,14 @@ Edfuture letterhead (Print Format "Appointment Letter").
 - `prepare` gives the letter its Ref. No. and date on the first print (Employee form button) and
   keeps them on reprints.
 - `letter_context` fills the template from the Employee (Jinja method, see hooks.jinja).
-- `letter_pdf` (hooks.pdf_generator) renders the PDF with wkhtmltopdf and stamps the full-page
-  letterhead under every page: wkhtmltopdf cannot repeat a page background itself.
+- `download_letter` (Employee button) returns the PDF: wkhtmltopdf, then the full-page letterhead
+  stamped under every page (wkhtmltopdf cannot repeat a page background itself). The Print menu
+  of the format is a preview without the letterhead pages.
 """
 
 import functools
 import os
+import re
 from io import BytesIO
 
 import frappe
@@ -29,6 +31,12 @@ SETTINGS_FIELDS = (
 DEFAULT_SERIES = "EDF/HR/AL/.YYYY./.####"
 LETTERHEAD = ("future", "public", "images", "letterhead_a4.png")
 SEAL = ("future", "public", "images", "edfuture_seal.png")
+# Caladea (SIL OFL), metric-compatible with the docx's Cambria
+FONTS = {
+	"normal": ("future", "public", "fonts", "Caladea-Regular.ttf"),
+	"bold": ("future", "public", "fonts", "Caladea-Bold.ttf"),
+}
+DRAFT = "DRAFT"
 BLANK = "________________"
 
 CUSTOM_FIELDS = {
@@ -78,7 +86,7 @@ def prepare(employee: str) -> dict:
 	"""Ref. No. and date of the employee's letter: assigned on the first call, kept after."""
 	frappe.only_for(HR_ROLES)
 	doc = frappe.get_doc("Employee", employee)
-	doc.check_permission("read")
+	doc.check_permission("write")
 	missing = [_(label) for field, label in REQUIRED if not doc.get(field)]
 	if missing:
 		frappe.throw(
@@ -186,11 +194,11 @@ def _salutation(doc) -> str:
 
 
 @functools.cache
-def _data_uri(parts: tuple) -> str:
+def _data_uri(parts: tuple, mime: str = "image/png") -> str:
 	import base64
 
 	with open(frappe.get_app_path(*parts), "rb") as f:
-		return "data:image/png;base64," + base64.b64encode(f.read()).decode()
+		return f"data:{mime};base64," + base64.b64encode(f.read()).decode()
 
 
 def letter_context(doc) -> dict:
@@ -206,8 +214,11 @@ def letter_context(doc) -> dict:
 	esc = lambda value: escape_html(value) if value else BLANK  # noqa: E731
 
 	return frappe._dict(
-		ref=escape_html(doc.custom_appointment_ref or ""),
-		date=formatdate(doc.custom_appointment_date, "dd/mm/yyyy") if doc.custom_appointment_date else "",
+		# before prepare() (the Print menu): a draft, no number
+		ref=escape_html(doc.custom_appointment_ref) if doc.custom_appointment_ref else DRAFT,
+		date=formatdate(doc.custom_appointment_date, "dd/mm/yyyy")
+		if doc.custom_appointment_ref and doc.custom_appointment_date
+		else DRAFT,
 		salutation=_salutation(doc),
 		name=escape_html(doc.employee_name or ""),
 		address=_lines(doc.current_address) or _lines(doc.permanent_address),
@@ -217,12 +228,14 @@ def letter_context(doc) -> dict:
 		ctc=fmt_money(ctc, precision=0 if ctc == int(ctc) else 2, format="#,##,###.##") if ctc else BLANK,
 		ctc_words=ctc_in_words(ctc) if ctc else BLANK,
 		reports_to=esc(reports_to),
-		place=esc(doc.get("custom_work_location") or doc.branch),
+		place=esc(doc.get("custom_work_location") or doc.get("branch")),
 		probation=f"{number_in_words(months)} ({months})",
 		signatory_name=escape_html(settings.appointment_signatory_name or ""),
 		signatory_title=escape_html(settings.appointment_signatory_title or ""),
 		annexure=_lines(description),
 		seal=_data_uri(SEAL),
+		font_normal=_data_uri(FONTS["normal"], "font/ttf"),
+		font_bold=_data_uri(FONTS["bold"], "font/ttf"),
 		letterhead="/assets/future/images/letterhead_a4.png",
 	)
 
@@ -267,30 +280,35 @@ def stamp_letterhead(pdf: bytes) -> bytes:
 	return out.getvalue()
 
 
-def letter_pdf(print_format, html, options, output, pdf_generator=None):
-	"""`pdf_generator` hook. The format is stored with the generator "WeasyPrint" only so that Frappe
-	hands its PDF to the hooks (it renders "wkhtmltopdf" formats without asking them); Frappe's own
-	WeasyPrint hook declines a non-builder format, and this one claims it: wkhtmltopdf, then the
-	letterhead stamped under each page."""
-	if getattr(print_format, "name", print_format) != PRINT_FORMAT:
-		return None
+def _inline_assets(html: str) -> str:
+	"""The print page with the site's stylesheets inlined and its scripts dropped: wkhtmltopdf then
+	needs no request to the site (a site that cannot reach its own URL still gets its PDF)."""
+
+	def inline(match):
+		path = os.path.join(frappe.local.sites_path, "assets", match.group(1).split("?")[0])
+		if not os.path.exists(path):
+			return match.group(0)
+		with open(path) as f:
+			return f"<style>{f.read()}</style>"
+
+	html = re.sub(r'<link[^>]+href="[^"]*/assets/([^"]+\.css)[^"]*"[^>]*>', inline, html)
+	return re.sub(r"<script[^>]+src=\"[^\"]*\"[^>]*></script>", "", html)
+
+
+def letter_pdf(employee: str) -> bytes:
+	"""The letter as a PDF: wkhtmltopdf, then the letterhead under every page."""
 	from frappe.utils.pdf import get_pdf
 
-	options = dict(options or {})
-	password = options.pop("password", None)
-	pdf = stamp_letterhead(get_pdf(html, options))
-	if password:
-		from pypdf import PdfReader, PdfWriter
+	html = frappe.get_print("Employee", employee, PRINT_FORMAT, no_letterhead=1)
+	return stamp_letterhead(get_pdf(_inline_assets(html)))
 
-		writer = PdfWriter(clone_from=PdfReader(BytesIO(pdf)))
-		writer.encrypt(password)
-		out = BytesIO()
-		writer.write(out)
-		pdf = out.getvalue()
-	if output is not None:
-		from pypdf import PdfReader
 
-		for page in PdfReader(BytesIO(pdf)).pages:
-			output.add_page(page)
-		return output
-	return pdf
+@frappe.whitelist(methods=["GET", "POST"])
+def download_letter(employee: str) -> None:
+	"""Employee > Appointment Letter: the PDF as a download (Ref. No. and date given on the first one).
+	GET so the button can open it in a tab; prepare() keeps it to HR."""
+	prepare(employee)
+	name = frappe.db.get_value("Employee", employee, "employee_name") or employee
+	frappe.local.response.filename = "Appointment Letter - {}.pdf".format(re.sub(r'[\\/:*?"<>|]', "", name))
+	frappe.local.response.filecontent = letter_pdf(employee)
+	frappe.local.response.type = "pdf"

@@ -227,8 +227,9 @@ function request_change_dialog(frm, fields) {
     d.show();
 }
 
-// Appointment Letter (future.hr.appointment): the first click gives the letter its Ref. No. and date,
-// later clicks reprint with the same ones. HR only; the server checks the roles again.
+// Appointment Letter (future.hr.appointment): downloads the PDF on the Edfuture letterhead. The first
+// click gives the letter its Ref. No. and date, later clicks reprint with the same ones. HR only; the
+// server checks the roles again. prepare() first, so a missing CTC etc. shows here as a message.
 function add_appointment_letter_button(frm) {
     if (frm.is_new() || !frappe.user.has_role(["HR Manager", "HR User", "System Manager"])) return;
     frm.add_custom_button(__("Appointment Letter"), () => {
@@ -241,14 +242,11 @@ function add_appointment_letter_button(frm) {
                 freeze: true,
             })
             .then(() => {
-                const params = new URLSearchParams({
-                    doctype: "Employee",
-                    name: frm.doc.name,
-                    format: "Appointment Letter",
-                    no_letterhead: 1,
-                });
-                if (tab) tab.location = `/printview?${params}`;
-                else window.open(`/printview?${params}`, "_blank");
+                const url = `/api/method/future.hr.appointment.download_letter?${new URLSearchParams({
+                    employee: frm.doc.name,
+                })}`;
+                if (tab) tab.location = url;
+                else window.open(url, "_blank");
                 frm.reload_doc();
             })
             .catch(() => tab && tab.close());

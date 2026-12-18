@@ -1,9 +1,13 @@
 {#- Appointment Letter: the text of the client's "Appointment Letter - Final.docx", word for word.
-    Values come from future.hr.appointment.letter_context (already escaped). The PDF gets the
-    full-page letterhead stamped under every page (future.hr.appointment.letter_pdf); the margins
-    below keep the text clear of its header (35 mm) and footer bar (25 mm). -#}
+    Values come from future.hr.appointment.letter_context (already escaped). The PDF of the Employee
+    button (future.hr.appointment.download_letter) gets the full-page letterhead stamped under every
+    page; the margins below keep the text clear of its header (35 mm) and footer bar (25 mm). -#}
 {%- set c = letter_context(doc) -%}
 <style>
+	/* Caladea: metric-compatible with the docx's Cambria, bundled (future/public/fonts, SIL OFL);
+	   data URIs, which wkhtmltopdf reads without file or network access */
+	@font-face { font-family: "Caladea"; font-weight: normal; font-style: normal; src: url("{{ c.font_normal }}") format("truetype"); }
+	@font-face { font-family: "Caladea"; font-weight: bold; font-style: normal; src: url("{{ c.font_bold }}") format("truetype"); }
 	/* wkhtmltopdf page margins (Frappe reads margin-* from this rule) */
 	.print-format { margin-top: 35mm; margin-bottom: 25mm; margin-left: 20mm; margin-right: 20mm; }
 	/* the footer document wraps its content in a .print-format too: no margins there */
@@ -12,7 +16,7 @@
 	html, body { background: transparent !important; }
 	/* the letterhead is the stamped page itself: no Letter Head record on top of it */
 	.letter-head, .letter-head-footer { display: none !important; }
-	.apl { font-family: Cambria, Caladea, "Times New Roman", Times, "Liberation Serif", serif; font-size: 11pt; line-height: 1.15; color: #000; }
+	.apl { font-family: Caladea, Cambria, "Times New Roman", Times, serif; font-size: 11pt; line-height: 1.15; color: #000; }
 	.apl p { margin: 0 0 8pt; }
 	.apl .j { text-align: justify; }
 	.apl .title { text-align: center; font-weight: bold; font-size: 14pt; margin-bottom: 12pt; }
@@ -28,11 +32,11 @@
 	.apl ol.decimal > li:before { content: counter(n) ")"; }
 	.apl ol.alpha > li:before { content: counter(n, lower-alpha) ")"; }
 	.apl ol.roman > li:before { content: counter(n, lower-roman) ")"; }
-	.apl ol.n ul { margin-top: 2pt; }
+	.apl ol.n ul { margin-top: 2pt; list-style-type: disc; }
 	.apl .page { page-break-before: always; }
 	.apl table.notice { border-collapse: collapse; margin: 4pt 0 10pt 7.5mm; }
 	.apl table.notice td, .apl table.notice th { border: 1px solid #000; padding: 2pt 8pt; text-align: left; font-size: 11pt; }
-	.apl table.notice th { font-weight: bold; }
+	.apl table.notice th { font-weight: bold; color: #000; background: transparent; }
 	.apl .sign { position: relative; margin-top: 4pt; }
 	.apl .sign .seal { position: absolute; left: 46mm; top: 4mm; width: 33mm; height: 33mm; }
 	.apl .sign .name { padding-top: 26mm; font-weight: bold; }
@@ -57,7 +61,7 @@
 	<div class="apl-sheet" style="background-image: url('{{ c.letterhead }}');"></div>
 </div>
 <div id="footer-html" class="visible-pdf">
-	<p style="text-align: center; font-family: Cambria, Caladea, 'Times New Roman', Times, 'Liberation Serif', serif; font-size: 10pt; margin: 2mm 0 0;">
+	<p style="text-align: center; font-family: Caladea, Cambria, 'Times New Roman', Times, serif; font-size: 10pt; margin: 2mm 0 0;">
 		Page <span class="page"></span> of <span class="topage"></span>
 	</p>
 </div>

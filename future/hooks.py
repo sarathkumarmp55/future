@@ -397,9 +397,6 @@ jinja = {
     "methods": ["future.hr.appointment.letter_context"],
 }
 
-# Appointment Letter PDF: wkhtmltopdf with the full-page letterhead stamped under every page.
-pdf_generator = ["future.hr.appointment.letter_pdf"]
-
 # Installation
 # ------------
 
