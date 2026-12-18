@@ -226,6 +226,8 @@ doc_events = {
             "future.hr.employee_id.validate",
             # Employee Access: a restricted user's own record changes only in the self-edit fields
             "future.hr.access.profile.validate_employee_edit",
+            # Travel policy (switch on): a blank grade takes the designation's grade
+            "future.hr.travel.policy.fill_grade",
         ],
         "on_update": [
             "future.mobile.utils.approvers.reroute_after_employee_change",
@@ -420,6 +422,8 @@ _MOBILE_SETUP = [
     "future.mobile.utils.payslip_access.ensure_salary_viewer_payslip_admin",
     # Future Connect approval chain: Employee level approvers, request level and trail.
     "future.mobile.connect.fields.ensure_connect_fields",
+    # Travel policy: Expense Claim Type travel item, Department director, Employee travel flags.
+    "future.hr.travel.fields.ensure_travel_fields",
 ]
 after_install = ["future.setup.install.after_install", *_MOBILE_SETUP]
 after_migrate = [

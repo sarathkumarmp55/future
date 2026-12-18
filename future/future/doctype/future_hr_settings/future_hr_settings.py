@@ -17,6 +17,7 @@ class FutureHRSettings(Document):
 		self.validate_profile_field_lists()
 		self.validate_access_switch_off()
 		self.keep_access_switch_state()
+		self.keep_travel_defaults_applied()
 
 	def validate_consultant_group(self):
 		"""Employee Group is a Select: any other value would match nobody, empty the fee run and block MCO."""
@@ -101,6 +102,13 @@ class FutureHRSettings(Document):
 		save, stale or forged, keeps the stored values."""
 		for fieldname in ("employee_access_scope_active", "employee_access_scope_state"):
 			self.set(fieldname, frappe.db.get_single_value(self.doctype, fieldname))
+
+	def keep_travel_defaults_applied(self):
+		"""What Apply Travel Defaults applied belongs to that action (future.hr.travel.defaults): a form save
+		keeps the stored list."""
+		from future.hr.travel.defaults import APPLIED_FIELD
+
+		self.set(APPLIED_FIELD, frappe.db.get_single_value(self.doctype, APPLIED_FIELD))
 
 	def validate_employee_id_series(self):
 		groups = set()

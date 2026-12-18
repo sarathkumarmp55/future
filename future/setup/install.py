@@ -81,6 +81,11 @@ def after_migrate():
 	ensure_status_options()
 	ensure_single_defaults("Lead Settings", ("bulk_assign_background_after",))
 	ensure_single_defaults("Future Connect Settings", CONNECT_SETTINGS_FIELDS)
+	# Travel policy: the switch (off) and its numbers; the tables only through Apply Travel Defaults.
+	from future.hr.travel.policy import SETTINGS as TRAVEL_SETTINGS
+	from future.hr.travel.policy import SETTINGS_FIELDS as TRAVEL_SETTINGS_FIELDS
+
+	ensure_single_defaults(TRAVEL_SETTINGS, TRAVEL_SETTINGS_FIELDS)
 	copy_lead_categories()
 	ensure_roles()
 	# Performance & MRF: settings defaults, the two roles, Work Locations from employees, TAT rules.

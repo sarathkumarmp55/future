@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-18 12:00:00.000000",
+ "modified": "2026-12-18 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "owner": "Administrator",
@@ -388,6 +388,144 @@
    "label": "Ref No. Series",
    "default": "EDF/HR/AL/.YYYY./.####",
    "description": "Naming series for the letter's Ref. No., given on the first print and kept on reprints."
+  },
+  {
+   "fieldname": "section_travel",
+   "fieldtype": "Section Break",
+   "label": "Travel & Reimbursement",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "travel_policy_enabled",
+   "fieldtype": "Check",
+   "label": "Enable Travel Policy",
+   "default": "0",
+   "description": "Off: travel claims, requests and approvals work as before. Fill the tables (Apply Travel Defaults) before turning it on."
+  },
+  {
+   "fieldname": "travel_claim_deadline_days",
+   "fieldtype": "Int",
+   "label": "Claim Within (Days)",
+   "default": "7",
+   "description": "Days after the expense or trip end; a later claim needs a policy exception."
+  },
+  {
+   "fieldname": "travel_advance_settlement_days",
+   "fieldtype": "Int",
+   "label": "Settle Advance Within (Working Days)",
+   "default": "7"
+  },
+  {
+   "fieldname": "travel_local_distance_km",
+   "fieldtype": "Float",
+   "label": "Local Trip Up To (Km One Way)",
+   "default": "50",
+   "description": "Up to this distance from the reporting location a trip is local: no DA or hotel."
+  },
+  {
+   "fieldname": "travel_public_transport_km",
+   "fieldtype": "Float",
+   "label": "Public Transport on Actuals Up To (Km)",
+   "default": "10"
+  },
+  {
+   "fieldname": "column_break_travel",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "travel_hr_head",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "HR Head"
+  },
+  {
+   "fieldname": "travel_finance_head",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Finance Head"
+  },
+  {
+   "fieldname": "travel_management_user",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Management (Fallback)",
+   "description": "Approves the Management level when the department has no Director."
+  },
+  {
+   "fieldname": "travel_defaults_applied",
+   "fieldtype": "Long Text",
+   "label": "Travel Defaults Applied",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Set by Apply Travel Defaults: what it has filled in (JSON). An entry listed here is never filled again."
+  },
+  {
+   "fieldname": "section_travel_grades",
+   "fieldtype": "Section Break",
+   "label": "Travel Grades & Cities",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "travel_designation_grades",
+   "fieldtype": "Table",
+   "label": "Designation → Grade",
+   "options": "Travel Designation Grade",
+   "description": "With the travel policy on, an employee saved without a grade gets the grade of their designation."
+  },
+  {
+   "fieldname": "column_break_travel_grades",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "travel_city_categories",
+   "fieldtype": "Table",
+   "label": "City Category",
+   "options": "Travel City Category",
+   "description": "A city not listed is category C."
+  },
+  {
+   "fieldname": "section_travel_rates",
+   "fieldtype": "Section Break",
+   "label": "Travel Rates & Limits",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "travel_conveyance_rates",
+   "fieldtype": "Table",
+   "label": "Own Vehicle Rates",
+   "options": "Travel Conveyance Rate"
+  },
+  {
+   "fieldname": "travel_da_rates",
+   "fieldtype": "Table",
+   "label": "Daily Allowance",
+   "options": "Travel DA Rate"
+  },
+  {
+   "fieldname": "travel_hotel_limits",
+   "fieldtype": "Table",
+   "label": "Hotel Limits",
+   "options": "Travel Hotel Limit"
+  },
+  {
+   "fieldname": "travel_fare_entitlements",
+   "fieldtype": "Table",
+   "label": "Fare Entitlement",
+   "options": "Travel Fare Entitlement",
+   "description": "The classes each grade may travel in; a class not listed needs a policy exception."
+  },
+  {
+   "fieldname": "section_travel_approvals",
+   "fieldtype": "Section Break",
+   "label": "Travel Approval Matrix",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "travel_approval_matrix",
+   "fieldtype": "Table",
+   "label": "Approval Matrix",
+   "options": "Travel Approval Level"
   }
  ],
  "permissions": [
@@ -462,6 +600,28 @@
   "appointment_signatory_title",
   "column_break_appointment",
   "appointment_probation_months",
-  "appointment_ref_series"
+  "appointment_ref_series",
+  "section_travel",
+  "travel_policy_enabled",
+  "travel_claim_deadline_days",
+  "travel_advance_settlement_days",
+  "travel_local_distance_km",
+  "travel_public_transport_km",
+  "column_break_travel",
+  "travel_hr_head",
+  "travel_finance_head",
+  "travel_management_user",
+  "travel_defaults_applied",
+  "section_travel_grades",
+  "travel_designation_grades",
+  "column_break_travel_grades",
+  "travel_city_categories",
+  "section_travel_rates",
+  "travel_conveyance_rates",
+  "travel_da_rates",
+  "travel_hotel_limits",
+  "travel_fare_entitlements",
+  "section_travel_approvals",
+  "travel_approval_matrix"
  ]
 }

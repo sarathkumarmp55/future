@@ -1,0 +1,65 @@
+{
+ "actions": [],
+ "creation": "2026-12-18 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "grade",
+  "vehicle",
+  "rate",
+  "km_limit",
+  "odometer_required"
+ ],
+ "fields": [
+  {
+   "fieldname": "grade",
+   "fieldtype": "Link",
+   "options": "Employee Grade",
+   "label": "Grade",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "vehicle",
+   "fieldtype": "Select",
+   "options": "Two-Wheeler\nFour-Wheeler",
+   "label": "Vehicle",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "rate",
+   "fieldtype": "Currency",
+   "options": "INR",
+   "label": "Rate per Km",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "km_limit",
+   "fieldtype": "Float",
+   "label": "Km Limit per Day",
+   "in_list_view": 1,
+   "description": "Above this, the claim needs HR approval. 0 = no limit."
+  },
+  {
+   "fieldname": "odometer_required",
+   "fieldtype": "Check",
+   "label": "Odometer Photos Required",
+   "in_list_view": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-18 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "future",
+ "name": "Travel Conveyance Rate",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
