@@ -179,9 +179,24 @@ def assign(values) -> dict:
 
 
 @connect_api(methods=["POST"])
-def close(name: str, remarks: str, final_value: float | None = None) -> dict:
-	"""Close a goal with remarks (an HOD over the employee, or HR); a final value becomes its figure."""
-	flow.close(name, remarks, None if final_value in (None, "") else flt(final_value))
+def close(name: str, remarks: str, final_value: float | None = None, next_step: str | None = None) -> dict:
+	"""Close a goal (an HOD over the employee, or HR); a final value becomes its figure. The result
+	(Achieved / Not Achieved) is set by the server; Not Achieved needs remarks and a next step."""
+	flow.close(name, remarks, None if final_value in (None, "") else flt(final_value), next_step)
+	return get(name)
+
+
+@connect_api(methods=["POST"])
+def ask(name: str, question: str) -> dict:
+	"""Ask details on a goal (its setter, HR or management)."""
+	flow.ask(name, question)
+	return get(name)
+
+
+@connect_api(methods=["POST"])
+def answer(name: str, answer: str) -> dict:
+	"""Answer the latest open question on a goal (its owner or an HOD over them)."""
+	flow.answer(name, answer)
 	return get(name)
 
 

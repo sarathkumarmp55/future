@@ -232,6 +232,32 @@ def can_close(user: str, employee: str) -> bool:
 	return bool(set(hods_of(employee)) & set(_own(user)))
 
 
+def can_ask(user: str, doc) -> bool:
+	"""Ask details on an open goal: whoever set it (custom_assigned_by), HR or management."""
+	if doc.status in CLOSED:
+		return False
+	return (bool(doc.custom_assigned_by) and doc.custom_assigned_by == user) or unrestricted(user)
+
+
+def can_answer_role(user: str, doc) -> bool:
+	"""The goal's owner, or an HOD over them."""
+	own = set(_own(user))
+	return bool(own) and (doc.employee in own or bool(set(hods_of(doc.employee)) & own))
+
+
+def open_query(doc):
+	"""The latest unanswered query row, or None."""
+	for row in reversed(doc.get("custom_queries") or []):
+		if not row.answer:
+			return row
+	return None
+
+
+def can_answer(user: str, doc) -> bool:
+	"""Owner or an HOD over them, with a question waiting."""
+	return can_answer_role(user, doc) and open_query(doc) is not None
+
+
 def members(doc) -> list[str]:
 	"""The active employees an assignment reaches. Group scopes leave out the creator. A Designation
 	assignment by anyone but HR / management stays inside the departments its creator heads."""

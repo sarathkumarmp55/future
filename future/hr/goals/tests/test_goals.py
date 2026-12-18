@@ -90,10 +90,10 @@ class TestGoals(PerformanceTestCase):
 		finally:
 			frappe.set_user("Administrator")
 
-	def _close_as(self, user, goal, remarks, final_value=None):
+	def _close_as(self, user, goal, remarks, final_value=None, next_step=None):
 		frappe.set_user(user)
 		try:
-			flow.close(goal, remarks, final_value)
+			flow.close(goal, remarks, final_value, next_step)
 		finally:
 			frappe.set_user("Administrator")
 
@@ -214,7 +214,7 @@ class TestGoals(PerformanceTestCase):
 			with self.assertRaises(frappe.PermissionError):
 				self._close_as(user, goal, "Good work")
 		self.assertNotEqual(frappe.db.get_value("Goal", goal, "status"), "Completed")
-		self._close_as(self.hod_user, goal, "Confirmed by HOD", 9)
+		self._close_as(self.hod_user, goal, "Confirmed by HOD", 9, "Push in Q2")
 		doc = frappe.get_doc("Goal", goal)
 		self.assertEqual(doc.status, "Completed")
 		self.assertEqual(doc.custom_closure_remarks, "Confirmed by HOD")
@@ -222,7 +222,7 @@ class TestGoals(PerformanceTestCase):
 		self.assertEqual(doc.custom_updates[-1].by, self.hod_user)
 		# HR closes any goal
 		other = self._goal(employee=self.emp3)
-		self._close_as(self.hr_user, other, "Closed by HR")
+		self._close_as(self.hr_user, other, "Closed by HR", None, "Retry")
 		self.assertEqual(frappe.db.get_value("Goal", other, "status"), "Completed")
 
 	def test_hrms_auto_complete_held_until_close(self):
@@ -237,7 +237,7 @@ class TestGoals(PerformanceTestCase):
 		update_progress(100, goal)
 		update_status("Completed", [goal])
 		self.assertEqual(frappe.db.get_value("Goal", goal, "status"), "In Progress")
-		self._close_as(self.hod_user, goal, "Target met")
+		self._close_as(self.hod_user, goal, "Target met", None, "Retry")
 		self.assertEqual(frappe.db.get_value("Goal", goal, "status"), "Completed")
 		# a later save keeps it closed
 		frappe.get_doc("Goal", goal).save(ignore_permissions=True)

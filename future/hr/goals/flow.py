@@ -8,9 +8,9 @@ automatic "Completed" at 100% is held at "In Progress" until an HOD or HR closes
 
 import frappe
 from frappe import _
-from frappe.utils import cstr, flt, getdate, today
+from frappe.utils import cstr, flt, get_datetime, getdate, now_datetime, today
 
-from future.hr.goals import policy
+from future.hr.goals import notify, policy, scoring
 from future.hr.performance.policy import require_enabled
 
 ASSIGNMENT = "Goal Assignment"
@@ -126,33 +126,89 @@ def add_update(goal: str, value: float, note: str) -> None:
 	doc.save(ignore_permissions=True)
 
 
-def close(goal: str, remarks: str, final_value: float | None = None) -> None:
-	"""Close a goal (status Completed) with remarks; an HOD over the employee or HR. A final value is
-	recorded as a last update row and becomes the achieved value."""
+NEXT_STEP_MISSING = (
+	"Please give the next step. If you are on an older app, please update the app to close goals."
+)
+
+
+def close(goal: str, remarks: str, final_value: float | None = None, next_step: str | None = None) -> None:
+	"""Close a goal (status Completed); an HOD over the employee or HR. A final value is recorded as a
+	last update row and becomes the achieved value. The result is set here: Achieved when the achieved
+	value reaches the target, else Not Achieved, which needs remarks and a next step."""
 	require_enabled(FEATURE)
 	doc = frappe.get_doc("Goal", goal)
 	user = frappe.session.user
 	if not policy.can_close(user, doc.employee):
 		frappe.throw(_("Only the HOD or HR can close this goal."), frappe.PermissionError)
 	remarks = (remarks or "").strip()
-	if not remarks:
-		frappe.throw(_("Closure remarks are required."))
+	next_step = (next_step or "").strip()
 	if doc.status in policy.CLOSED:
 		frappe.throw(_("This goal is already closed."))
+	value = None
 	if final_value is not None:
 		value = flt(final_value)
 		if value < 0:
 			frappe.throw(_("The value cannot be negative."))
+	result = scoring.result_for(
+		doc.custom_achieved_value if value is None else value, doc.custom_target_value
+	)
+	if result == "Not Achieved":
+		if not remarks:
+			frappe.throw(_("Closure remarks are required."))
+		if not next_step:
+			frappe.throw(_(NEXT_STEP_MISSING))
+	if value is not None:
 		doc.append(
 			"custom_updates",
 			{"date": today(), "value": value, "note": _("Final figure at closure"), "by": user},
 		)
 		doc.custom_achieved_value = value
 	doc.custom_closure_remarks = remarks
+	doc.custom_result = result
+	doc.custom_next_step = next_step if result == "Not Achieved" else ""
 	doc.status = COMPLETED
 	doc.flags.closing = True
 	doc.flags.via_goals_flow = True
 	doc.save(ignore_permissions=True)
+
+
+def ask(goal: str, question: str) -> None:
+	"""Ask details on an open goal: the setter, HR or management add a question; the owner is notified."""
+	require_enabled(FEATURE)
+	doc = frappe.get_doc("Goal", goal)
+	user = frappe.session.user
+	if doc.status in policy.CLOSED:
+		frappe.throw(_("This goal is closed."))
+	if not policy.can_ask(user, doc):
+		frappe.throw(_("You cannot ask about this goal."), frappe.PermissionError)
+	question = (question or "").strip()
+	if not question:
+		frappe.throw(_("Please write the question."))
+	doc.append("custom_queries", {"question": question, "asked_by": user, "asked_on": now_datetime()})
+	doc.flags.via_goals_flow = True
+	doc.save(ignore_permissions=True)
+	notify.asked(doc)
+
+
+def answer(goal: str, answer: str) -> None:
+	"""Answer the latest unanswered question: the owner or an HOD over them; the asker is notified."""
+	require_enabled(FEATURE)
+	doc = frappe.get_doc("Goal", goal)
+	user = frappe.session.user
+	if not policy.can_answer_role(user, doc):
+		frappe.throw(_("You cannot answer on this goal."), frappe.PermissionError)
+	answer = (answer or "").strip()
+	if not answer:
+		frappe.throw(_("Please write the answer."))
+	row = policy.open_query(doc)
+	if not row:
+		frappe.throw(_("There is no open question on this goal."))
+	row.answer = answer
+	row.answered_by = user
+	row.answered_on = now_datetime()
+	doc.flags.via_goals_flow = True
+	doc.save(ignore_permissions=True)
+	notify.answered(doc, row.asked_by)
 
 
 # Goal validate (doc_events, after HRMS's own validate and set_status)
@@ -179,7 +235,13 @@ def on_goal_validate(doc, method=None) -> None:
 
 # set only by the goals flow (add_update, close, assignments); custom_achieved_value is not among them:
 # auto sources (Task 4) write it directly, and a Manual goal's value comes from its update rows anyway
-FLOW_FIELDS = ("custom_assignment", "custom_assigned_by", "custom_closure_remarks")
+FLOW_FIELDS = (
+	"custom_assignment",
+	"custom_assigned_by",
+	"custom_closure_remarks",
+	"custom_result",
+	"custom_next_step",
+)
 
 
 def _privileged(user: str) -> bool:
@@ -194,20 +256,39 @@ def _rows(doc) -> list[tuple]:
 	]
 
 
+def _queries(doc) -> list[tuple]:
+	return [
+		(
+			row.name,
+			cstr(row.question),
+			cstr(row.asked_by),
+			str(get_datetime(row.asked_on)) if row.asked_on else "",
+			cstr(row.answer),
+			cstr(row.answered_by),
+			str(get_datetime(row.answered_on)) if row.answered_on else "",
+		)
+		for row in doc.get("custom_queries") or []
+	]
+
+
 def _guard_flow_fields(doc, before) -> None:
-	"""Outside the flow, only HR / System Managers may set the assignment, assigned-by, closure remarks or
-	the update rows: role rights let an employee create and write goals over /api/resource, and the
+	"""Outside the flow, only HR / System Managers may set the assignment, assigned-by, closure remarks, the result,
+	next step, queries or the update rows: role rights let an employee create and write goals over /api/resource, and the
 	read-only flags are only for the form."""
 	if doc.flags.via_goals_flow or _privileged(frappe.session.user):
 		return
 	if before is None:
-		changed = [f for f in FLOW_FIELDS if doc.get(f)] + (
-			["custom_updates"] if doc.get("custom_updates") else []
+		changed = (
+			[f for f in FLOW_FIELDS if doc.get(f)]
+			+ (["custom_updates"] if doc.get("custom_updates") else [])
+			+ (["custom_queries"] if doc.get("custom_queries") else [])
 		)
 	else:
 		changed = [f for f in FLOW_FIELDS if (doc.get(f) or None) != (before.get(f) or None)]
 		if _rows(doc) != _rows(before):
 			changed.append("custom_updates")
+		if _queries(doc) != _queries(before):
+			changed.append("custom_queries")
 	if changed:
 		labels = ", ".join(_(doc.meta.get_label(f)) for f in changed)
 		frappe.throw(

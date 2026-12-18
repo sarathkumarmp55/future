@@ -372,6 +372,8 @@ scheduler_events = {
         "future.hr.performance.daily.run",
         # Goals: Admissions / Fee Revenue figures from approved Payment Approval Logs (future/hr/goals/sources.py).
         "future.hr.goals.daily.run",
+        # Goals: on the settings' reminder day, owners and HODs of goals not updated this month are reminded.
+        "future.hr.goals.daily.remind",
         # MRF: approved requisitions past their TAT due date alert HR once (future/hr/mrf/daily.py).
         "future.hr.mrf.daily.run",
         # Earned Leave: first-anniversary and 1 January credits, when el_auto_credit is on (leave_policy.py).
