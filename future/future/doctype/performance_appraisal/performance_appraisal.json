@@ -120,6 +120,16 @@
    "label": "Rows"
   },
   {
+   "fieldname": "section_goals",
+   "fieldtype": "Section Break",
+   "label": "Goals in this period",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "goals_html",
+   "fieldtype": "HTML"
+  },
+  {
    "fieldname": "section_totals",
    "fieldtype": "Section Break",
    "label": "Totals"
@@ -267,6 +277,8 @@
   "status",
   "section_rows",
   "rows",
+  "section_goals",
+  "goals_html",
   "section_totals",
   "self_quantitative",
   "self_qualitative",

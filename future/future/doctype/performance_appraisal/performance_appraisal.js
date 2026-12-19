@@ -6,6 +6,7 @@ const PA_GROUP = __("Actions");
 frappe.ui.form.on("Performance Appraisal", {
 	refresh(frm) {
 		if (frm.is_new()) return;
+		render_goals(frm);
 		const token = (frm.__pa_token = frappe.utils.get_random(8));
 		const name = frm.doc.name;
 		frappe.xcall(PA_DESK + "form_state", { name }).then((state) => {
@@ -86,4 +87,34 @@ function set_appraiser(frm) {
 		primary_action: (v) => pa_call(frm, "set_appraiser", { employee: v.employee }, d),
 	});
 	d.show();
+}
+
+// "Goals in this period": the appraisee's goals ending in the cycle (future.hr.goals.appraisal), read only
+const PA_RAG = { Green: "green", Amber: "orange", Red: "red" };
+
+function render_goals(frm) {
+	const data = frm.doc.__onload && frm.doc.__onload.goals_in_period;
+	const field = frm.get_field("goals_html");
+	if (!field) return;
+	if (!data || !data.goals || !data.goals.length) {
+		field.$wrapper.html("");
+		return;
+	}
+	const rows = data.goals
+		.map((g) => {
+			const dot = `<span class="indicator-pill ${PA_RAG[g.rag] || "gray"}" title="${__(g.rag)}"></span>`;
+			const link = `<a href="/app/goal/${encodeURIComponent(g.name)}">${frappe.utils.escape_html(g.goal_name || g.name)}</a>`;
+			return `<tr><td>${dot} ${link}</td>
+				<td class="text-right">${format_number(g.target_value)}</td>
+				<td class="text-right">${format_number(g.achieved_value)}</td>
+				<td class="text-right">${g.weight ? format_number(g.weight) + "%" : ""}</td>
+				<td>${g.result ? __(g.result) : ""}</td></tr>`;
+		})
+		.join("");
+	const score = data.score === null ? "" : `<p class="text-muted">${__("Goal score")}: <b>${data.score}%</b></p>`;
+	field.$wrapper.html(`<div class="form-section-heading">${__("Goals in this period")}
+		<span class="text-muted">(${frappe.datetime.str_to_user(data.from)} – ${frappe.datetime.str_to_user(data.to)})</span></div>
+		<table class="table table-bordered"><thead><tr>
+		<th>${__("Goal")}</th><th class="text-right">${__("Target")}</th><th class="text-right">${__("Achieved")}</th>
+		<th class="text-right">${__("Weight")}</th><th>${__("Result")}</th></tr></thead><tbody>${rows}</tbody></table>${score}`);
 }

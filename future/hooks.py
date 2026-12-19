@@ -104,6 +104,8 @@ doc_events = {
     "Leave Allocation": {"validate": "future.mobile.connect.allocations.set_comp_off_expiry"},
     # Performance: the cycle going In Progress creates the scorecards (future/hr/performance/flow.py).
     "Appraisal Cycle": {"on_update": "future.hr.performance.flow.on_cycle_update"},
+    # the appraisee's goals in the cycle, shown on the form (future/hr/goals/appraisal.py)
+    "Performance Appraisal": {"onload": "future.hr.goals.appraisal.set_onload"},
     # Goals: progress from target/achieved; HRMS's auto-Completed held until closed (future/hr/goals/flow.py).
     "Goal": {
         "validate": "future.hr.goals.flow.on_goal_validate",

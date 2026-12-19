@@ -11,6 +11,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, get_datetime
 
+from future.hr.goals import appraisal as goals_appraisal
 from future.hr.performance import flow, notify, permissions, policy, scoring
 from future.mobile.connect.context import connect_api, current_employee
 
@@ -171,6 +172,7 @@ def appraisal_dict(doc) -> dict:
 		and doc.status == flow.SELF_SUBMITTED
 		and window,
 		"appraiser_visible": visible,
+		"goals": goals_appraisal.goals_for(doc),
 		"rows": [_row(row, visible) for row in doc.rows],
 		"self_review": _review(doc, "self", "report"),
 		"appraiser_review": _review(doc, "appraiser", "document") if visible else None,
