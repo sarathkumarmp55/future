@@ -9,21 +9,37 @@ Two things keep it off a site's rail even though the app's dock file lists it:
   rail: an entry the app ships later does not appear on it. HR Addons is added as a reference row
   to each saved Future layer that does not name it yet.
 
-It runs once (patches.txt), so a user who removes it afterwards keeps their choice."""
+It runs once (patches.txt), so a user who removes it afterwards keeps their choice.
+
+Superseded: HR Addons now has its own app (`future_hr_addons`) with its own rail, and
+`future.patches.remove_hr_addons_from_future_docks` takes it off the Future rail. It stays
+registered because it already ran on live, and does nothing when run again once the sidebar
+belongs to another app or that app is installed."""
 
 import frappe
 from frappe.modules.import_file import import_file_by_path
 
 APP = "future"
+HR_ADDONS_APP = "future_hr_addons"
 ENTRY = {"link_type": "Sidebar", "link_to": "HR Addons"}
 
 
 def execute():
+	if superseded():
+		return
 	if not frappe.db.exists("Sidebar", ENTRY["link_to"]):
 		return
 	reload_app_dock()
 	for name in frappe.get_all("Dock", filters={"app": APP, "standard": 0}, pluck="name"):
 		add_to(name)
+
+
+def superseded() -> bool:
+	"""True once HR Addons has moved to its own app: never put it back on the Future rail."""
+	if HR_ADDONS_APP in frappe.get_installed_apps():
+		return True
+	owner = frappe.db.get_value("Sidebar", ENTRY["link_to"], "app")
+	return bool(owner) and owner != APP
 
 
 def reload_app_dock() -> None:

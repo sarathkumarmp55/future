@@ -12,7 +12,13 @@ from future.future_hr_addons import api
 DOMAIN = "@hraddons.test"
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKSPACE = os.path.join(HERE, "workspace", "hr_addons", "hr_addons.json")
-SIDEBAR = os.path.join(HERE, "sidebar", "hr_addons", "hr_addons.json")
+# The sidebar, its rail and the Apps-screen tile ship in the separate `future_hr_addons` app.
+HR_ADDONS_APP = "future_hr_addons"
+FUTURE_DOCK = os.path.join(os.path.dirname(HERE), "dock", "future", "future.json")
+
+
+def sidebar_file() -> str:
+	return frappe.get_app_path(HR_ADDONS_APP, "sidebar", "hr_addons", "hr_addons.json")
 
 
 class TestHrAddons(IntegrationTestCase):
@@ -112,7 +118,9 @@ class TestHrAddons(IntegrationTestCase):
 		self.assertEqual(shortcuts, {s["label"] for s in ws["shortcuts"]})
 
 	def test_sidebar_links_exist(self):
-		with open(SIDEBAR) as f:
+		if HR_ADDONS_APP not in frappe.get_installed_apps():
+			self.skipTest(f"{HR_ADDONS_APP} is not installed")
+		with open(sidebar_file()) as f:
 			sidebar = json.load(f)
 		missing = [
 			(i["link_type"], i["link_to"])
@@ -120,3 +128,15 @@ class TestHrAddons(IntegrationTestCase):
 			if i["type"] == "Link" and not frappe.db.exists(i["link_type"], i["link_to"])
 		]
 		self.assertEqual(missing, [])
+
+	def test_sidebar_and_rail_belong_to_hr_addons_app(self):
+		# future no longer ships the sidebar nor lists it on its rail: the other app owns both
+		self.assertFalse(os.path.exists(os.path.join(HERE, "sidebar")))
+		with open(FUTURE_DOCK) as f:
+			self.assertNotIn("HR Addons", [row["link_to"] for row in json.load(f)["items"]])
+		if HR_ADDONS_APP not in frappe.get_installed_apps():
+			self.skipTest(f"{HR_ADDONS_APP} is not installed")
+		self.assertEqual(frappe.db.get_value("Sidebar", "HR Addons", "app"), HR_ADDONS_APP)
+		from frappe.desk.doctype.dock.dock import resolve_app_dock
+
+		self.assertIn("HR Addons", [row["link_to"] for row in resolve_app_dock(HR_ADDONS_APP)])
