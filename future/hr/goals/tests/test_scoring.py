@@ -45,6 +45,47 @@ class TestScoring(IntegrationTestCase):
 		self.assertEqual(scoring.rag(goal(status="Completed", custom_result="Achieved")), "Green")
 		self.assertEqual(scoring.rag(goal(status="Completed", custom_result="Not Achieved")), "Red")
 
+	def test_rag_closed_hrms_status(self):
+		"""HRMS's "Closed" is closed too: never Red for its deadline, the result when one is set."""
+		late = D(2027, 5, 1)
+		self.assertEqual(scoring.rag(goal(status="Closed"), late), "Green")
+		self.assertEqual(scoring.rag(goal(status="Closed", custom_result="Achieved"), late), "Green")
+		self.assertEqual(scoring.rag(goal(status="Closed", custom_result="Not Achieved"), late), "Red")
+		self.assertEqual(scoring.rag(goal(status="Archived"), late), "Green")
+		self.assertEqual(set(scoring.CLOSED), {"Completed", "Archived", "Closed"})
+
+	def test_rag_cases_mirrored_in_list_view(self):
+		"""The cases future/public/js/goal_list.js (get_indicator) mirrors: change both together."""
+		today = D(2027, 2, 15)
+		cases = [
+			(goal(status="Completed", custom_result="Achieved"), "Green"),
+			(goal(status="Completed", custom_result="Not Achieved"), "Red"),
+			(goal(status="Closed"), "Green"),
+			(goal(status="Archived"), "Green"),
+			(goal(status="In Progress", custom_result="Not Achieved"), "Red"),
+			(goal(end_date=None), "Green"),
+			(goal(custom_target_value=0), "Green"),
+			(goal(end_date=D(2027, 2, 14), progress=99), "Red"),
+			(goal(start_date=None, progress=0), "Green"),
+			(goal(progress=50), "Green"),
+			(goal(progress=35), "Amber"),
+			(goal(progress=29), "Red"),
+		]
+		for row, colour in cases:
+			self.assertEqual(scoring.rag(row, today, amber=20), colour, dict(row))
+
+	def test_reminder_day_capped(self):
+		from future.hr.performance.policy import SETTINGS
+
+		doc = frappe.get_single(SETTINGS)
+		for day in (0, 1, 28):
+			doc.goal_update_reminder_day = day
+			doc.validate_goal_reminder_day()
+		for day in (29, 31, -1):
+			doc.goal_update_reminder_day = day
+			with self.assertRaises(frappe.ValidationError, msg=day):
+				doc.validate_goal_reminder_day()
+
 	def test_rag_open_by_time(self):
 		today = D(2027, 2, 15)
 		self.assertEqual(scoring.rag(goal(progress=50), today), "Green")
@@ -105,7 +146,7 @@ class TestScoring(IntegrationTestCase):
 		self.assertEqual(s.goal_management_hods_only, 1)
 		self.assertEqual(s.goal_weight_rule, "Warn")
 		self.assertEqual(s.goal_amber_gap, 20)
-		self.assertEqual(s.goal_update_reminder_day, 25)
+		self.assertEqual(s.goal_update_reminder_day, 0)  # off until HR sets a day (2026-12-19)
 		self.assertEqual(s.mrf_verifier_role, "HR Manager")
 		self.assertEqual(s.mrf_director_approval, 1)
 		self.assertFalse(s.mrf_hr_department)

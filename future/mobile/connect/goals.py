@@ -64,25 +64,28 @@ MAX_PAGE = 100
 
 @connect_api(methods=["GET"])
 def mine(from_date: str | None = None, to_date: str | None = None):
-	"""The caller's goals: open ones first (nearest deadline first), then closed ones. Old app builds (no
-	from_date and no X-Future-ESS-Version header) get the plain list; newer ones {"goals", "score",
-	"weight_total"} where score is over the goals meeting from_date..to_date."""
+	"""All the caller's goals, whatever the period: open ones first (nearest deadline first), then closed
+	ones. Old app builds (no from_date and no X-Future-ESS-Version header) get the plain list; newer ones
+	{"goals", "score", "weight_total"} where the score is over the goals meeting from_date..to_date (the
+	current quarter when no from_date is given; a goal with no dates counts; Archived ones do not)."""
 	require_enabled(FEATURE)
-	filters = {"employee": current_employee().name, "is_group": 0}
-	if from_date:
-		filters["end_date"] = (">=", getdate(from_date))
-	if to_date:
-		filters["start_date"] = ("<=", getdate(to_date))
 	rows = frappe.get_all(
-		"Goal", filters=filters, fields=list(GOAL_FIELDS), order_by="end_date asc, creation asc"
+		"Goal",
+		filters={"employee": current_employee().name, "is_group": 0},
+		fields=list(GOAL_FIELDS),
+		order_by="end_date asc, creation asc",
 	)
 	_attach_queries(rows)
 	ctx = _Ctx()
 	goals = _sorted([goal_row(r, ctx) for r in rows])
 	if not from_date and not _ess_version():
 		return goals
-	total = scoring.score(rows)
-	return {"goals": goals, "score": total["score"], "weight_total": total["weight_total"]}
+	if from_date:
+		first, last = getdate(from_date), getdate(to_date) if to_date else None
+	else:
+		first, last = scoring.quarter_bounds(today())
+	total = _score_parts([r for r in rows if _meets(r, first, last)])
+	return {"goals": goals, **total}
 
 
 @connect_api(methods=["GET"])
@@ -416,8 +419,16 @@ def _attach_queries(rows) -> None:
 		row["custom_queries"] = [q for q in queries if q.parent == row.name]
 
 
+def _meets(row, first, last) -> bool:
+	"""The goal's start..end meets first..last (an open end on either side meets; no dates: always)."""
+	if last and row.start_date and getdate(row.start_date) > last:
+		return False
+	return not (first and row.end_date and getdate(row.end_date) < first)
+
+
 def _score_parts(rows) -> dict:
-	total = scoring.score(rows)
+	"""The score and weight total, Archived goals left out (as in the appraisal)."""
+	total = scoring.score(r for r in rows if r.status != "Archived")
 	return {"score": total["score"], "weight_total": total["weight_total"]}
 
 

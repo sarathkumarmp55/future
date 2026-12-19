@@ -277,8 +277,19 @@ def _guard_flow_fields(doc, before) -> None:
 	"""Outside the flow, only HR / System Managers may set the assignment, assigned-by, closure remarks, the result,
 	next step, queries or the update rows: role rights let an employee create and write goals over /api/resource, and the
 	read-only flags are only for the form."""
-	if doc.flags.via_goals_flow or _privileged(frappe.session.user):
+	user = frappe.session.user
+	if doc.flags.via_goals_flow or _privileged(user):
 		return
+	# the weight counts in the employee's score: a setter's (ruling GM-5), else the flow's
+	if flt(doc.get("custom_weight")) != flt(before.get("custom_weight") if before else 0) and not (
+		policy.is_setter(user)
+	):
+		frappe.throw(
+			_("{0} can only be changed by whoever sets goals.").format(
+				_(doc.meta.get_label("custom_weight"))
+			),
+			frappe.PermissionError,
+		)
 	if before is None:
 		changed = (
 			[f for f in FLOW_FIELDS if doc.get(f)]

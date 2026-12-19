@@ -3,7 +3,7 @@ import re
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, today
+from frappe.utils import cint, flt, today
 
 
 class FutureHRSettings(Document):
@@ -12,6 +12,7 @@ class FutureHRSettings(Document):
 		self.validate_employee_id_series()
 		self.default_tenure_start()
 		self.validate_appraisal_weight()
+		self.validate_goal_reminder_day()
 		self.validate_mrf_tat_rules()
 		self.validate_access_rules()
 		self.validate_profile_field_lists()
@@ -52,6 +53,11 @@ class FutureHRSettings(Document):
 	def validate_appraisal_weight(self):
 		if not 0 <= flt(self.appraisal_quantitative_weight) <= 100:
 			frappe.throw(_("Quantitative Weight in Overall must be between 0 and 100."))
+
+	def validate_goal_reminder_day(self):
+		"""1 to 28 (every month has the day), or 0: off."""
+		if not 0 <= cint(self.goal_update_reminder_day) <= 28:
+			frappe.throw(_("Goal Update Reminder Day must be between 1 and 28, or 0 to turn it off."))
 
 	def validate_mrf_tat_rules(self):
 		from future.hr.mrf.policy import validate_tat_rules

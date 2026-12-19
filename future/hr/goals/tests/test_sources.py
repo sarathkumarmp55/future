@@ -277,6 +277,11 @@ class TestGoalSources(PerformanceTestCase):
 				"Deadline",
 				"Status",
 				"Overdue",
+				"Weight",
+				"Colour",
+				"Result",
+				"Next Step",
+				"Employee Score",
 			],
 		)
 		rows = {r["goal"]: r for r in data}
@@ -328,6 +333,7 @@ class TestGoalSources(PerformanceTestCase):
 	def test_refresh_endpoint_as_employee_saves_assigned_goal(self):
 		"""The employee may refresh their own assigned goal, which they cannot write directly."""
 		self._log(self._lead(self.emp_user))
+		self.set_settings(goal_rm_hod_assign=1)  # an RM assigns only with the setting on (Task 1)
 		frappe.set_user(self.rm_user)
 		try:
 			assignment = frappe.get_doc(

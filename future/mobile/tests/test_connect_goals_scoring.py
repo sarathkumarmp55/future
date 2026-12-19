@@ -114,6 +114,44 @@ class TestConnectGoalsScoring(PerformanceTestCase):
 		frappe.local.request = frappe._dict(headers={"X-Future-ESS-Version": "1.0.2"})
 		self.assertIsInstance(self.as_user(self.emp_user, api.mine), dict)
 
+	def test_mine_lists_every_goal_scores_the_period(self):
+		"""All the caller's goals are listed whatever the period (none dated, overdue from last quarter);
+		the score is over the goals meeting the period (an undated one counts), Archived left out."""
+		from future.hr.goals import scoring
+
+		a, b = self._pair()  # 30 x 100% and 70 x 50%, inside the quarter
+		first, last = scoring.quarter_bounds(today())
+		undated = self._goal("Undated", 20, 0)
+		frappe.db.set_value("Goal", undated, {"start_date": None, "end_date": None})
+		old = self._goal("Last quarter", 50, 0)
+		frappe.db.set_value(
+			"Goal", old, {"start_date": add_days(first, -60), "end_date": add_days(first, -10)}
+		)
+		archived = self._goal("Archived", 40, 0)
+		frappe.db.set_value("Goal", archived, "status", "Archived")
+		out = self.as_user(self.emp_user, api.mine, from_date=str(first), to_date=str(last))
+		self.assertEqual({g["name"] for g in out["goals"]}, {a, b, undated, old, archived})
+		# (30 x 100 + 70 x 50 + 20 x 0) / 120
+		self.assertEqual(out["weight_total"], 120)
+		self.assertEqual(out["score"], round(6500 / 120, 2))
+		# the header without a period: the current quarter
+		frappe.local.request = frappe._dict(headers={"X-Future-ESS-Version": "1.0.2"})
+		out = self.as_user(self.emp_user, api.mine)
+		self.assertEqual(len(out["goals"]), 5)
+		self.assertEqual((out["score"], out["weight_total"]), (round(6500 / 120, 2), 120))
+		# an old build (no header, no period): the plain list of them all
+		frappe.local.request = None
+		self.assertEqual(len(self.as_user(self.emp_user, api.mine)), 5)
+
+	def test_dashboard_score_leaves_out_archived(self):
+		self._pair()
+		archived = self._goal("Archived", 40, 0)
+		frappe.db.set_value("Goal", archived, "status", "Archived")
+		out = self.as_user(self.hod_user, api.dashboard)
+		self.assertEqual((out["totals"]["score"], out["totals"]["weight_total"]), (65.0, 100))
+		person = next(p for p in out["by_employee"] if p["employee"] == self.emp)
+		self.assertEqual((person["score"], person["weight_total"]), (65.0, 100))
+
 	def test_dashboard_rag_counts_and_score(self):
 		self._pair()
 		out = self.as_user(self.hod_user, api.dashboard)

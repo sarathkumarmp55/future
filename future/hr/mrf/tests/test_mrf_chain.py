@@ -637,3 +637,95 @@ class TestMrfChain(MrfTestCase):
 			with self.assertRaises(frappe.PermissionError, msg=fn.__name__):
 				self.as_user(self.hr_manager, fn, name)
 		self.assertEqual(self._doc(name).status, "Pending")
+
+	# final review fixes
+
+	def test_legacy_pending_without_reason_moves_on(self):
+		"""A Pending requisition from before the reason was required is verified and approved: the reason
+		is checked when one is raised or saved by a user, not on the flow's saves."""
+		name = self.raise_mrf()
+		frappe.db.set_value(DOCTYPE, name, "reason_for_requesting", None)
+		self.as_user(self.hr_manager, flow.verify, name)
+		self.assertEqual(self._doc(name).custom_stage, DIRECTOR)
+		self.as_user(self.director, flow.approve, name)
+		self.assertEqual(self._doc(name).status, "Open & Approved")
+		# a user's own save still needs it
+		other = self.raise_mrf()
+		frappe.db.set_value(DOCTYPE, other, "reason_for_requesting", None)
+		doc = self._doc(other)
+		doc.custom_remarks = "edited"
+		with self.assertRaisesRegex(frappe.ValidationError, "Reason for Recruitment is required."):
+			doc.save(ignore_permissions=True)
+
+	def test_verifier_never_approves_without_director(self):
+		"""With no director stored, whoever verified does not approve too; another management holder does."""
+		frappe.db.set_value("Department", self.parent_dept, "custom_director", None)
+		both = self._user("Both", ("HR Manager", "Management"))
+		name = self.raise_mrf()
+		self.as_user(both, flow.verify, name)
+		doc = self._doc(name)
+		self.assertEqual(
+			(doc.custom_stage, doc.custom_director, doc.custom_verified_by), (DIRECTOR, None, both)
+		)
+		self.assertFalse(permissions.is_stage_actor(doc, both))
+		self.assertFalse(permissions.can_approve(doc, both))
+		self.assertNotIn(both, permissions.director_users(doc))
+		self.assertIn(self.mgmt_user, permissions.director_users(doc))
+		with mock.patch("future.mobile.kinds.mrf.client_app", return_value="ess"):
+			self.assertNotIn(name, [r.name for r in MrfKind().queue(both)])
+			self.assertIn(name, [r.name for r in MrfKind().queue(self.mgmt_user)])
+		for fn, args in ((flow.approve, ()), (flow.reject, ("No",)), (flow.ask_clarification, ("Q?",))):
+			with self.assertRaises(frappe.PermissionError, msg=fn.__name__):
+				self.as_user(both, fn, name, *args)
+		self.assertTrue(permissions.can_approve(doc, self.mgmt_user))
+		self.as_user(self.mgmt_user, flow.approve, name)
+		self.assertEqual(self._doc(name).status, "Open & Approved")
+
+	def test_detail_says_approve_when_director_off(self):
+		self.set_settings(mrf_director_approval=0)
+		name = self.raise_mrf()
+		out = self.as_user(self.hr_manager, api.get, name)
+		self.assertEqual((out["can_verify"], out["can_approve"]), (False, True))
+		frappe.set_user(self.hr_manager)
+		try:
+			detail = MrfKind().detail(self._doc(name), is_own=False)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual((detail["can_verify"], detail["can_approve"]), (False, True))
+		# with the Director step on, the verifier verifies
+		self.set_settings(mrf_director_approval=1)
+		out = self.as_user(self.hr_manager, api.get, name)
+		self.assertEqual((out["can_verify"], out["can_approve"]), (True, False))
+		# the requester gets neither
+		out = self.as_user(self.hod_user, api.get, name)
+		self.assertEqual((out["can_verify"], out["can_approve"]), (False, False))
+
+	def test_queue_row_has_stage(self):
+		at_verification = self.raise_mrf()
+		at_director = self._verified()
+		kind = MrfKind()
+		rows = {
+			r.name: kind.queue_row(r)
+			for r in frappe.get_all(DOCTYPE, {"name": ("in", [at_verification, at_director])}, ["*"])
+		}
+		self.assertEqual(rows[at_verification]["stage"], VERIFICATION)
+		self.assertEqual(rows[at_director]["stage"], DIRECTOR)
+
+	def test_insert_keeps_marks_while_mrf_off(self):
+		"""Switched off, Job Requisition is HRMS's: an insert's decision fields are left as given."""
+		self.set_settings(mrf_enabled=0)
+		doc = frappe.get_doc(
+			{
+				"doctype": DOCTYPE,
+				"designation": MANAGER,
+				"department": self.child_dept,
+				"no_of_positions": 1,
+				"expected_compensation": 0,
+				"company": frappe.db.get_value("Employee", self.hod_emp, "company"),
+				"requested_by": self.hod_emp,
+				"description": "Import",
+				"status": "Open & Approved",
+				"custom_decided_by": self.hr_manager,
+			}
+		).insert(ignore_permissions=True)
+		self.assertEqual(self._doc(doc.name).custom_decided_by, self.hr_manager)

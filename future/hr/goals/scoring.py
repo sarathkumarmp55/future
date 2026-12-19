@@ -5,7 +5,8 @@ import datetime
 import frappe
 from frappe.utils import flt, getdate, nowdate
 
-CLOSED = ("Completed", "Archived")
+# a goal in one of these statuses is closed (HRMS uses "Closed" too); policy.CLOSED is this tuple
+CLOSED = ("Completed", "Archived", "Closed")
 
 
 def amber_gap() -> int:

@@ -68,19 +68,22 @@ def role_users(role: str | None) -> list[str]:
 
 
 def is_director(doc, user: str | None = None) -> bool:
-	"""The requisition's stored director; with none stored, any management-role holder."""
+	"""The requisition's stored director; with none stored, any management-role holder but the one who
+	verified it (one person never does both stages)."""
 	user = user or frappe.session.user
 	if doc.get("custom_director"):
 		return user == doc.get("custom_director")
-	return base.is_management(user)
+	return user != doc.get("custom_verified_by") and base.is_management(user)
 
 
 def director_users(doc) -> list[str]:
-	"""Who approves at Director Approval, the requester left out."""
+	"""Who approves at Director Approval, the requester left out (and, with no director stored, whoever
+	verified it)."""
 	if doc.get("custom_director"):
 		users = [doc.get("custom_director")]
 	else:
-		users = role_users(base.settings().performance_management_role)
+		verifier = doc.get("custom_verified_by")
+		users = [u for u in role_users(base.settings().performance_management_role) if u != verifier]
 	return [u for u in users if not is_own(doc, u) and u not in EXCLUDED]
 
 

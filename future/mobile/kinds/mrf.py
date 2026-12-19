@@ -44,6 +44,7 @@ QUEUE_FIELDS = (
 	"creation",
 	"custom_stage",
 	"custom_director",
+	"custom_verified_by",
 	"owner",
 )
 # MRF status -> the app's common status (D7)
@@ -164,8 +165,7 @@ class MrfKind(Kind):
 			"verified_by_name": author(doc.custom_verified_by) if doc.custom_verified_by else None,
 			"verified_on": str(doc.custom_verified_on) if doc.custom_verified_on else None,
 			"director_name": author(doc.custom_director) if doc.custom_director else None,
-			"can_verify": permissions.can_verify(doc),
-			"can_approve": permissions.can_approve(doc),
+			**self._actions(doc),
 			"clarifications": [
 				{
 					"question": c.question,
@@ -178,6 +178,14 @@ class MrfKind(Kind):
 				for c in clarifications
 			],
 		}
+
+	def _actions(self, doc) -> dict:
+		"""can_verify / can_approve for the session user. With Director approval off the verifier's Verify
+		approves, so the app is told "approve" (its button reads Approve)."""
+		can_verify = permissions.can_verify(doc)
+		if can_verify and not flow._director_on():
+			return {"can_verify": False, "can_approve": True}
+		return {"can_verify": can_verify, "can_approve": permissions.can_approve(doc)}
 
 	# --- deciding (whoever acts at the stage, never on their own requisition: future.hr.mrf.permissions)
 
@@ -231,7 +239,7 @@ class MrfKind(Kind):
 			elif row.custom_director:
 				if row.custom_director == user:
 					out.append(row)
-			else:
+			elif row.custom_verified_by != user:  # whoever verified it never approves it too
 				if management is None:
 					management = is_management(user)
 				if management:
@@ -245,7 +253,8 @@ class MrfKind(Kind):
 		return super().action_details(doc)
 
 	def queue_row(self, row) -> dict:
-		return self._row(row)
+		"""With the stage, so the app labels its inline action Verify or Approve."""
+		return {**self._row(row), "stage": permissions.stage(row)}
 
 	def self_decision_blocked(self, doc, decision: str) -> bool:
 		return permissions.is_own(doc)

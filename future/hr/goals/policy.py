@@ -20,7 +20,7 @@ from future.hr.performance.permissions import _hod_departments, _own
 
 SCOPES = ("Individual", "Team", "Department", "Designation")
 # a goal in one of these statuses takes no more updates and is not changed by its assignment
-CLOSED = ("Completed", "Archived", "Closed")
+CLOSED = scoring.CLOSED
 MANUAL = "Manual"
 ACTIVE = "Active"
 

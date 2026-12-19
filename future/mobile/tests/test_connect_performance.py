@@ -7,10 +7,11 @@ from future.hr.performance import flow
 from future.hr.performance.tests.utils import (
 	DEMO_QUALITATIVE,
 	DEMO_QUANTITATIVE,
+	SETTINGS,
 	PerformanceTestCase,
 	private_file,
 )
-from future.mobile.connect import home
+from future.mobile.connect import holidays, home
 from future.mobile.connect import performance as api
 
 REPORT = "/private/files/perftest-self-report.pdf"
@@ -214,7 +215,11 @@ class TestServicesFlags(PerformanceTestCase):
 			"jobs",
 			"referral",
 		}
-		off = dict.fromkeys(keys, False)
+		# jobs, referrals and holidays have their own switches: pinned here, so only the three move
+		stored = {f: frappe.db.get_single_value(SETTINGS, f) for f in ("jobs_enabled", "referrals_enabled")}
+		self.addCleanup(self.set_settings, **stored)  # the base class restores every value as well
+		self.set_settings(jobs_enabled=0, referrals_enabled=0)
+		off = {**dict.fromkeys(keys, False), "holidays": holidays.enabled()}
 		self.set_settings(performance_enabled=0, goals_enabled=0, mrf_enabled=0)
 		for user in (self.emp_user, self.rm_user, self.hod_user, self.hr_user):
 			self.assertEqual(self.flags(user), off, user)

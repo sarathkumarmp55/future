@@ -57,6 +57,7 @@ class TestApprovalsMrf(MrfTestCase):
 				"from_date": today(),
 				"to_date": "2027-02-01",
 				"status": "Open",
+				"stage": "Verification",
 			},
 		)
 		for user in (self.hr_user, self.hod_user, self.mgmt_user, self.requester_user):

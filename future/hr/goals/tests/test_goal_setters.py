@@ -176,3 +176,87 @@ class TestGoalSetters(PerformanceTestCase):
 			self.assertFalse(api.scopes()["can_assign"])
 		finally:
 			frappe.set_user("Administrator")
+
+	# final review fixes
+
+	def test_management_writes_only_in_scope(self):
+		"""Management reads every goal and assignment but changes only what it may manage (HODs, while
+		goal_management_hods_only is on); HR and System Managers change any."""
+		from future.hr.goals import permissions
+
+		self.set_settings(goal_setter_roles="", goal_management_hods_only=1)
+		outside = self._assign(self.hr_user, "Individual", employee=self.emp)
+		inside = self._assign(self.hr_user, "Individual", employee=self.hod_emp)
+		goal_out = frappe.get_doc("Goal", {"custom_assignment": outside.name})
+		goal_in = frappe.get_doc("Goal", {"custom_assignment": inside.name})
+		for ptype in ("read", "write"):
+			for user in (self.hr_user, self.both_user, "Administrator"):
+				self.assertTrue(permissions.assignment_has_permission(outside, ptype, user), (ptype, user))
+				self.assertTrue(permissions.goal_has_permission(goal_out, ptype, user), (ptype, user))
+		self.assertTrue(permissions.assignment_has_permission(outside, "read", self.mgmt_user))
+		self.assertTrue(permissions.goal_has_permission(goal_out, "read", self.mgmt_user))
+		for ptype in ("write", "delete", "cancel"):
+			self.assertFalse(permissions.assignment_has_permission(outside, ptype, self.mgmt_user), ptype)
+			self.assertFalse(permissions.goal_has_permission(goal_out, ptype, self.mgmt_user), ptype)
+		self.assertTrue(permissions.assignment_has_permission(inside, "write", self.mgmt_user))
+		self.assertTrue(permissions.goal_has_permission(goal_in, "write", self.mgmt_user))
+		# the assignment's own save checks it too (a save with ignore_permissions, as the API's)
+		doc = frappe.get_doc(ASSIGNMENT, outside.name)
+		doc.target_value = 20
+		frappe.set_user(self.mgmt_user)
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				doc.save(ignore_permissions=True)
+		finally:
+			frappe.set_user("Administrator")
+		doc = frappe.get_doc(ASSIGNMENT, outside.name)
+		doc.target_value = 20
+		frappe.set_user(self.hr_user)
+		try:
+			doc.save(ignore_permissions=True)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value(ASSIGNMENT, outside.name, "target_value"), 20)
+
+	def test_weight_set_by_setters_only(self):
+		"""An employee cannot give their own goal a weight (it counts in their score); a setter may."""
+		self.set_settings(goal_setter_roles="")
+		plain = frappe.get_doc(
+			{"doctype": "Goal", "goal_name": "Own", "employee": self.emp, "start_date": today()}
+		).insert(ignore_permissions=True)
+		plain.custom_weight = 50
+		frappe.set_user(self.emp_user)
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				plain.save(ignore_permissions=True)
+			forged = frappe.get_doc(
+				{
+					"doctype": "Goal",
+					"goal_name": "Forged weight",
+					"employee": self.emp,
+					"start_date": today(),
+					"custom_weight": 90,
+				}
+			)
+			with self.assertRaises(frappe.PermissionError):
+				forged.insert(ignore_permissions=True)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.get_value("Goal", plain.name, "custom_weight"))
+		# a setter (management here) may, in Desk
+		plain = frappe.get_doc("Goal", plain.name)
+		plain.custom_weight = 40
+		frappe.set_user(self.mgmt_user)
+		try:
+			plain.save(ignore_permissions=True)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Goal", plain.name, "custom_weight"), 40)
+		# and the employee's other edits still save
+		plain = frappe.get_doc("Goal", plain.name)
+		plain.description = "mine"
+		frappe.set_user(self.emp_user)
+		try:
+			plain.save(ignore_permissions=True)
+		finally:
+			frappe.set_user("Administrator")

@@ -152,6 +152,14 @@ class TestGoalCloseQueries(PerformanceTestCase):
 		self.assertEqual(daily.remind("2027-03-25"), {"reminded": 0})
 		self.set_settings(goal_update_reminder_day=25, goals_enabled=0)
 		self.assertEqual(daily.remind("2027-03-25"), {"reminded": 0})
+		# nothing stored (a fresh site, a first migrate): the reminder is off until HR sets a day
+		self.set_settings(goals_enabled=1)
+		frappe.db.delete("Singles", {"doctype": "Future HR Settings", "field": "goal_update_reminder_day"})
+		frappe.clear_document_cache("Future HR Settings", "Future HR Settings")
+		self.assertEqual(policy.base.settings().goal_update_reminder_day, 0)
+		self.assertEqual(daily.remind("2027-03-25"), {"reminded": 0})
+		policy.base.store_defaults()
+		self.assertEqual(policy.base.settings().goal_update_reminder_day, 0)
 
 	def test_achieved_close_without_remarks_stays_closed(self):
 		goal = self._goal()

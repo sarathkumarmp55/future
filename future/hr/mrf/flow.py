@@ -134,6 +134,10 @@ def _check_mrf_fields(doc) -> None:
 		frappe.throw(_("Work Location is required."))
 	if doc.custom_mrf_type == REPLACEMENT and not doc.custom_replacement_for:
 		frappe.throw(_("Replacement For: choose the employee being replaced."))
+	# required when raised and on a user's save; the flow's saves (Verify, Approve...) of a requisition
+	# raised before the reason was required let it through
+	if doc.flags.mrf_flow and not doc.is_new():
+		return
 	if not (doc.reason_for_requesting or "").strip():
 		frappe.throw(_(REASON_REQUIRED))
 
@@ -141,10 +145,13 @@ def _check_mrf_fields(doc) -> None:
 def _start(doc, enabled) -> None:
 	"""A new requisition's first stage: Director Approval when its requester holds the verifier role
 	(they cannot verify their own) and Director approval is on, else Verification. Whatever an insert
-	(REST, Data Import) gave for the stage or decision fields is dropped: only the flow sets them."""
+	(REST, Data Import) gave for the stage or decision fields is dropped while MRF is on: only the flow
+	sets them. While it is off, Job Requisition is HRMS's and an insert keeps what it gave."""
+	if not enabled:
+		return
 	for field in STAGE_FIELDS + DECISION_FIELDS:
 		doc.set(field, 0 if field == "custom_was_approved" else None)
-	if not enabled or doc.status != PENDING:
+	if doc.status != PENDING:
 		return
 	requester = permissions.requester_user(doc)
 	if requester and permissions.is_verifier(requester) and _director_on():

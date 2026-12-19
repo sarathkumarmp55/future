@@ -7,6 +7,8 @@ HRMS Goal has no rule of its own beyond role rights (Employee may read and write
   keep the role rights within that scope.
 - Goal Assignment: HR, System Managers and management see all; others the assignments they made.
   Creating one is checked in its validate (policy.can_create).
+- Management (neither HR nor a System Manager) reads everything but changes only what it may manage
+  (policy.can_manage on the assignment; for a goal, on its assignment; a goal with none: the scope rule).
 """
 
 import frappe
@@ -57,15 +59,28 @@ def _goal_in_scope(employee: str, user: str) -> bool:
 def goal_has_permission(doc, ptype: str | None = None, user: str | None = None, **kwargs) -> bool:
 	"""Can only restrict: False denies, True leaves the role rules to decide."""
 	user = user or frappe.session.user
-	if policy.unrestricted(user):
+	management = policy.management_only(user)
+	if policy.unrestricted(user) and (not management or ptype in READ):
 		return True
 	name = doc.get("name")
 	if not name or not frappe.db.exists("Goal", name):
 		return True  # a new goal: HRMS's role rules and validate apply
 	row = frappe.db.get_value("Goal", name, ["employee", "custom_assignment"], as_dict=True)
+	if management and row.custom_assignment:
+		return _manages(user, row.custom_assignment)
 	if not _goal_in_scope(row.employee, user):
 		return False
 	return ptype in READ or not row.custom_assignment
+
+
+def _manages(user: str, assignment: str) -> bool:
+	doc = frappe.db.get_value(
+		"Goal Assignment",
+		assignment,
+		["name", "created_by_user", "scope", "employee", "department", "designation"],
+		as_dict=True,
+	)
+	return bool(doc) and policy.can_manage(user, doc)
 
 
 def assignment_query_conditions(user: str | None = None) -> str:
@@ -77,9 +92,12 @@ def assignment_query_conditions(user: str | None = None) -> str:
 
 def assignment_has_permission(doc, ptype: str | None = None, user: str | None = None, **kwargs) -> bool:
 	user = user or frappe.session.user
-	if policy.unrestricted(user):
+	management = policy.management_only(user)
+	if policy.unrestricted(user) and (not management or ptype in READ):
 		return True
 	name = doc.get("name")
 	if not name or not frappe.db.exists("Goal Assignment", name):
 		return True  # a new assignment: validate checks policy.can_create
+	if management:
+		return _manages(user, name)
 	return frappe.db.get_value("Goal Assignment", name, "created_by_user") == user
