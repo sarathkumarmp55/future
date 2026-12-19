@@ -84,6 +84,8 @@ doc_events = {
     },
     # Employee Access: restricted users' HR reports run live, through the guard (future.hr.access.reports)
     "Prepared Report": {"before_insert": "future.hr.access.reports.refuse_prepared_report"},
+    # Import: Link values written as a title (a user's full name) map to that record (future/data_import_names.py)
+    "Data Import": {"validate": "future.data_import_names.fill_title_mappings"},
     "Compensatory Leave Request": {
         "before_validate": _CHAIN_START,
         "validate": _CHAIN_VALIDATE,
