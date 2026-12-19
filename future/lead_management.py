@@ -417,6 +417,43 @@ def on_todo_insert(doc, method=None):
 	)
 
 
+def cancel_unreadable_todos(lead, keep=None, skip=()):
+	"""Cancel open ToDos on `lead` of people who can no longer open it (e.g. a salesperson whose lead
+	was given to someone else by the old assign flow): their task list would link to a lead that
+	says "Not permitted". Used by patches.cancel_unreadable_lead_todos. Returns the cancelled names."""
+	lead_doc = frappe.get_doc("Lead", lead)
+	cancelled = []
+	todos = frappe.get_all(
+		"ToDo",
+		filters={"reference_type": "Lead", "reference_name": lead, "status": "Open"},
+		fields=["name", "allocated_to"],
+	)
+	previous_flag = frappe.flags.future_handover
+	frappe.flags.future_handover = True  # the lead's fields are already right
+	try:
+		for row in todos:
+			if not row.allocated_to or row.allocated_to == keep or row.allocated_to in skip:
+				continue
+			if not frappe.db.get_value("User", row.allocated_to, "enabled"):
+				continue
+			if frappe.has_permission("Lead", "read", doc=lead_doc, user=row.allocated_to):
+				continue
+			todo = frappe.get_doc("ToDo", row.name)
+			todo.status = "Cancelled"
+			todo.flags.ignore_permissions = True
+			todo.save()
+			cancelled.append(row.name)
+			lead_doc.add_comment(
+				"Info",
+				_("Closed the open task of {0}: they no longer handle this lead.").format(
+					frappe.utils.get_fullname(row.allocated_to)
+				),
+			)
+	finally:
+		frappe.flags.future_handover = previous_flag
+	return cancelled
+
+
 def on_todo_update(doc, method=None):
 	"""Removing a lead assignment (ToDo Cancelled) takes the lead away from that person: the lead's
 	Lead User / Team Lead / Lead Manager field naming them is cleared unless they still hold another
