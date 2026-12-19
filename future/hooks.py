@@ -395,14 +395,10 @@ add_to_apps_screen = [
         "route": "/desk/hostel-dashboard",
         "has_permission": "future.hostel_management.can_open_hostels",
     },
-    {
-        "name": app_name,
-        "logo": "/assets/future/images/hr-addons-logo.svg",
-        "title": "HR Addons",
-        "route": "/desk/hr-addons-dashboard",
-        "has_permission": "future.future_hr_addons.api.can_open_hr_addons",
-    },
 ]
+# HR Addons has its own Apps-screen tile, Sidebar and rail in the separate `future_hr_addons` app:
+# Frappe v16 reads only the first entry above. Its tile gate still calls
+# `future.future_hr_addons.api.can_open_hr_addons`.
 
 # Svg Icons
 # ------------------
