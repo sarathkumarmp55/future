@@ -1,3 +1,4 @@
+// Mirrors future.hr.goals.scoring.rag: change both together.
 // Goals: Green / Amber / Red colour in the list, worked out on the server (future.hr.goals.scoring.rag).
 frappe.listview_settings["Goal"] = Object.assign(frappe.listview_settings["Goal"] || {}, {
 	add_fields: ["status", "progress", "start_date", "end_date", "custom_target_value", "custom_result"],
@@ -13,10 +14,11 @@ frappe.listview_settings["Goal"] = Object.assign(frappe.listview_settings["Goal"
 		const today = frappe.datetime.get_today();
 		if (doc.end_date < today) return [__("Red"), "red", "status,=," + doc.status];
 		const days = frappe.datetime.get_diff(doc.end_date, doc.start_date || today) + 1;
+		if (days <= 0) return [__("Green"), "green", "status,=," + doc.status];
 		const gone = frappe.datetime.get_diff(today, doc.start_date || today);
 		const expected = Math.min(Math.max((gone / days) * 100, 0), 100);
 		const gap = expected - (doc.progress || 0);
-		const gapLimit = frappe.boot.goal_amber_gap || 20;
+		const gapLimit = frappe.boot.goal_amber_gap ?? 20;
 		if (gap <= 0) return [__("Green"), "green", "status,=," + doc.status];
 		return gap <= gapLimit
 			? [__("Amber"), "orange", "status,=," + doc.status]

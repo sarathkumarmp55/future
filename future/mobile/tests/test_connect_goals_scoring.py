@@ -138,3 +138,30 @@ class TestConnectGoalsScoring(PerformanceTestCase):
 		mine = [d for d in data if d["employee"] == self.emp]
 		self.assertEqual({d["employee_score"] for d in mine}, {65.0})
 		self.assertTrue(all(d["colour"] for d in mine))
+
+	def _count(self, user, fn, *args, **kwargs):
+		frappe.set_user(user)
+		before = frappe.db.sql("show session status like 'Questions'")[0][1]
+		try:
+			fn(*args, **kwargs)
+		finally:
+			frappe.set_user("Administrator")
+		return int(frappe.db.sql("show session status like 'Questions'")[0][1]) - int(before)
+
+	def test_query_count_does_not_grow_per_goal(self):
+		for i in range(2):
+			self._goal(f"Goal {i}", 10, 1)
+		few = {
+			"team": self._count(self.hod_user, api.team),
+			"mine": self._count(self.emp_user, api.mine),
+			"dashboard": self._count(self.hod_user, api.dashboard),
+		}
+		for i in range(2, 6):
+			self._goal(f"Goal {i}", 10, 1)
+		many = {
+			"team": self._count(self.hod_user, api.team),
+			"mine": self._count(self.emp_user, api.mine),
+			"dashboard": self._count(self.hod_user, api.dashboard),
+		}
+		for key in few:
+			self.assertLessEqual(many[key], few[key] + 2, f"{key}: {few[key]} -> {many[key]}")

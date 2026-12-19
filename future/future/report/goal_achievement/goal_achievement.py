@@ -109,6 +109,7 @@ def _data(filters) -> list[dict]:
 		)
 	}
 	day = getdate(today())
+	amber = scoring.amber_gap()
 	scores = {}
 	for employee in {g.employee for g in goals}:
 		scores[employee] = scoring.score([g for g in goals if g.employee == employee])["score"]
@@ -133,7 +134,7 @@ def _data(filters) -> list[dict]:
 				"status": goal.status,
 				"overdue": _("Yes") if overdue else _("No"),
 				"weight": flt(goal.custom_weight),
-				"colour": scoring.rag(goal),
+				"colour": scoring.rag(goal, amber=amber),
 				"result": goal.custom_result,
 				"next_step": goal.custom_next_step,
 				"employee_score": scores.get(goal.employee),

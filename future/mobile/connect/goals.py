@@ -77,7 +77,8 @@ def mine(from_date: str | None = None, to_date: str | None = None):
 		"Goal", filters=filters, fields=list(GOAL_FIELDS), order_by="end_date asc, creation asc"
 	)
 	_attach_queries(rows)
-	goals = _sorted([goal_row(r) for r in rows])
+	ctx = _Ctx()
+	goals = _sorted([goal_row(r, ctx) for r in rows])
 	if not from_date and not _ess_version():
 		return goals
 	total = scoring.score(rows)
@@ -135,7 +136,8 @@ def team(
 		limit_page_length=min(max(cint(page_length), 1), MAX_PAGE),
 	)
 	_attach_queries(rows)
-	return [goal_row(r) for r in rows]
+	ctx = _Ctx()
+	return [goal_row(r, ctx) for r in rows]
 
 
 @connect_api(methods=["GET"])
@@ -156,6 +158,7 @@ def dashboard(
 		rows = frappe.get_all(
 			"Goal", filters=filters, fields=list(GOAL_FIELDS), order_by="employee_name asc, name asc"
 		)
+	amber = scoring.amber_gap()
 	totals = _totals_zero()
 	by_person: dict[str, list] = {}
 	for row in rows:
@@ -173,7 +176,7 @@ def dashboard(
 			},
 		)
 		for bucket in (totals, person):
-			_add(bucket, row)
+			_add(bucket, row, amber)
 	for bucket in (totals, *people.values()):
 		_percent(bucket)
 	for employee, person in people.items():
@@ -291,8 +294,55 @@ def scopes() -> dict:
 # the dicts
 
 
-def goal_row(row) -> dict:
-	user = frappe.session.user
+class _Ctx:
+	"""Per-request facts goal_row would otherwise look up for every row."""
+
+	def __init__(self):
+		self.user = frappe.session.user
+		self.own = set(policy.own_employees(self.user))
+		self.amber = scoring.amber_gap()
+		self.hr = policy.base.is_hr(self.user)
+		self.unrestricted = self.hr or policy.unrestricted(self.user)
+		self._hods: dict[str, set] = {}
+		self._reports_to: dict[str, str | None] = {}
+		self._names: dict[str, str | None] = {}
+
+	def hods(self, employee: str) -> set:
+		if employee not in self._hods:
+			self._hods[employee] = set(policy.hods_of(employee))
+		return self._hods[employee]
+
+	def user_name(self, user: str | None) -> str | None:
+		if user not in self._names:
+			self._names[user] = _user_name(user)
+		return self._names[user]
+
+	def can_answer(self, row) -> bool:
+		if policy.open_query(row) is None or not self.own:
+			return False
+		return row.employee in self.own or bool(self.hods(row.employee) & self.own)
+
+	def can_ask(self, row) -> bool:
+		if row.status in policy.CLOSED:
+			return False
+		return (bool(row.custom_assigned_by) and row.custom_assigned_by == self.user) or self.unrestricted
+
+	def can_update(self, employee: str) -> bool:
+		if not self.own:
+			return False
+		if employee in self.own:
+			return True
+		if employee not in self._reports_to:
+			self._reports_to[employee] = frappe.db.get_value("Employee", employee, "reports_to")
+		return self._reports_to[employee] in self.own or bool(self.hods(employee) & self.own)
+
+	def can_close(self, employee: str) -> bool:
+		return self.hr or bool(self.hods(employee) & self.own)
+
+
+def goal_row(row, ctx: "_Ctx | None" = None) -> dict:
+	ctx = ctx or _Ctx()
+	user = ctx.user
 	closed = row.status in policy.CLOSED
 	source = row.custom_source or policy.MANUAL
 	return {
@@ -312,19 +362,19 @@ def goal_row(row) -> dict:
 		"auto": source in sources.AUTO,
 		"assignment": row.custom_assignment or None,
 		"assigned_by": row.custom_assigned_by or None,
-		"assigned_by_name": _user_name(row.custom_assigned_by),
+		"assigned_by_name": ctx.user_name(row.custom_assigned_by),
 		"closure_remarks": row.custom_closure_remarks or None,
 		"result": row.custom_result or None,
 		"next_step": row.custom_next_step or None,
 		"weight": flt(row.get("custom_weight")),
-		"rag": scoring.rag(row),
-		"queries": [_query_dict(q) for q in row.get("custom_queries") or []],
-		"can_ask": policy.can_ask(user, row),
-		"can_answer": policy.can_answer(user, row),
+		"rag": scoring.rag(row, amber=ctx.amber),
+		"queries": [_query_dict(q, ctx) for q in row.get("custom_queries") or []],
+		"can_ask": ctx.can_ask(row),
+		"can_answer": ctx.can_answer(row),
 		"closed": closed,
 		"overdue": _overdue(row),
-		"can_update": not closed and source == policy.MANUAL and policy.can_update(user, row.employee),
-		"can_close": not closed and policy.can_close(user, row.employee),
+		"can_update": not closed and source == policy.MANUAL and ctx.can_update(row.employee),
+		"can_close": not closed and ctx.can_close(row.employee),
 	}
 
 
@@ -338,15 +388,16 @@ def _ess_version() -> str | None:
 	return frappe.get_request_header("X-Future-ESS-Version")
 
 
-def _query_dict(q) -> dict:
+def _query_dict(q, ctx: "_Ctx | None" = None) -> dict:
+	name = ctx.user_name if ctx else _user_name
 	return {
 		"question": q.question,
 		"asked_by": q.asked_by,
-		"asked_by_name": _user_name(q.asked_by),
+		"asked_by_name": name(q.asked_by),
 		"asked_on": str(q.asked_on) if q.asked_on else None,
 		"answer": q.answer or None,
 		"answered_by": q.answered_by,
-		"answered_by_name": _user_name(q.answered_by),
+		"answered_by_name": name(q.answered_by),
 		"answered_on": str(q.answered_on) if q.answered_on else None,
 	}
 
@@ -482,7 +533,7 @@ def _totals_zero() -> dict:
 	}
 
 
-def _add(bucket: dict, row) -> None:
+def _add(bucket: dict, row, amber: int) -> None:
 	bucket["count"] += 1
 	if row.status == flow.COMPLETED:
 		bucket["completed"] += 1
@@ -490,7 +541,7 @@ def _add(bucket: dict, row) -> None:
 		bucket["pending"] += 1
 	if _overdue(row):
 		bucket["overdue"] += 1
-	bucket[scoring.rag(row).lower()] += 1
+	bucket[scoring.rag(row, amber=amber).lower()] += 1
 	unit = row.custom_unit or UNITS[0]
 	for key, value in (("target_sum", row.custom_target_value), ("achieved_sum", row.custom_achieved_value)):
 		bucket[key][unit] = flt(bucket[key].get(unit, 0) + flt(value), 2)

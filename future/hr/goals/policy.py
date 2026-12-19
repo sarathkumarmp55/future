@@ -255,7 +255,7 @@ def open_query(doc):
 
 def can_answer(user: str, doc) -> bool:
 	"""Owner or an HOD over them, with a question waiting."""
-	return can_answer_role(user, doc) and open_query(doc) is not None
+	return open_query(doc) is not None and can_answer_role(user, doc)
 
 
 def members(doc) -> list[str]:

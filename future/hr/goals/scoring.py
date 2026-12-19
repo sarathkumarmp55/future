@@ -23,7 +23,9 @@ def achievement(goal) -> float:
 	return round(min(flt(goal.get("custom_achieved_value")) / target * 100, 100), 2)
 
 
-def rag(goal, today=None) -> str:
+def rag(goal, today=None, amber=None) -> str:
+	"""Green / Amber / Red. amber: the amber gap, passed by loops so the settings are read once.
+	future/public/js/goal_list.js mirrors this rule: change both together."""
 	if goal.get("status") in CLOSED or goal.get("custom_result"):
 		return "Red" if goal.get("custom_result") == "Not Achieved" else "Green"
 	start, end = goal.get("start_date"), goal.get("end_date")
@@ -43,7 +45,7 @@ def rag(goal, today=None) -> str:
 	gap = expected - flt(goal.get("progress"))
 	if gap <= 0:
 		return "Green"
-	return "Amber" if gap <= amber_gap() else "Red"
+	return "Amber" if gap <= (amber_gap() if amber is None else amber) else "Red"
 
 
 def score(goals) -> dict:
