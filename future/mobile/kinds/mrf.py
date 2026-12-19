@@ -17,6 +17,7 @@ from typing import ClassVar
 
 import frappe
 from frappe import _
+from frappe.permissions import get_role_permissions
 from frappe.utils import cint
 
 from future.hr.mrf import flow, permissions
@@ -43,6 +44,7 @@ QUEUE_FIELDS = (
 	"creation",
 	"custom_stage",
 	"custom_director",
+	"owner",
 )
 # MRF status -> the app's common status (D7)
 STATUSES = {
@@ -83,7 +85,6 @@ class MrfKind(Kind):
 		"custom_reject_reason",
 		"custom_verified_by",
 		"custom_verified_on",
-		"owner",
 	)
 	summary_fields = QUEUE_FIELDS
 
@@ -200,7 +201,9 @@ class MrfKind(Kind):
 		return client_app() == "ess" and self._enabled() and permissions.is_decider(user)
 
 	def queue(self, user: str) -> list:
-		"""The Pending requisitions at the user's stage, not their own."""
+		"""The Pending requisitions at the user's stage, not their own, that frappe lets them write (by
+		role, or the share made when it reached its director: approvals.act checks it, so one the user
+		could not decide is not listed)."""
 		if not self.has_queue(user):
 			return []
 		rows = frappe.get_all(
@@ -210,11 +213,15 @@ class MrfKind(Kind):
 			order_by="creation desc, name desc",
 		)
 		own = set(frappe.get_all("Employee", filters={"user_id": user}, pluck="name"))
+		writes_all = bool(get_role_permissions(frappe.get_meta(self.doctype), user=user).get("write"))
+		shared = set() if writes_all else set(frappe.share.get_shared(self.doctype, user, rights=["write"]))
 		verifier = permissions.is_verifier(user)
 		management = None
 		out = []
 		for row in rows:
-			if row.requested_by in own:
+			if row.requested_by in own or row.owner == user:
+				continue
+			if not writes_all and row.name not in shared:
 				continue
 			if permissions.stage(row) == permissions.VERIFICATION:
 				if verifier:
@@ -239,7 +246,7 @@ class MrfKind(Kind):
 		return self._row(row)
 
 	def self_decision_blocked(self, doc, decision: str) -> bool:
-		return permissions.requester_user(doc) == frappe.session.user
+		return permissions.is_own(doc)
 
 	def decide(self, doc, decision: str, reason: str) -> None:
 		if decision == "approve":

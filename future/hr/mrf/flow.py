@@ -33,8 +33,16 @@ REPLACEMENT = "Replacement"
 FILLED = "Filled"
 # set only by the flow's actions (Pending too, once a requisition has left it)
 DECISION_STATUSES = (APPROVED, CLARIFY, REJECTED)
+ON_HOLD = "On Hold"
+# waiting for a decision or an answer: its status moves only through the flow
+WAITING = (PENDING, "Clarification Requested")
 # set only by the flow
 STAGE_FIELDS = ("custom_stage", "custom_verified_by", "custom_verified_on", "custom_director")
+# set only by the flow too: an approval's own marks (Filled and back need them)
+DECISION_FIELDS = ("custom_decided_by", "custom_tat_due")
+# fixed once raised (while MRF is on): who raised it and for which department decide who acts on it
+RAISED_FIELDS = ("requested_by", "department")
+FIELD_TYPES = {"custom_verified_on": "Datetime", "custom_tat_due": "Date"}
 REASON_REQUIRED = "Reason for Recruitment is required."
 # what the requester gives (everything else is filled here)
 FIELDS = (
@@ -102,8 +110,9 @@ def on_validate(doc, method=None):
 	if doc.custom_mrf_type != REPLACEMENT:
 		doc.custom_replacement_for = None
 	enabled = cint(settings().get("mrf_enabled"))
-	_check_stage_fields(doc)
-	if enabled:
+	skipped = enabled and _skip_unapproved_fill(doc)
+	_check_stage_fields(doc, enabled)
+	if enabled and not skipped:
 		_check_mrf_fields(doc)
 		_check_status_change(doc)
 	if doc.is_new() and not doc.flags.mrf_flow:
@@ -156,34 +165,78 @@ def _enter_director(doc) -> None:
 def _same(old, new, fieldtype: str) -> bool:
 	if fieldtype == "Datetime":
 		return (get_datetime(old) if old else None) == (get_datetime(new) if new else None)
+	if fieldtype == "Date":
+		return (getdate(old) if old else None) == (getdate(new) if new else None)
 	return (old or "") == (new or "")
 
 
-def _check_stage_fields(doc) -> None:
-	"""Stage, verified by / on and director change only through Verify / Approve / the clarification."""
+def _changed(doc, before, fields) -> bool:
+	return any(not _same(before.get(f), doc.get(f), FIELD_TYPES.get(f, "Data")) for f in fields)
+
+
+def _check_stage_fields(doc, enabled) -> None:
+	"""Stage, verified by / on, director, decided by and TAT due change only through the MRF actions;
+	while MRF is on, requested_by and department are fixed once raised."""
 	if doc.flags.mrf_flow or doc.is_new():
 		return
 	before = doc.get_doc_before_save()
 	if not before:
 		return
-	for field in STAGE_FIELDS:
-		fieldtype = "Datetime" if field == "custom_verified_on" else "Data"
-		if not _same(before.get(field), doc.get(field), fieldtype):
-			frappe.throw(_("Use the MRF buttons (Verify / Approve) to move a requisition to its next stage."))
+	if _changed(doc, before, STAGE_FIELDS + DECISION_FIELDS):
+		frappe.throw(_("Use the MRF buttons (Verify / Approve) to move a requisition to its next stage."))
+	if enabled and _changed(doc, before, RAISED_FIELDS):
+		frappe.throw(_("Requested By and Department cannot be changed once an MRF is raised."))
+
+
+def _approved(doc) -> bool:
+	"""Approved through the flow at some time: the TAT due date is fixed only then (flow-protected)."""
+	return bool(doc and doc.get("custom_tat_due"))
+
+
+def _skip_unapproved_fill(doc) -> bool:
+	"""HRMS's Job Opening close (job_opening.update_job_requisition_status: get_doc, status "Filled",
+	ignore_mandatory, save; also run by the daily close of expired openings) on a requisition never
+	approved: the requisition keeps its status and the opening still closes. A refusal here would fail
+	the Job Opening save, and the daily job for every later opening."""
+	before = doc.get_doc_before_save()
+	if (
+		doc.flags.mrf_flow
+		or not doc.flags.ignore_mandatory
+		or not before
+		or doc.status != FILLED
+		or before.status == FILLED
+		or _approved(before)
+	):
+		return False
+	doc.status = before.status
+	doc.completed_on = before.completed_on
+	frappe.msgprint(
+		_("Manpower requisition {0} is not approved, so it was not marked Filled.").format(doc.name),
+		alert=True,
+	)
+	return True
 
 
 def _check_status_change(doc) -> None:
-	"""Approve / Ask clarification / Reject set TAT due, decided by, the question and notify, so a
-	decision status is never typed in. HRMS's own path stays open: a Job Opening closing marks its
-	requisition Filled (not a decision status), and a Filled requisition may go back to Open & Approved
-	(its TAT due date was fixed at the approval)."""
+	"""Verify / Approve / Ask clarification / Reject set the stage, TAT due, decided by, the question and
+	notify, so a status is never typed in on the way: a new requisition starts Pending, and one waiting
+	(Pending, Clarification Requested) moves only through the flow. After the decision HRMS's own
+	statuses stay open: an approved requisition (TAT due fixed at the approval) may be Filled (a Job
+	Opening closing does it), put On Hold or Cancelled and go back to Open & Approved; a rejected one
+	may be Cancelled or put On Hold."""
 	if doc.flags.mrf_flow or not doc.has_value_changed("status"):
 		return
 	before = doc.get_doc_before_save()
-	# Pending is where a requisition starts; back to it only through an answered clarification
-	if doc.status not in DECISION_STATUSES and not (doc.status == PENDING and before):
-		return
-	if before and before.status == FILLED and doc.status == APPROVED:
+	if not before:
+		allowed = doc.status == PENDING
+	else:
+		# decided: On Hold / Cancelled freely; Open & Approved / Filled only once approved
+		allowed = (
+			before.status not in WAITING
+			and doc.status not in (*WAITING, REJECTED)
+			and (doc.status not in (APPROVED, FILLED) or _approved(before))
+		)
+	if allowed:
 		return
 	frappe.throw(
 		_("Use the MRF buttons (Verify / Approve / Ask clarification / Reject) to change the status.")
@@ -204,7 +257,7 @@ def verify(name: str) -> None:
 	is off."""
 	require_enabled("mrf")
 	doc = frappe.get_doc(DOCTYPE, name, for_update=True)
-	if permissions.requester_user(doc) == frappe.session.user:
+	if permissions.is_own(doc):
 		frappe.throw(_("You cannot decide your own request."), frappe.PermissionError)
 	if not permissions.is_verifier():
 		frappe.throw(
@@ -291,10 +344,13 @@ def answer(name: str, answer: str) -> None:
 	row.answer = answer
 	row.answered_on = now_datetime()
 	doc.status = PENDING
-	if row.stage == DIRECTOR:
+	if row.stage == DIRECTOR and _director_on():
 		_enter_director(doc)
 	else:
+		# asked at Verification, or Director approval switched off since: the verifier's Verify
+		# decides (never the requester's answer)
 		doc.custom_stage = VERIFICATION
+		doc.custom_director = None
 	doc.flags.mrf_flow = True
 	doc.save(ignore_permissions=True)
 	notify.answered(doc)
@@ -342,26 +398,35 @@ def _waiting_for_director(doc) -> bool:
 def on_update(doc, method=None):
 	"""doc_events on_update: a requisition waiting at Director Approval is shared (read, write) with its
 	director(s), so that a director without HRMS's Job Requisition roles opens it in Desk and decides it
-	in the app (whose checks include frappe's write permission); once it leaves the stage the share is
-	read only."""
+	in the app (whose checks include frappe's write permission; frappe's has_permission hooks can only
+	deny). Once it leaves the stage its stored director keeps a read-only share; everyone else's share
+	made here goes, as does a replaced director's. The shares made here are the requisition's write
+	shares and the stored director's."""
 	before = doc.get_doc_before_save()
-	now = _waiting_for_director(doc)
-	if now and not (
-		_waiting_for_director(before) and (before.custom_director or "") == (doc.custom_director or "")
-	):
-		for user in permissions.director_users(doc):
-			frappe.share.add_docshare(
-				DOCTYPE, doc.name, user, read=1, write=1, flags={"ignore_share_permission": True}
-			)
-	if _waiting_for_director(before) and not (
-		now and (before.custom_director or "") == (doc.custom_director or "")
-	):
-		keep = set(permissions.director_users(doc)) if now else set()
-		for user in permissions.director_users(before):
-			if user not in keep and frappe.share.get_share_name(DOCTYPE, doc.name, user, 0):
-				frappe.share.set_docshare_permission(
-					DOCTYPE, doc.name, user, "write", 0, flags={"ignore_share_permission": True}
-				)
+	keys = ("status", "custom_stage", "custom_director")
+	if before and all((before.get(k) or "") == (doc.get(k) or "") for k in keys):
+		return
+	flags = {"ignore_share_permission": True}
+	waiting = _waiting_for_director(doc)
+	writers = set(permissions.director_users(doc)) if waiting else set()
+	reader = None if waiting else doc.custom_director
+	ours = set(
+		frappe.get_all(
+			"DocShare",
+			filters={"share_doctype": DOCTYPE, "share_name": doc.name, "write": 1, "everyone": 0},
+			pluck="user",
+		)
+	)
+	if before and before.custom_director:
+		ours.add(before.custom_director)
+	for user in ours - writers - {reader}:
+		share = frappe.share.get_share_name(DOCTYPE, doc.name, user, 0)
+		if share:
+			frappe.delete_doc("DocShare", share, ignore_permissions=True, flags=flags)
+	for user in writers:
+		frappe.share.add_docshare(DOCTYPE, doc.name, user, read=1, write=1, flags=flags)
+	if reader and frappe.share.get_share_name(DOCTYPE, doc.name, reader, 0):
+		frappe.share.set_docshare_permission(DOCTYPE, doc.name, reader, "write", 0, flags=flags)
 
 
 def set_onload(doc, method=None):

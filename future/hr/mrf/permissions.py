@@ -32,6 +32,13 @@ def requester_user(doc) -> str | None:
 	return (employee and frappe.db.get_value("Employee", employee, "user_id")) or None
 
 
+def is_own(doc, user: str | None = None) -> bool:
+	"""`user` raised the requisition: its requester's user, or whoever created it (requested_by cannot be
+	changed through the flow, but a requisition is never decided by the person who made it either)."""
+	user = user or frappe.session.user
+	return user in (requester_user(doc), doc.get("owner"))
+
+
 def stage(doc) -> str:
 	"""The requisition's stage; blank is Verification (it can never skip to the Director)."""
 	value = doc.get("custom_stage")
@@ -67,26 +74,24 @@ def is_director(doc, user: str | None = None) -> bool:
 
 def director_users(doc) -> list[str]:
 	"""Who approves at Director Approval, the requester left out."""
-	requester = requester_user(doc)
 	if doc.get("custom_director"):
 		users = [doc.get("custom_director")]
 	else:
 		users = role_users(base.settings().performance_management_role)
-	return [u for u in users if u != requester and u not in EXCLUDED]
+	return [u for u in users if not is_own(doc, u) and u not in EXCLUDED]
 
 
 def actors(doc) -> list[str]:
 	"""Who acts at the requisition's stage (for notifications), the requester left out."""
 	if stage(doc) == DIRECTOR:
 		return director_users(doc)
-	requester = requester_user(doc)
-	return [u for u in role_users(policy.verifier_role()) if u != requester]
+	return [u for u in role_users(policy.verifier_role()) if not is_own(doc, u)]
 
 
 def is_stage_actor(doc, user: str | None = None) -> bool:
 	"""`user` acts at the requisition's current stage (whatever its status), and did not raise it."""
 	user = user or frappe.session.user
-	if not user or requester_user(doc) == user:
+	if not user or is_own(doc, user):
 		return False
 	if stage(doc) == DIRECTOR:
 		return is_director(doc, user)
@@ -109,7 +114,7 @@ def can_decide(doc, user: str | None = None) -> bool:
 def require_actor(doc) -> None:
 	"""PermissionError unless the session user acts at the requisition's stage."""
 	user = frappe.session.user
-	if requester_user(doc) == user:
+	if is_own(doc, user):
 		frappe.throw(_("You cannot decide your own request."), frappe.PermissionError)
 	if is_stage_actor(doc, user):
 		return
@@ -124,7 +129,7 @@ def require_actor(doc) -> None:
 def is_decider(user: str | None = None) -> bool:
 	"""The user may have MRFs to act on: a verifier role holder, a department's director, or the
 	director (stored, or any management holder when none is) of a requisition waiting at Director
-	Approval."""
+	Approval, not their own."""
 	user = user or frappe.session.user
 	if is_verifier(user):
 		return True
@@ -132,7 +137,13 @@ def is_decider(user: str | None = None) -> bool:
 		"Department", {"custom_director": user}
 	):
 		return True
-	waiting = {"status": PENDING, "custom_stage": DIRECTOR}
+	own = frappe.get_all("Employee", filters={"user_id": user}, pluck="name") or [""]
+	waiting = {
+		"status": PENDING,
+		"custom_stage": DIRECTOR,
+		"requested_by": ("not in", own),
+		"owner": ("!=", user),
+	}
 	if frappe.db.exists("Job Requisition", {**waiting, "custom_director": user}):
 		return True
 	return base.is_management(user) and bool(

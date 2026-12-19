@@ -320,3 +320,137 @@ class TestMrfChain(MrfTestCase):
 		doc.status = "Pending"
 		with self.assertRaisesRegex(frappe.ValidationError, "Use the MRF buttons"):
 			doc.save(ignore_permissions=True)
+
+	# fix round 1
+
+	def _share(self, name, user):
+		return frappe.db.get_value(
+			"DocShare",
+			{"share_doctype": DOCTYPE, "share_name": name, "user": user},
+			["read", "write"],
+			as_dict=True,
+		)
+
+	def _opening(self, name):
+		return frappe.get_doc(
+			{
+				"doctype": "Job Opening",
+				"job_title": "Mrftest Chain Opening",
+				"designation": MANAGER,
+				"company": frappe.db.get_value("Employee", self.hod_emp, "company"),
+				"status": "Open",
+				"job_requisition": name,
+			}
+		).insert(ignore_permissions=True)
+
+	def test_filled_path_cannot_skip_director(self):
+		name = self.raise_mrf()
+		for status in ("Filled", "On Hold", "Cancelled"):
+			doc = self._doc(name)
+			doc.status = status
+			with self.assertRaisesRegex(frappe.ValidationError, "Use the MRF buttons", msg=status):
+				doc.save(ignore_permissions=True)
+		# nor by setting the approval's own fields by hand
+		doc = self._doc(name)
+		doc.custom_tat_due = today()
+		with self.assertRaisesRegex(frappe.ValidationError, "Use the MRF buttons"):
+			doc.save(ignore_permissions=True)
+		# waiting for an answer: no manual status either
+		self.as_user(self.hr_manager, flow.ask_clarification, name, "Why?")
+		doc = self._doc(name)
+		doc.status = "Filled"
+		with self.assertRaisesRegex(frappe.ValidationError, "Use the MRF buttons"):
+			doc.save(ignore_permissions=True)
+		self.assertEqual(self._doc(name).status, "Clarification Requested")
+		# approved through the chain: Filled and back, On Hold and back, as HRMS allows
+		self.as_user(self.hod_user, flow.answer, name, "Two campuses")
+		self.as_user(self.hr_manager, flow.verify, name)
+		self.as_user(self.director, flow.approve, name)
+		for status in ("Filled", "Open & Approved", "On Hold", "Open & Approved"):
+			doc = self._doc(name)
+			doc.status = status
+			doc.save(ignore_permissions=True)
+			self.assertEqual(self._doc(name).status, status)
+
+	def test_job_opening_close_skips_unapproved(self):
+		"""HRMS's Job Opening close saves its requisition as Filled; one never approved stays as it was
+		and the opening still closes (the daily close of expired openings must not fail)."""
+		pending = self.raise_mrf()
+		opening = self._opening(pending)
+		opening.status = "Closed"
+		opening.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Job Opening", opening.name, "status"), "Closed")
+		self.assertEqual(self._doc(pending).status, "Pending")
+		frappe.delete_doc("Job Opening", opening.name, force=True, ignore_permissions=True)
+
+	def test_requester_change_cannot_self_decide(self):
+		both = self._user("Both", ("HR Manager", "Management"))
+		self._emp("Both", both, department=self.other_dept)
+		name = self.raise_mrf(both)
+		self.assertEqual(self._doc(name).custom_stage, DIRECTOR)  # a verifier raised it
+		for field, value in (("requested_by", self.emp), ("department", self.other_dept)):
+			doc = self._doc(name)
+			doc.set(field, value)
+			with self.assertRaisesRegex(frappe.ValidationError, "cannot be changed", msg=field):
+				doc.save(ignore_permissions=True)
+		# even when it is changed behind the flow's back, the raiser (owner) decides nothing
+		frappe.db.set_value(DOCTYPE, name, {"requested_by": self.emp, "custom_director": None})
+		self.assertFalse(permissions.can_approve(self._doc(name), both))
+		with self.assertRaises(frappe.PermissionError):
+			self.as_user(both, flow.approve, name)
+		frappe.db.set_value(DOCTYPE, name, "custom_stage", VERIFICATION)
+		self.assertFalse(permissions.can_verify(self._doc(name), both))
+		for fn in (flow.verify, flow.approve):
+			with self.assertRaises(frappe.PermissionError, msg=fn.__name__):
+				self.as_user(both, fn, name)
+		frappe.db.set_value(DOCTYPE, name, "requested_by", self.hod_emp)  # tearDown finds it
+
+	def test_share_follows_director(self):
+		name = self._verified()
+		self.assertEqual(self._share(name, self.director), {"read": 1, "write": 1})
+		self.as_user(self.director, flow.ask_clarification, name, "Budget?")
+		new_director = self._user("Newdir", ("Employee",))
+		frappe.db.set_value("Department", self.parent_dept, "custom_director", new_director)
+		self.as_user(self.hod_user, flow.answer, name, "Yes")
+		self.assertIsNone(self._share(name, self.director))  # replaced: no access left through us
+		self.assertEqual(self._share(name, new_director), {"read": 1, "write": 1})
+		self.as_user(new_director, flow.approve, name)
+		self.assertEqual(self._share(name, new_director), {"read": 1, "write": 0})  # still reads it
+		# no director: the management holders' shares go once it is decided
+		frappe.db.set_value("Department", self.parent_dept, "custom_director", None)
+		other = self._verified()
+		self.assertEqual(self._share(other, self.mgmt_user), {"read": 1, "write": 1})
+		self.as_user(self.mgmt_user, flow.reject, other, "No budget")
+		self.assertIsNone(self._share(other, self.mgmt_user))
+
+	def test_queue_needs_access(self):
+		"""A management holder given the role after the requisition reached the Director has no share:
+		the app would refuse their decision, so it is not in their queue."""
+		frappe.db.set_value("Department", self.parent_dept, "custom_director", None)
+		name = self._verified()
+		late = self._user("Latemgmt", ("Management",))
+		kind = MrfKind()
+		with mock.patch("future.mobile.kinds.mrf.client_app", return_value="ess"):
+			self.assertEqual([r.name for r in kind.queue(self.mgmt_user)], [name])
+			self.assertEqual(kind.queue(late), [])
+			self.assertEqual(kind.count(late), 0)
+
+	def test_answer_after_director_switched_off(self):
+		name = self._verified()
+		self.as_user(self.director, flow.ask_clarification, name, "Budget?")
+		self.set_settings(mrf_director_approval=0)
+		self.as_user(self.hod_user, flow.answer, name, "Yes")
+		doc = self._doc(name)
+		# back to the verifier (whose Verify now approves), never approved by the requester's answer
+		self.assertEqual((doc.status, doc.custom_stage), ("Pending", VERIFICATION))
+		self.as_user(self.hr_manager, flow.verify, name)
+		self.assertEqual(self._doc(name).status, "Open & Approved")
+
+	def test_is_decider_ignores_own(self):
+		own = self.raise_mrf(self.mgmt_user, department=self.other_dept)  # no director there
+		self.as_user(self.hr_manager, flow.verify, own)
+		self.assertFalse(self._doc(own).custom_director)
+		self.assertFalse(permissions.is_decider(self.mgmt_user))
+		other = self.raise_mrf(self.requester_user, department=self.other_dept)
+		self.as_user(self.hr_manager, flow.verify, other)
+		self.assertTrue(permissions.is_decider(self.mgmt_user))
