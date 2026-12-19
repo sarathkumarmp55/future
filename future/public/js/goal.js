@@ -4,6 +4,15 @@
 frappe.ui.form.on("Goal", {
 	refresh(frm) {
 		if (!frappe.boot.goals_enabled) return;
+		const info = (frm.doc.__onload || {}).goals || {};
+		const colour = { Green: "green", Amber: "orange", Red: "red" }[info.rag];
+		if (colour && !frm.is_new()) frm.page.set_indicator(__(info.rag), colour);
+		if (info.can_ask) {
+			frm.add_custom_button(__("Ask details"), () => prompt_text(frm, __("Ask details"), __("Question"), "ask"), __("Query"));
+		}
+		if (info.can_answer) {
+			frm.add_custom_button(__("Answer"), () => prompt_text(frm, __("Answer"), __("Answer"), "answer"), __("Query"));
+		}
 		if (frm.is_new() || !["Admissions", "Fee Revenue"].includes(frm.doc.custom_source)) return;
 		frm.add_custom_button(__("Refresh"), () => {
 			frappe
@@ -17,6 +26,22 @@ frappe.ui.form.on("Goal", {
 		});
 	},
 });
+
+function prompt_text(frm, title, label, method) {
+	frappe.prompt(
+		[{ fieldname: "text", fieldtype: "Small Text", label, reqd: 1 }],
+		(values) =>
+			frappe
+				.call({
+					method: "future.hr.goals.desk." + method,
+					args: { name: frm.doc.name, [method === "ask" ? "question" : "answer"]: values.text },
+					freeze: true,
+				})
+				.then(() => frm.reload_doc()),
+		title,
+		__("Send"),
+	);
+}
 
 function show_trace(data) {
 	const esc = frappe.utils.escape_html;

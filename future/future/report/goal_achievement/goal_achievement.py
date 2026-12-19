@@ -9,7 +9,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, getdate, today
 
-from future.hr.goals import policy
+from future.hr.goals import policy, scoring
 from future.hr.goals.permissions import goal_query_conditions
 from future.hr.performance.policy import require_enabled
 
@@ -53,6 +53,11 @@ def _columns() -> list[dict]:
 		{"fieldname": "deadline", "label": _("Deadline"), "fieldtype": "Date", "width": 110},
 		{"fieldname": "status", "label": _("Status"), "fieldtype": "Data", "width": 110},
 		{"fieldname": "overdue", "label": _("Overdue"), "fieldtype": "Data", "width": 90},
+		{"fieldname": "weight", "label": _("Weight"), "fieldtype": "Float", "width": 80},
+		{"fieldname": "colour", "label": _("Colour"), "fieldtype": "Data", "width": 90},
+		{"fieldname": "result", "label": _("Result"), "fieldtype": "Data", "width": 110},
+		{"fieldname": "next_step", "label": _("Next Step"), "fieldtype": "Data", "width": 200},
+		{"fieldname": "employee_score", "label": _("Employee Score"), "fieldtype": "Float", "width": 120},
 	]
 
 
@@ -86,6 +91,11 @@ def _data(filters) -> list[dict]:
 			"custom_achieved_value",
 			"end_date",
 			"status",
+			"start_date",
+			"progress",
+			"custom_weight",
+			"custom_result",
+			"custom_next_step",
 		],
 		order_by="end_date, employee, name",
 		limit_page_length=0,
@@ -99,6 +109,9 @@ def _data(filters) -> list[dict]:
 		)
 	}
 	day = getdate(today())
+	scores = {}
+	for employee in {g.employee for g in goals}:
+		scores[employee] = scoring.score([g for g in goals if g.employee == employee])["score"]
 	rows = []
 	for goal in goals:
 		emp = employees.get(goal.employee) or frappe._dict()
@@ -119,6 +132,11 @@ def _data(filters) -> list[dict]:
 				"deadline": goal.end_date,
 				"status": goal.status,
 				"overdue": _("Yes") if overdue else _("No"),
+				"weight": flt(goal.custom_weight),
+				"colour": scoring.rag(goal),
+				"result": goal.custom_result,
+				"next_step": goal.custom_next_step,
+				"employee_score": scores.get(goal.employee),
 			}
 		)
 	return rows

@@ -105,7 +105,10 @@ doc_events = {
     # Performance: the cycle going In Progress creates the scorecards (future/hr/performance/flow.py).
     "Appraisal Cycle": {"on_update": "future.hr.performance.flow.on_cycle_update"},
     # Goals: progress from target/achieved; HRMS's auto-Completed held until closed (future/hr/goals/flow.py).
-    "Goal": {"validate": "future.hr.goals.flow.on_goal_validate"},
+    "Goal": {
+        "validate": "future.hr.goals.flow.on_goal_validate",
+        "onload": "future.hr.goals.desk.set_onload",
+    },
     # MRF: replacement, JD and TAT on Job Requisition; the Desk banner and HR buttons (future/hr/mrf/flow.py).
     "Job Requisition": {
         "validate": "future.hr.mrf.flow.on_validate",
@@ -572,6 +575,8 @@ doctype_list_js = {
     "Payment Approval Log" : ["public/js/list_tiles.js", "public/js/payment_approval_log_list.js"],
     "ToDo" : ["public/js/list_tiles.js", "public/js/followup_lists.js"],
     "Lead Handover" : ["public/js/list_tiles.js", "public/js/followup_lists.js", "public/js/lead_handover_list_status.js"],
+    # Goals: Green / Amber / Red indicator.
+    "Goal" : "public/js/goal_list.js",
 }
 
 

@@ -11,7 +11,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate, today
 
-from future.hr.goals import flow, policy, sources
+from future.hr.goals import flow, policy, scoring, sources
 from future.hr.goals.permissions import goal_has_permission
 from future.hr.performance.policy import require_enabled
 from future.mobile.connect.context import connect_api, current_employee
@@ -54,6 +54,7 @@ GOAL_FIELDS = (
 	"custom_closure_remarks",
 	"custom_result",
 	"custom_next_step",
+	"custom_weight",
 )
 MAX_PAGE = 100
 
@@ -62,16 +63,25 @@ MAX_PAGE = 100
 
 
 @connect_api(methods=["GET"])
-def mine() -> list[dict]:
-	"""The caller's goals: open ones first (nearest deadline first), then closed ones."""
+def mine(from_date: str | None = None, to_date: str | None = None):
+	"""The caller's goals: open ones first (nearest deadline first), then closed ones. Old app builds (no
+	from_date and no X-Future-ESS-Version header) get the plain list; newer ones {"goals", "score",
+	"weight_total"} where score is over the goals meeting from_date..to_date."""
 	require_enabled(FEATURE)
+	filters = {"employee": current_employee().name, "is_group": 0}
+	if from_date:
+		filters["end_date"] = (">=", getdate(from_date))
+	if to_date:
+		filters["start_date"] = ("<=", getdate(to_date))
 	rows = frappe.get_all(
-		"Goal",
-		filters={"employee": current_employee().name, "is_group": 0},
-		fields=list(GOAL_FIELDS),
-		order_by="end_date asc, creation asc",
+		"Goal", filters=filters, fields=list(GOAL_FIELDS), order_by="end_date asc, creation asc"
 	)
-	return _sorted([goal_row(r) for r in rows])
+	_attach_queries(rows)
+	goals = _sorted([goal_row(r) for r in rows])
+	if not from_date and not _ess_version():
+		return goals
+	total = scoring.score(rows)
+	return {"goals": goals, "score": total["score"], "weight_total": total["weight_total"]}
 
 
 @connect_api(methods=["GET"])
@@ -90,18 +100,6 @@ def get(name: str) -> dict:
 			"by_name": _user_name(row.by),
 		}
 		for row in reversed(doc.get("custom_updates") or [])
-	]
-	out["queries"] = [
-		{
-			"question": q.question,
-			"asked_by": q.asked_by,
-			"asked_by_name": _user_name(q.asked_by),
-			"asked_on": str(q.asked_on) if q.asked_on else None,
-			"answer": q.answer or None,
-			"answered_by": q.answered_by,
-			"answered_on": str(q.answered_on) if q.answered_on else None,
-		}
-		for q in doc.get("custom_queries") or []
 	]
 	out["calculated_from"] = _calculated_from(name) if doc.custom_source in sources.AUTO else None
 	return out
@@ -136,6 +134,7 @@ def team(
 		limit_start=max(cint(start), 0),
 		limit_page_length=min(max(cint(page_length), 1), MAX_PAGE),
 	)
+	_attach_queries(rows)
 	return [goal_row(r) for r in rows]
 
 
@@ -158,6 +157,9 @@ def dashboard(
 			"Goal", filters=filters, fields=list(GOAL_FIELDS), order_by="employee_name asc, name asc"
 		)
 	totals = _totals_zero()
+	by_person: dict[str, list] = {}
+	for row in rows:
+		by_person.setdefault(row.employee, []).append(row)
 	people: dict[str, dict] = {}
 	departments = _departments_of({r.employee for r in rows})
 	for row in rows:
@@ -174,6 +176,9 @@ def dashboard(
 			_add(bucket, row)
 	for bucket in (totals, *people.values()):
 		_percent(bucket)
+	for employee, person in people.items():
+		person.update(_score_parts(by_person[employee]))
+	totals.update(_score_parts(rows))
 	return {"totals": totals, "by_employee": list(people.values())}
 
 
@@ -311,6 +316,11 @@ def goal_row(row) -> dict:
 		"closure_remarks": row.custom_closure_remarks or None,
 		"result": row.custom_result or None,
 		"next_step": row.custom_next_step or None,
+		"weight": flt(row.get("custom_weight")),
+		"rag": scoring.rag(row),
+		"queries": [_query_dict(q) for q in row.get("custom_queries") or []],
+		"can_ask": policy.can_ask(user, row),
+		"can_answer": policy.can_answer(user, row),
 		"closed": closed,
 		"overdue": _overdue(row),
 		"can_update": not closed and source == policy.MANUAL and policy.can_update(user, row.employee),
@@ -319,6 +329,45 @@ def goal_row(row) -> dict:
 
 
 # helpers
+
+
+def _ess_version() -> str | None:
+	"""The X-Future-ESS-Version header of the request (None outside a request)."""
+	if not getattr(frappe.local, "request", None):
+		return None
+	return frappe.get_request_header("X-Future-ESS-Version")
+
+
+def _query_dict(q) -> dict:
+	return {
+		"question": q.question,
+		"asked_by": q.asked_by,
+		"asked_by_name": _user_name(q.asked_by),
+		"asked_on": str(q.asked_on) if q.asked_on else None,
+		"answer": q.answer or None,
+		"answered_by": q.answered_by,
+		"answered_by_name": _user_name(q.answered_by),
+		"answered_on": str(q.answered_on) if q.answered_on else None,
+	}
+
+
+def _attach_queries(rows) -> None:
+	"""Give list rows (get_all, no child tables) their custom_queries in one read."""
+	if not rows:
+		return
+	queries = frappe.get_all(
+		"Goal Query",
+		filters={"parent": ("in", [r.name for r in rows]), "parenttype": "Goal"},
+		fields=["parent", "question", "asked_by", "asked_on", "answer", "answered_by", "answered_on"],
+		order_by="idx asc",
+	)
+	for row in rows:
+		row["custom_queries"] = [q for q in queries if q.parent == row.name]
+
+
+def _score_parts(rows) -> dict:
+	total = scoring.score(rows)
+	return {"score": total["score"], "weight_total": total["weight_total"]}
 
 
 def _readable(name: str):
@@ -425,6 +474,9 @@ def _totals_zero() -> dict:
 		"completed": 0,
 		"pending": 0,
 		"overdue": 0,
+		"green": 0,
+		"amber": 0,
+		"red": 0,
 		"target_sum": {},
 		"achieved_sum": {},
 	}
@@ -438,6 +490,7 @@ def _add(bucket: dict, row) -> None:
 		bucket["pending"] += 1
 	if _overdue(row):
 		bucket["overdue"] += 1
+	bucket[scoring.rag(row).lower()] += 1
 	unit = row.custom_unit or UNITS[0]
 	for key, value in (("target_sum", row.custom_target_value), ("achieved_sum", row.custom_achieved_value)):
 		bucket[key][unit] = flt(bucket[key].get(unit, 0) + flt(value), 2)

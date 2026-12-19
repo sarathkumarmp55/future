@@ -21,6 +21,7 @@ def boot_session(bootinfo) -> None:
 		conf = policy.settings()
 		bootinfo.performance_enabled = 1 if cint(conf.performance_enabled) else 0
 		bootinfo.goals_enabled = 1 if cint(conf.goals_enabled) else 0
+		bootinfo.goal_amber_gap = cint(conf.goal_amber_gap) if conf.goal_amber_gap not in (None, "") else 20
 	except Exception:  # noqa: BLE001 - never break the desk boot over a settings problem
 		frappe.log_error(title="Performance: could not read the feature switches for boot")
 		bootinfo.performance_enabled = bootinfo.goals_enabled = 0
