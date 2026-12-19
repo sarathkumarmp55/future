@@ -140,9 +140,10 @@ def _check_mrf_fields(doc) -> None:
 
 def _start(doc, enabled) -> None:
 	"""A new requisition's first stage: Director Approval when its requester holds the verifier role
-	(they cannot verify their own) and Director approval is on, else Verification."""
-	for field in STAGE_FIELDS:
-		doc.set(field, None)
+	(they cannot verify their own) and Director approval is on, else Verification. Whatever an insert
+	(REST, Data Import) gave for the stage or decision fields is dropped: only the flow sets them."""
+	for field in STAGE_FIELDS + DECISION_FIELDS:
+		doc.set(field, 0 if field == "custom_was_approved" else None)
 	if not enabled or doc.status != PENDING:
 		return
 	requester = permissions.requester_user(doc)
@@ -372,6 +373,10 @@ def reject(name: str, reason: str) -> None:
 	doc.status = REJECTED
 	doc.custom_decided_by = frappe.session.user
 	doc.custom_reject_reason = reason
+	# an earlier approval no longer counts (_approved): Rejected, or On Hold after it, is never
+	# Open & Approved or Filled by hand
+	doc.custom_was_approved = 0
+	doc.custom_tat_due = None
 	doc.flags.mrf_flow = True
 	doc.save(ignore_permissions=True)
 	doc.add_comment("Comment", reason)  # the approval progress shows it as the rejection remark

@@ -576,3 +576,64 @@ class TestMrfChain(MrfTestCase):
 			with self.assertRaises(frappe.PermissionError, msg=fn.__name__):
 				self.as_user(both, fn, doc.name, *args)
 		self.assertNotIn(both, permissions.director_users(doc))
+
+	# fix round 3
+
+	def test_forged_insert_flags_cleared(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": DOCTYPE,
+				"designation": MANAGER,
+				"department": self.child_dept,
+				"no_of_positions": 1,
+				"expected_compensation": 0,
+				"company": frappe.db.get_value("Employee", self.hod_emp, "company"),
+				"requested_by": self.hod_emp,
+				"description": "Import",
+				"reason_for_requesting": "Import",
+				"custom_work_location": self.values()["custom_work_location"],
+				"custom_mrf_type": "New Position",
+				"custom_was_approved": 1,
+				"custom_tat_due": today(),
+				"custom_decided_by": self.hr_manager,
+			}
+		).insert(ignore_permissions=True)
+		doc = self._doc(doc.name)
+		self.assertEqual(
+			(doc.custom_was_approved, doc.custom_tat_due, doc.custom_decided_by), (0, None, None)
+		)
+		self.as_user(self.hr_manager, flow.reject, doc.name, "No budget")
+		for status in ("Open & Approved", "Filled"):
+			doc = self._doc(doc.name)
+			doc.status = status
+			with self.assertRaisesRegex(frappe.ValidationError, "Use the MRF buttons", msg=status):
+				doc.save(ignore_permissions=True)
+
+	def test_rejected_after_approval_cannot_reopen(self):
+		"""Approved, asked about, then rejected: the approval no longer counts (On Hold is no way round)."""
+		name = self._verified()
+		self.as_user(self.director, flow.approve, name)
+		self.as_user(self.director, flow.ask_clarification, name, "Still needed?")
+		self.as_user(self.director, flow.reject, name, "Not needed")
+		doc = self._doc(name)
+		self.assertEqual((doc.status, doc.custom_was_approved, doc.custom_tat_due), ("Rejected", 0, None))
+		doc.status = "Open & Approved"
+		with self.assertRaisesRegex(frappe.ValidationError, "Use the MRF buttons"):
+			doc.save(ignore_permissions=True)
+		doc = self._doc(name)
+		doc.status = "On Hold"
+		doc.save(ignore_permissions=True)
+		doc = self._doc(name)
+		doc.status = "Open & Approved"
+		with self.assertRaisesRegex(frappe.ValidationError, "Use the MRF buttons"):
+			doc.save(ignore_permissions=True)
+
+	def test_verifier_requester_refused_at_verification(self):
+		# a verifier's own MRF starts at Verification when there is no Director step
+		self.set_settings(mrf_director_approval=0, mrf_hr_department=self.other_dept)
+		name = self.raise_mrf(self.hr_manager, department=self.other_dept)
+		self.assertEqual(self._doc(name).custom_stage, VERIFICATION)
+		for fn in (flow.verify, flow.approve):
+			with self.assertRaises(frappe.PermissionError, msg=fn.__name__):
+				self.as_user(self.hr_manager, fn, name)
+		self.assertEqual(self._doc(name).status, "Pending")
