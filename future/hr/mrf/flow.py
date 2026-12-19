@@ -39,10 +39,10 @@ WAITING = (PENDING, "Clarification Requested")
 # set only by the flow
 STAGE_FIELDS = ("custom_stage", "custom_verified_by", "custom_verified_on", "custom_director")
 # set only by the flow too: an approval's own marks (Filled and back need them)
-DECISION_FIELDS = ("custom_decided_by", "custom_tat_due")
+DECISION_FIELDS = ("custom_decided_by", "custom_tat_due", "custom_was_approved")
 # fixed once raised (while MRF is on): who raised it and for which department decide who acts on it
 RAISED_FIELDS = ("requested_by", "department")
-FIELD_TYPES = {"custom_verified_on": "Datetime", "custom_tat_due": "Date"}
+FIELD_TYPES = {"custom_verified_on": "Datetime", "custom_tat_due": "Date", "custom_was_approved": "Check"}
 REASON_REQUIRED = "Reason for Recruitment is required."
 # what the requester gives (everything else is filled here)
 FIELDS = (
@@ -165,6 +165,8 @@ def _enter_director(doc) -> None:
 def _same(old, new, fieldtype: str) -> bool:
 	if fieldtype == "Datetime":
 		return (get_datetime(old) if old else None) == (get_datetime(new) if new else None)
+	if fieldtype == "Check":
+		return cint(old) == cint(new)
 	if fieldtype == "Date":
 		return (getdate(old) if old else None) == (getdate(new) if new else None)
 	return (old or "") == (new or "")
@@ -189,8 +191,10 @@ def _check_stage_fields(doc, enabled) -> None:
 
 
 def _approved(doc) -> bool:
-	"""Approved through the flow at some time: the TAT due date is fixed only then (flow-protected)."""
-	return bool(doc and doc.get("custom_tat_due"))
+	"""Approved at some time: custom_was_approved (flow-only) is set by the approval, and once by the
+	patch mrf_mark_legacy_approved for requisitions HR approved under plain HRMS (no TAT due: filling one
+	would send them past-TAT alerts); the TAT due date is fixed only at an approval too."""
+	return bool(doc and (cint(doc.get("custom_was_approved")) or doc.get("custom_tat_due")))
 
 
 def _skip_unapproved_fill(doc) -> bool:
@@ -221,7 +225,7 @@ def _check_status_change(doc) -> None:
 	"""Verify / Approve / Ask clarification / Reject set the stage, TAT due, decided by, the question and
 	notify, so a status is never typed in on the way: a new requisition starts Pending, and one waiting
 	(Pending, Clarification Requested) moves only through the flow. After the decision HRMS's own
-	statuses stay open: an approved requisition (TAT due fixed at the approval) may be Filled (a Job
+	statuses stay open: an approved requisition (_approved) may be Filled (a Job
 	Opening closing does it), put On Hold or Cancelled and go back to Open & Approved; a rejected one
 	may be Cancelled or put On Hold."""
 	if doc.flags.mrf_flow or not doc.has_value_changed("status"):
@@ -295,6 +299,7 @@ def approve(name: str) -> None:
 
 def _approve(doc) -> None:
 	doc.status = APPROVED
+	doc.custom_was_approved = 1
 	doc.custom_decided_by = frappe.session.user
 	doc.custom_reject_reason = None
 	if not doc.custom_tat_due:

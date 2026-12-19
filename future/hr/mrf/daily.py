@@ -19,8 +19,13 @@ def run(today=None) -> dict:
 	previous = frappe.session.user
 	frappe.set_user("Administrator")
 	try:
+		# "is set" too: frappe compares an empty date as 0001-01-01, so a requisition approved before the
+		# MRF flow (no TAT due) would read as overdue
 		for name in frappe.get_all(
-			DOCTYPE, {"status": APPROVED, "custom_tat_due": ("<", day)}, pluck="name", order_by="name"
+			DOCTYPE,
+			[["status", "=", APPROVED], ["custom_tat_due", "is", "set"], ["custom_tat_due", "<", day]],
+			pluck="name",
+			order_by="name",
 		):
 			_guarded(counts, name)
 	finally:

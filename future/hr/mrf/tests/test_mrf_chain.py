@@ -393,16 +393,12 @@ class TestMrfChain(MrfTestCase):
 			doc.set(field, value)
 			with self.assertRaisesRegex(frappe.ValidationError, "cannot be changed", msg=field):
 				doc.save(ignore_permissions=True)
-		# even when it is changed behind the flow's back, the raiser (owner) decides nothing
+		# even when it is changed behind the flow's back, the raiser (owner) does not approve it at
+		# Director Approval (fix round 2: at Verification "own" is requested_by only)
 		frappe.db.set_value(DOCTYPE, name, {"requested_by": self.emp, "custom_director": None})
 		self.assertFalse(permissions.can_approve(self._doc(name), both))
 		with self.assertRaises(frappe.PermissionError):
 			self.as_user(both, flow.approve, name)
-		frappe.db.set_value(DOCTYPE, name, "custom_stage", VERIFICATION)
-		self.assertFalse(permissions.can_verify(self._doc(name), both))
-		for fn in (flow.verify, flow.approve):
-			with self.assertRaises(frappe.PermissionError, msg=fn.__name__):
-				self.as_user(both, fn, name)
 		frappe.db.set_value(DOCTYPE, name, "requested_by", self.hod_emp)  # tearDown finds it
 
 	def test_share_follows_director(self):
@@ -454,3 +450,129 @@ class TestMrfChain(MrfTestCase):
 		other = self.raise_mrf(self.requester_user, department=self.other_dept)
 		self.as_user(self.hr_manager, flow.verify, other)
 		self.assertTrue(permissions.is_decider(self.mgmt_user))
+
+	# fix round 2
+
+	def _legacy(self, status):
+		"""A requisition HR approved under plain HRMS: no stage marks, no TAT due, not marked approved."""
+		name = self.raise_mrf()
+		frappe.db.set_value(
+			DOCTYPE,
+			name,
+			{
+				"status": status,
+				"custom_stage": None,
+				"custom_tat_due": None,
+				"custom_was_approved": 0,
+				"custom_decided_by": None,
+			},
+		)
+		return name
+
+	def test_legacy_approved_patched(self):
+		from future.hr.mrf import daily
+		from future.patches import mrf_mark_legacy_approved
+
+		approved = self._legacy("Open & Approved")
+		held = self._legacy("On Hold")
+		filled = self._legacy("Filled")
+		pending = self.raise_mrf()
+		mrf_mark_legacy_approved.execute()
+		for name in (approved, held, filled):
+			self.assertEqual(frappe.db.get_value(DOCTYPE, name, "custom_was_approved"), 1, name)
+			self.assertIsNone(frappe.db.get_value(DOCTYPE, name, "custom_tat_due"), name)
+		self.assertEqual(frappe.db.get_value(DOCTYPE, pending, "custom_was_approved"), 0)
+		# no TAT alert for the old rows (they have no TAT due)
+		daily.run()
+		self.assertEqual(
+			frappe.db.count(
+				"PWA Notification",
+				{
+					"reference_document_name": ("in", [approved, held, filled]),
+					"message": ("like", "MRF past TAT%"),
+				},
+			),
+			0,
+		)
+		# HRMS's own statuses work for them again
+		doc = self._doc(held)
+		doc.status = "Open & Approved"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(self._doc(held).status, "Open & Approved")
+		doc = self._doc(held)
+		doc.status = "Filled"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(self._doc(held).status, "Filled")
+		opening = self._opening(approved)
+		opening.status = "Closed"
+		opening.save(ignore_permissions=True)
+		self.assertEqual(self._doc(approved).status, "Filled")
+		frappe.delete_doc("Job Opening", opening.name, force=True, ignore_permissions=True)
+		# a requisition approved through the flow is marked too, and the mark is flow-only
+		self.set_settings(mrf_director_approval=0)
+		self.as_user(self.hr_manager, flow.verify, pending)
+		self.assertEqual(self._doc(pending).custom_was_approved, 1)
+		doc = self._doc(filled)
+		doc.custom_was_approved = 0
+		with self.assertRaisesRegex(frappe.ValidationError, "Use the MRF buttons"):
+			doc.save(ignore_permissions=True)
+
+	def test_hr_enters_for_hod_and_verifies(self):
+		"""HR makes the requisition in Desk for the HOD (owner HR, requested_by the HOD): HR verifies it."""
+		frappe.set_user(self.hr_manager)
+		try:
+			doc = frappe.get_doc(
+				{
+					"doctype": DOCTYPE,
+					"designation": MANAGER,
+					"department": self.child_dept,
+					"no_of_positions": 1,
+					"expected_compensation": 0,
+					"company": frappe.db.get_value("Employee", self.hod_emp, "company"),
+					"requested_by": self.hod_emp,
+					"description": "Desk",
+					"reason_for_requesting": "Entered by HR",
+					"custom_work_location": self.values()["custom_work_location"],
+					"custom_mrf_type": "New Position",
+				}
+			).insert(ignore_permissions=True)  # the owner is the session user, HR
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual((doc.owner, doc.custom_stage), (self.hr_manager, VERIFICATION))
+		self.assertTrue(permissions.can_verify(doc, self.hr_manager))
+		self.as_user(self.hr_manager, flow.verify, doc.name)
+		self.assertEqual(self._doc(doc.name).custom_stage, DIRECTOR)
+
+	def test_owner_never_approves_at_director(self):
+		"""M (HR Manager and Management) enters the requisition for the HOD in Desk and verifies it; with no
+		director, management approves, but never M."""
+		frappe.db.set_value("Department", self.parent_dept, "custom_director", None)
+		both = self._user("Both", ("HR Manager", "Management"))
+		frappe.set_user(both)
+		try:
+			doc = frappe.get_doc(
+				{
+					"doctype": DOCTYPE,
+					"designation": MANAGER,
+					"department": self.child_dept,
+					"no_of_positions": 1,
+					"expected_compensation": 0,
+					"company": frappe.db.get_value("Employee", self.hod_emp, "company"),
+					"requested_by": self.hod_emp,
+					"description": "Desk",
+					"reason_for_requesting": "Entered by M",
+					"custom_work_location": self.values()["custom_work_location"],
+					"custom_mrf_type": "New Position",
+				}
+			).insert(ignore_permissions=True)
+		finally:
+			frappe.set_user("Administrator")
+		self.as_user(both, flow.verify, doc.name)
+		doc = self._doc(doc.name)
+		self.assertEqual((doc.custom_stage, doc.custom_director), (DIRECTOR, None))
+		self.assertFalse(permissions.can_approve(doc, both))
+		self.assertTrue(permissions.can_approve(doc, self.mgmt_user))
+		for fn, args in ((flow.approve, ()), (flow.reject, ("No",)), (flow.ask_clarification, ("Q?",))):
+			with self.assertRaises(frappe.PermissionError, msg=fn.__name__):
+				self.as_user(both, fn, doc.name, *args)
+		self.assertNotIn(both, permissions.director_users(doc))

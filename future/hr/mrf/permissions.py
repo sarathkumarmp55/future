@@ -33,10 +33,13 @@ def requester_user(doc) -> str | None:
 
 
 def is_own(doc, user: str | None = None) -> bool:
-	"""`user` raised the requisition: its requester's user, or whoever created it (requested_by cannot be
-	changed through the flow, but a requisition is never decided by the person who made it either)."""
+	"""`user` raised the requisition: its requester's user; at Director Approval (the director, or the
+	management fallback) also whoever created it. At Verification the creator may verify (HR entering a
+	HOD's MRF in Desk): requested_by is fixed once raised and the Director still follows."""
 	user = user or frappe.session.user
-	return user in (requester_user(doc), doc.get("owner"))
+	if user == requester_user(doc):
+		return True
+	return stage(doc) == DIRECTOR and user == doc.get("owner")
 
 
 def stage(doc) -> str:

@@ -219,7 +219,9 @@ class MrfKind(Kind):
 		management = None
 		out = []
 		for row in rows:
-			if row.requested_by in own or row.owner == user:
+			if row.requested_by in own or (
+				row.owner == user and permissions.stage(row) == permissions.DIRECTOR
+			):
 				continue
 			if not writes_all and row.name not in shared:
 				continue
