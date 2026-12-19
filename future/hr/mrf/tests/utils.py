@@ -41,6 +41,7 @@ class MrfTestCase(PerformanceTestCase):
 			frappe.db.delete(
 				"Comment", {"reference_doctype": "Job Requisition", "reference_name": ("in", names)}
 			)
+			frappe.db.delete("DocShare", {"share_doctype": "Job Requisition", "share_name": ("in", names)})
 		for name in names:
 			frappe.delete_doc("Job Requisition", name, force=True, ignore_permissions=True)
 		super().tearDown()

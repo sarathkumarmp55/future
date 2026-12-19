@@ -1,13 +1,21 @@
-// MRF: the HR Manager decides here as in the app (future.hr.mrf.flow): Approve, Ask clarification (question
-// required) and Reject (reason required); a banner shows the TAT and positions filled. What may be done
-// comes from the server (__onload.mrf, set only while MRF is switched on).
+// MRF: whoever acts at the requisition's stage decides here as in the app (future.hr.mrf.flow): at
+// Verification the verifier role holder Verifies, at Director Approval the director Approves; both may Ask
+// clarification (question required) and Reject (reason required). Banners show the stage and who acts, and
+// the TAT and positions filled. What may be done comes from the server (__onload.mrf, set only while MRF is
+// switched on).
 frappe.ui.form.on("Job Requisition", {
 	refresh(frm) {
 		const mrf = (frm.doc.__onload || {}).mrf;
 		if (!mrf) return;
+		show_stage(frm, mrf);
 		show_tat(frm, mrf);
 		const group = __("MRF");
-		if (mrf.can_decide) {
+		if (mrf.can_verify) {
+			// with Director approval off, Verify approves
+			const label = mrf.verify_approves ? __("Approve") : __("Verify");
+			frm.add_custom_button(label, () => decide(frm, "verify"), group);
+		}
+		if (mrf.can_approve) {
 			frm.add_custom_button(__("Approve"), () => decide(frm, "approve"), group);
 		}
 		if (mrf.can_ask) {
@@ -26,6 +34,14 @@ frappe.ui.form.on("Job Requisition", {
 		}
 	},
 });
+
+function show_stage(frm, mrf) {
+	if (!mrf.stage) return;
+	const parts = [__("Stage: {0}", [__(mrf.stage)])];
+	if (mrf.waiting_for) parts.push(__("waiting for {0}", [mrf.waiting_for]));
+	if (mrf.verified_by) parts.push(__("verified by {0}", [mrf.verified_by]));
+	frm.dashboard.add_comment(parts.join(" · "), "blue", true);
+}
 
 function show_tat(frm, mrf) {
 	const doc = frm.doc;

@@ -22,6 +22,8 @@ ACTIONS = [
 class TestApprovalsMrf(MrfTestCase):
 	def setUp(self):
 		super().setUp()
+		# these tests decide in one step (HR approves); the Director chain: test_mrf_chain
+		self.set_settings(mrf_director_approval=0)
 		patcher = mock.patch("future.mobile.kinds.mrf.client_app", return_value="ess")
 		patcher.start()
 		self.addCleanup(patcher.stop)

@@ -115,6 +115,7 @@ doc_events = {
     "Job Requisition": {
         "validate": "future.hr.mrf.flow.on_validate",
         "onload": "future.hr.mrf.flow.set_onload",
+        "on_update": "future.hr.mrf.flow.on_update",
     },
     "Version": {"before_insert": "future.hr.resignation.permissions.strip_private_changes"},
     "Program Enrollment": {

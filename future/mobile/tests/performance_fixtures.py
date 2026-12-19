@@ -181,6 +181,7 @@ def _build() -> dict:
 		"performance_enabled": 1,
 		"goals_enabled": 1,
 		"mrf_enabled": 1,
+		"mrf_director_approval": 0,  # the HR Manager's approve gives an approved MRF, as before
 		"appraisal_show_appraiser_before_completed": 0,
 		"appraisal_quantitative_weight": 50,
 	}.items():

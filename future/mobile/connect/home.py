@@ -17,6 +17,7 @@ from future.mobile.api.v1.bootstrap import _employee
 from future.hr.consultant import policy
 from future.hr.goals import policy as goals_policy
 from future.hr.mrf import permissions as mrf_permissions
+from future.hr.mrf import policy as mrf_policy
 from future.hr.performance import policy as hr_policy
 from future.mobile.connect import codes, community, holidays, social
 from future.mobile.connect.context import connect_api, current_employee, get_settings
@@ -98,6 +99,7 @@ def services(user: str) -> dict:
 			hr_policy.is_management(user)
 			or bool(requester and requester in frappe.get_roles(user))
 			or bool(departments)
+			or bool(mrf_policy.verifier_departments(user))
 		)
 		flags["mrf_approve"] = mrf_permissions.is_decider(user)
 	return flags

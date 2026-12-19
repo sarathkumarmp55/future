@@ -11,6 +11,11 @@ DOCTYPE = "Job Requisition"
 
 
 class TestMrf(MrfTestCase):
+	def setUp(self):
+		super().setUp()
+		# these tests decide in one step (HR approves); the Director chain: test_mrf_chain
+		self.set_settings(mrf_director_approval=0)
+
 	def _doc(self, name):
 		return frappe.get_doc(DOCTYPE, name)
 

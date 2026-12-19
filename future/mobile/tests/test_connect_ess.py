@@ -32,6 +32,11 @@ def app_header(value):
 
 
 class TestEssApp(MrfTestCase):
+	def setUp(self):
+		super().setUp()
+		# HR approves in one step here; the Director chain: future.hr.mrf.tests.test_mrf_chain
+		self.set_settings(mrf_director_approval=0)
+
 	def test_client_app_header(self):
 		self.assertEqual(client_app(), "connect")  # no request at all (jobs, console)
 		for value, expected in (

@@ -1,8 +1,9 @@
 """MRF (manpower requisition) in the app for the people who may raise one: the form's options, a
 designation's JD and TAT, raising an MRF, the caller's own MRFs and answering HR's clarification.
 
-HR Managers decide MRFs in Approvals (future.mobile.kinds.mrf). A requisition's dict here is the
-approvals kind's detail (same keys, `clarifications` included) plus `can_answer`. Writes go through
+The verifier and the director decide MRFs in Approvals (future.mobile.kinds.mrf). A requisition's dict
+here is the approvals kind's detail (same keys: `clarifications`, `stage`, `verified_by_name`,
+`director_name`, `can_verify`, `can_approve` included) plus `can_answer`. Writes go through
 future.hr.mrf.flow, which checks the caller. 403 "Not enabled" while MRF is off."""
 
 import frappe
@@ -130,7 +131,9 @@ def mine() -> list[dict]:
 
 @connect_api(methods=["GET"])
 def get(name: str) -> dict:
-	"""One MRF: the requester's own, or any for HR, System Managers and management."""
+	"""One MRF: the requester's own, its director's, or any for HR, System Managers and management;
+	`stage`, `can_verify` and `can_approve` say what the caller may do now (the approve screen labels its
+	primary action Verify or Approve from them)."""
 	require_enabled(FEATURE)
 	if not frappe.db.exists(flow.DOCTYPE, name):
 		frappe.throw(_("Manpower requisition {0} not found.").format(name), frappe.DoesNotExistError)
@@ -158,7 +161,8 @@ def _departments(user: str) -> list[dict]:
 	if policy.can_raise(user, ROOT_DEPARTMENT):  # management / the requester role: any department
 		filters = {"name": ("!=", ROOT_DEPARTMENT), "disabled": 0}
 	else:
-		names = scope.hod_departments(user)
+		# an HOD's departments; a verifier role holder's HR department
+		names = sorted(set(scope.hod_departments(user)) | set(policy.verifier_departments(user)))
 		if not names:
 			return []
 		filters = {"name": ("in", names)}

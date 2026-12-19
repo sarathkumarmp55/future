@@ -1,11 +1,14 @@
-"""A manpower requisition (MRF, HRMS Job Requisition) as a request kind, for HR Managers only.
+"""A manpower requisition (MRF, HRMS Job Requisition) as a request kind, for whoever acts at its stage.
 
-HR Managers approve, reject (reason) or ask the requester a clarification (question) from the app's
+At Verification the verifier role holders (Future HR Settings, "HR Manager" until set), at Director
+Approval the requisition's director (future.hr.mrf.permissions) approve ("approve" is the stage's action:
+Verify, then Approve), reject (reason) or ask the requester a clarification (question) from the app's
 Approvals (future.hr.mrf.flow does each). Like Resignation, the kind has an approvals queue and nothing
 else: it is not the employee's request in the app (`in_my_requests` False; the requester has
 connect.mrf), and nothing is withdrawn here. The kind only shows while MRF is switched on in Future HR
-Settings, and only in Future ESS (`X-Future-App: ess`). The queue is the Pending requisitions; one
-waiting for the requester's answer is not in it.
+Settings, and only in Future ESS (`X-Future-App: ess`). The queue is the Pending requisitions at the
+user's stage (a director's: those stored for them, or with none stored, for a management holder), never
+the user's own; one waiting for the requester's answer is not in it.
 
 `detail` carries everything ESSP §5.4's approved-MRF dashboard lists (department, designation, MRF type,
 work location, JD, vacancies, TAT, requester, status) plus the clarifications and the TAT tracking."""
@@ -17,7 +20,7 @@ from frappe import _
 from frappe.utils import cint
 
 from future.hr.mrf import flow, permissions
-from future.hr.performance.policy import SETTINGS
+from future.hr.performance.policy import SETTINGS, is_management
 from future.mobile.connect.context import client_app
 from future.mobile.kinds.base import (
 	DECIDE_OWN_REQUEST,
@@ -38,6 +41,8 @@ QUEUE_FIELDS = (
 	"custom_mrf_type",
 	"status",
 	"creation",
+	"custom_stage",
+	"custom_director",
 )
 # MRF status -> the app's common status (D7)
 STATUSES = {
@@ -76,6 +81,8 @@ class MrfKind(Kind):
 		"custom_tat_due",
 		"custom_decided_by",
 		"custom_reject_reason",
+		"custom_verified_by",
+		"custom_verified_on",
 		"owner",
 	)
 	summary_fields = QUEUE_FIELDS
@@ -119,7 +126,7 @@ class MrfKind(Kind):
 		clarifications = frappe.get_all(
 			"MRF Clarification",
 			filters={"parent": doc.name, "parenttype": self.doctype, "parentfield": "custom_clarification"},
-			fields=["question", "asked_by", "asked_on", "answer", "answered_on"],
+			fields=["question", "asked_by", "asked_on", "answer", "answered_on", "stage"],
 			order_by="idx asc",
 		)
 		replacement = doc.custom_replacement_for
@@ -152,6 +159,12 @@ class MrfKind(Kind):
 			"remarks": doc.custom_remarks or None,
 			"decided_by": author(doc.custom_decided_by) if doc.custom_decided_by else None,
 			"reject_reason": doc.custom_reject_reason or None,
+			"stage": permissions.stage(doc),
+			"verified_by_name": author(doc.custom_verified_by) if doc.custom_verified_by else None,
+			"verified_on": str(doc.custom_verified_on) if doc.custom_verified_on else None,
+			"director_name": author(doc.custom_director) if doc.custom_director else None,
+			"can_verify": permissions.can_verify(doc),
+			"can_approve": permissions.can_approve(doc),
 			"clarifications": [
 				{
 					"question": c.question,
@@ -159,39 +172,68 @@ class MrfKind(Kind):
 					"asked_on": str(c.asked_on) if c.asked_on else None,
 					"answer": c.answer or None,
 					"answered_on": str(c.answered_on) if c.answered_on else None,
+					"stage": c.stage or None,
 				}
 				for c in clarifications
 			],
 		}
 
-	# --- deciding (HR Managers, never on their own requisition: future.hr.mrf.permissions)
+	# --- deciding (whoever acts at the stage, never on their own requisition: future.hr.mrf.permissions)
 
 	def is_open(self, doc) -> bool:
 		return doc.status == flow.PENDING
 
 	def can_decide(self, user: str, doc, cache: dict | None = None) -> bool:
-		"""Opens the request in Approvals: an HR Manager while MRF is on (their own included, to see
-		it; self_decision_blocked keeps them from deciding it)."""
-		return permissions.is_decider(user) and self._enabled()
+		"""Opens the request in Approvals while MRF is on: a verifier role holder (any requisition, their
+		own included, to see it), or its director while it waits at Director Approval. What they may do
+		on it is action_details' (the stage's actor only)."""
+		if not self._enabled():
+			return False
+		if permissions.is_verifier(user):
+			return True
+		return permissions.stage(doc) == permissions.DIRECTOR and permissions.is_director(doc, user)
 
 	def has_queue(self, user: str) -> bool:
 		"""Only Future ESS shows an MRF Approvals tab (design §14): Future Connect, which sends
 		`X-Future-App: connect` or (1.0.3) nothing, gets no queue, count or tab. get and act go by
 		can_decide, so a requisition still opens and is decided from ESS."""
-		return client_app() == "ess" and permissions.is_decider(user) and self._enabled()
+		return client_app() == "ess" and self._enabled() and permissions.is_decider(user)
 
 	def queue(self, user: str) -> list:
+		"""The Pending requisitions at the user's stage, not their own."""
 		if not self.has_queue(user):
 			return []
-		return frappe.get_all(
+		rows = frappe.get_all(
 			self.doctype,
 			filters={"status": flow.PENDING},
 			fields=list(QUEUE_FIELDS),
 			order_by="creation desc, name desc",
 		)
+		own = set(frappe.get_all("Employee", filters={"user_id": user}, pluck="name"))
+		verifier = permissions.is_verifier(user)
+		management = None
+		out = []
+		for row in rows:
+			if row.requested_by in own:
+				continue
+			if permissions.stage(row) == permissions.VERIFICATION:
+				if verifier:
+					out.append(row)
+			elif row.custom_director:
+				if row.custom_director == user:
+					out.append(row)
+			else:
+				if management is None:
+					management = is_management(user)
+				if management:
+					out.append(row)
+		return out
 
-	def count(self, user: str) -> int:
-		return frappe.db.count(self.doctype, {"status": flow.PENDING}) if self.has_queue(user) else 0
+	def action_details(self, doc) -> list[dict]:
+		"""Only whoever acts at the requisition's stage gets the decisions."""
+		if not permissions.is_stage_actor(doc):
+			return []
+		return super().action_details(doc)
 
 	def queue_row(self, row) -> dict:
 		return self._row(row)

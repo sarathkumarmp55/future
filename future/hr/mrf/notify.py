@@ -1,16 +1,23 @@
-"""Notifications of the MRF flow (existing PWA inbox and push). HR here is the HR Managers, who decide;
-the past-TAT alert goes to all of HR (the recruitment team works the approved MRFs)."""
+"""Notifications of the MRF flow (existing PWA inbox and push). A new or answered MRF goes to whoever acts
+at its stage (the verifier role holders, or the director: future.hr.mrf.permissions.actors); a verified
+one to the director; decisions and questions to the requester. The past-TAT alert goes to all of HR (the
+recruitment team works the approved MRFs)."""
 
 import frappe
 
-from future.hr.mrf.permissions import requester_user
+from future.hr.mrf.permissions import actors, director_users, requester_user
 from future.hr.resignation import notify as base
 
 PAST_TAT = "MRF past TAT: {0}"
 
 
 def submitted(doc) -> None:
-	base.notify(base.hr_users(managers_only=True), f"New MRF: {doc.designation} ({doc.no_of_positions})", doc)
+	base.notify(actors(doc), f"New MRF: {doc.designation} ({doc.no_of_positions})", doc)
+
+
+def verified(doc) -> None:
+	"""Verified and waiting for the Director."""
+	base.notify(director_users(doc), f"MRF to approve: {doc.designation} ({doc.no_of_positions})", doc)
 
 
 def clarification_asked(doc) -> None:
@@ -18,7 +25,7 @@ def clarification_asked(doc) -> None:
 
 
 def answered(doc) -> None:
-	base.notify(base.hr_users(managers_only=True), "MRF clarification answered", doc)
+	base.notify(actors(doc), "MRF clarification answered", doc)
 
 
 def approved(doc) -> None:

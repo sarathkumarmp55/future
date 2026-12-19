@@ -1,16 +1,29 @@
-"""Who decides an MRF and who sees it.
+"""Who acts on an MRF and who sees it.
 
-HR Managers decide (approve, ask for a clarification, reject), never on a requisition they raised
-themselves. The requester answers clarifications and sees their own requisitions; HR (HR Manager, HR
-User), System Managers and management see all. Desk access stays HRMS's role rules (HR User reads, HR
-Manager writes); the app's reads and the flow's writes check these rules and save with ignore_permissions."""
+A Pending requisition is at a stage (Job Requisition.custom_stage; blank, as on one Pending before the
+stages existed, means Verification):
+- Verification: a holder of the verifier role (Future HR Settings `mrf_verifier_role`, "HR Manager"
+  until set) verifies (or, with Director approval off, approves), asks a clarification or rejects.
+- Director Approval: the director stored on the requisition when it entered the stage
+  (custom_director, policy.director_for); when none was found, any holder of the management role.
+Nobody acts on a requisition they raised. The requester answers clarifications and sees their own
+requisitions; HR (HR Manager, HR User), System Managers and management see all, a director the ones
+stored for them. A System Manager is not an approver by role. Desk access stays HRMS's role rules, plus
+a share of the requisition with its director while it waits for them (future.hr.mrf.flow.on_update);
+the app's reads and the flow's writes check these rules and save with ignore_permissions."""
 
 import frappe
 from frappe import _
 
+from future.hr.mrf import policy
 from future.hr.performance import policy as base
 
-DECIDER_ROLE = "HR Manager"
+DECIDER_ROLE = "HR Manager"  # the verifier role until Future HR Settings names another
+VERIFICATION = "Verification"
+DIRECTOR = "Director Approval"
+STAGES = (VERIFICATION, DIRECTOR)
+PENDING = "Pending"
+EXCLUDED = ("Administrator", "Guest")
 
 
 def requester_user(doc) -> str | None:
@@ -19,26 +32,116 @@ def requester_user(doc) -> str | None:
 	return (employee and frappe.db.get_value("Employee", employee, "user_id")) or None
 
 
-def is_decider(user: str | None = None) -> bool:
-	return DECIDER_ROLE in frappe.get_roles(user or frappe.session.user)
+def stage(doc) -> str:
+	"""The requisition's stage; blank is Verification (it can never skip to the Director)."""
+	value = doc.get("custom_stage")
+	return value if value in STAGES else VERIFICATION
+
+
+def is_verifier(user: str | None = None) -> bool:
+	return policy.verifier_role() in frappe.get_roles(user or frappe.session.user)
+
+
+def role_users(role: str | None) -> list[str]:
+	"""Enabled users holding the role, minus Administrator and Guest."""
+	if not role:
+		return []
+	users = frappe.get_all(
+		"Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent", distinct=True
+	)
+	users = [u for u in users if u not in EXCLUDED]
+	if not users:
+		return []
+	return frappe.get_all(
+		"User", filters={"name": ("in", users), "enabled": 1}, pluck="name", order_by="name"
+	)
+
+
+def is_director(doc, user: str | None = None) -> bool:
+	"""The requisition's stored director; with none stored, any management-role holder."""
+	user = user or frappe.session.user
+	if doc.get("custom_director"):
+		return user == doc.get("custom_director")
+	return base.is_management(user)
+
+
+def director_users(doc) -> list[str]:
+	"""Who approves at Director Approval, the requester left out."""
+	requester = requester_user(doc)
+	if doc.get("custom_director"):
+		users = [doc.get("custom_director")]
+	else:
+		users = role_users(base.settings().performance_management_role)
+	return [u for u in users if u != requester and u not in EXCLUDED]
+
+
+def actors(doc) -> list[str]:
+	"""Who acts at the requisition's stage (for notifications), the requester left out."""
+	if stage(doc) == DIRECTOR:
+		return director_users(doc)
+	requester = requester_user(doc)
+	return [u for u in role_users(policy.verifier_role()) if u != requester]
+
+
+def is_stage_actor(doc, user: str | None = None) -> bool:
+	"""`user` acts at the requisition's current stage (whatever its status), and did not raise it."""
+	user = user or frappe.session.user
+	if not user or requester_user(doc) == user:
+		return False
+	if stage(doc) == DIRECTOR:
+		return is_director(doc, user)
+	return is_verifier(user)
+
+
+def can_verify(doc, user: str | None = None) -> bool:
+	return doc.get("status") == PENDING and stage(doc) == VERIFICATION and is_stage_actor(doc, user)
+
+
+def can_approve(doc, user: str | None = None) -> bool:
+	return doc.get("status") == PENDING and stage(doc) == DIRECTOR and is_stage_actor(doc, user)
 
 
 def can_decide(doc, user: str | None = None) -> bool:
-	"""An HR Manager who is not the requester."""
-	user = user or frappe.session.user
-	return is_decider(user) and requester_user(doc) != user
+	"""The current stage's action (Verify or Approve) is the user's."""
+	return can_verify(doc, user) or can_approve(doc, user)
 
 
-def require_decider(doc) -> None:
+def require_actor(doc) -> None:
+	"""PermissionError unless the session user acts at the requisition's stage."""
 	user = frappe.session.user
-	if not is_decider(user):
-		frappe.throw(_("Only an HR Manager can decide a manpower requisition."), frappe.PermissionError)
 	if requester_user(doc) == user:
 		frappe.throw(_("You cannot decide your own request."), frappe.PermissionError)
+	if is_stage_actor(doc, user):
+		return
+	if stage(doc) == DIRECTOR:
+		frappe.throw(_("This requisition is waiting for the Director's approval."), frappe.PermissionError)
+	frappe.throw(
+		_("Only a {0} can verify a manpower requisition.").format(_(policy.verifier_role())),
+		frappe.PermissionError,
+	)
+
+
+def is_decider(user: str | None = None) -> bool:
+	"""The user may have MRFs to act on: a verifier role holder, a department's director, or the
+	director (stored, or any management holder when none is) of a requisition waiting at Director
+	Approval."""
+	user = user or frappe.session.user
+	if is_verifier(user):
+		return True
+	if frappe.get_meta("Department").has_field("custom_director") and frappe.db.exists(
+		"Department", {"custom_director": user}
+	):
+		return True
+	waiting = {"status": PENDING, "custom_stage": DIRECTOR}
+	if frappe.db.exists("Job Requisition", {**waiting, "custom_director": user}):
+		return True
+	return base.is_management(user) and bool(
+		frappe.db.exists("Job Requisition", {**waiting, "custom_director": ("is", "not set")})
+	)
 
 
 def can_view(doc, user: str | None = None) -> bool:
 	user = user or frappe.session.user
 	if base.is_hr(user) or base.is_management(user) or "System Manager" in frappe.get_roles(user):
 		return True
-	return requester_user(doc) == user
+	return user in (requester_user(doc), doc.get("custom_director"))
