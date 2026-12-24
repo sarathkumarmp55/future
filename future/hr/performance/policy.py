@@ -14,6 +14,7 @@ OWNED = (
 	"mrf_enabled",
 	"jobs_enabled",
 	"referrals_enabled",
+	"website_jobs_enabled",
 	"performance_management_role",
 	"mrf_requester_role",
 	"appraisal_quantitative_weight",
