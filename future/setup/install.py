@@ -79,7 +79,15 @@ def after_migrate():
 	execute()
 	education_home.ensure()
 	ensure_status_options()
-	ensure_single_defaults("Lead Settings", ("bulk_assign_background_after",))
+	ensure_single_defaults(
+		"Lead Settings",
+		(
+			"bulk_assign_background_after",
+			"discount_approver_roles",
+			"converted_lead_roles",
+			"converted_lead_statuses",
+		),
+	)
 	ensure_single_defaults("Future Connect Settings", CONNECT_SETTINGS_FIELDS)
 	# Travel policy: the switch (off) and its numbers; the tables only through Apply Travel Defaults.
 	from future.hr.travel.policy import SETTINGS as TRAVEL_SETTINGS

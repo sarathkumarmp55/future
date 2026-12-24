@@ -168,6 +168,8 @@ doc_events = {
     },
     "User": {
         "on_trash": "future.mobile.push.devices.delete_user_devices",
+        # Modules follow the role profile (Role Profile > Modules).
+        "validate": "future.setup.crm_access.apply_role_profile_modules",
     },
     # The mobile OAuth Client skips its consent page only while social login is on.
     "Social Login Key": {
@@ -469,11 +471,13 @@ _MOBILE_SETUP = [
     # Travel policy: Expense Claim Type travel item, Department director, Employee travel flags.
     "future.hr.travel.fields.ensure_travel_fields",
 ]
-after_install = ["future.setup.install.after_install", *_MOBILE_SETUP]
+after_install = ["future.setup.install.after_install", *_MOBILE_SETUP, "future.setup.crm_access.ensure_setup"]
 after_migrate = [
     "future.setup.workspace.hide_unused_workspaces",
     "future.setup.install.after_migrate",
     *_MOBILE_SETUP,
+    # Sales team access: Role Profile > Modules field, CRM roles, their profiles and permissions.
+    "future.setup.crm_access.ensure_setup",
 ]
 
 # Uninstallation

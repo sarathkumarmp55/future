@@ -5,7 +5,7 @@ frappe.ui.form.on("Discount Approval Log", {
 	refresh(frm) {
 		const colors = { Pending: "orange", Approved: "green", Rejected: "red" };
 		if (!frm.is_new()) frm.page.set_indicator(__(frm.doc.discount_status || "Pending"), colors[frm.doc.discount_status] || "gray");
-		const approver = frappe.user.has_role(["System Manager", "Sales Manager", "Accounts Manager"]);
+		const approver = !!(frm.doc.__onload && frm.doc.__onload.can_approve);
 		if (frm.doc.docstatus === 0 && frm.doc.discount_status === "Pending" && !frm.is_new() && approver) {
 			frm.add_custom_button(__("Approve"), () =>
 				frappe.confirm(__("Approve a discount of {0}?", [format_currency(frm.doc.amount)]), () =>

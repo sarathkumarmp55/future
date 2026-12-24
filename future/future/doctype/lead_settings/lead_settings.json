@@ -23,7 +23,12 @@
   "new_lead_email",
   "email_alerts",
   "column_break_email",
-  "followup_email"
+  "followup_email",
+  "section_sales_access",
+  "discount_approver_roles",
+  "column_break_sales_access",
+  "converted_lead_roles",
+  "converted_lead_statuses"
  ],
  "fields": [
   {
@@ -139,9 +144,39 @@
    "fieldtype": "Check",
    "label": "Morning Email of Due and Overdue Follow-ups",
    "description": "Each salesperson, every day at 7:30."
+  },
+  {
+   "fieldname": "section_sales_access",
+   "fieldtype": "Section Break",
+   "label": "Sales team access"
+  },
+  {
+   "fieldname": "discount_approver_roles",
+   "fieldtype": "Small Text",
+   "label": "Roles that approve discounts",
+   "default": "System Manager\nSales Manager\nAccounts Manager\nCRM Team Leader\nCRM Sales Manager\nCRM Accounts\nCRM Admission",
+   "description": "One role per line. People with one of these roles see Approve / Reject on a pending Discount Approval Log."
+  },
+  {
+   "fieldname": "column_break_sales_access",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "converted_lead_roles",
+   "fieldtype": "Small Text",
+   "label": "Roles that see converted leads",
+   "default": "CRM Admission",
+   "description": "One role per line. Besides their own and their team's leads, people with these roles can open (read only) every lead in a status below, e.g. the Admission team after the sale is done."
+  },
+  {
+   "fieldname": "converted_lead_statuses",
+   "fieldtype": "Small Text",
+   "label": "Converted lead statuses",
+   "default": "Converted Student",
+   "description": "One status per line."
   }
  ],
- "modified": "2026-12-12 20:53:53.004616",
+ "modified": "2026-12-24 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "future",
  "name": "Lead Settings",

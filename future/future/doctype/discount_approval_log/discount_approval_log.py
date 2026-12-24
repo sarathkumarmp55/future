@@ -3,6 +3,7 @@
 
 # pyrefly: ignore [missing-import]
 import frappe
+from frappe import _
 # pyrefly: ignore [missing-import]
 from frappe.utils import flt
 # pyrefly: ignore [missing-import]
@@ -10,6 +11,9 @@ from frappe.model.document import Document
 
 
 class DiscountApprovalLog(Document):
+	def onload(self):
+		self.set_onload("can_approve", is_approver())
+
 	def on_submit(self):
 		if self.discount_status == "Rejected":
 			self.reopen_source()
@@ -162,8 +166,18 @@ class DiscountApprovalLog(Document):
 APPROVER_ROLES = {"System Manager", "Sales Manager", "Accounts Manager"}
 
 
+def approver_roles():
+	"""Lead Settings > Roles that approve discounts (one per line); the managers when empty."""
+	text = frappe.db.get_single_value("Lead Settings", "discount_approver_roles") or ""
+	return {r.strip() for r in text.splitlines() if r.strip()} or APPROVER_ROLES
+
+
+def is_approver(user=None):
+	return bool(approver_roles() & set(frappe.get_roles(user)))
+
+
 def _decide(name, status, reason=None):
-	if not APPROVER_ROLES & set(frappe.get_roles()):
+	if not is_approver():
 		frappe.throw(_("Only managers can approve or reject discounts."), frappe.PermissionError)
 	doc = frappe.get_doc("Discount Approval Log", name)
 	if doc.docstatus != 0 or doc.discount_status != "Pending":

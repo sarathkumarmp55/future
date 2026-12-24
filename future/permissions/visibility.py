@@ -9,6 +9,8 @@ working it and to their line managers:
 - Team Lead (Team Heirarchy) .......................... own + their active team users
 - Everyone else (Lead User) ........................... only records assigned to them
 - Lead uploader role (Lead Settings) .................. also, read-only, the leads they uploaded
+- Converted-lead roles (Lead Settings) ................ also, read-only, every lead in a converted
+  status (e.g. the Admission team once the sale is done)
 
 "Own" means assigned to the user (`_assign`), or set as the record's
 Team Lead / Lead Manager, or created by them while nobody is assigned. A creator
@@ -56,6 +58,19 @@ def full_access_roles():
 def is_uploader(user=None):
 	role = _lead_setting("uploader_role") or UPLOADER_ROLE
 	return role in frappe.get_roles(user or frappe.session.user)
+
+
+def _lines(field):
+	return [r.strip() for r in (_lead_setting(field) or "").splitlines() if r.strip()]
+
+
+def converted_statuses(user=None):
+	"""Lead statuses `user` may read on every lead (Lead Settings > Roles that see converted leads),
+	or an empty list."""
+	roles = set(_lines("converted_lead_roles"))
+	if not roles or not roles & set(frappe.get_roles(user or frappe.session.user)):
+		return []
+	return _lines("converted_lead_statuses")
 
 
 def is_unrestricted(user=None):
@@ -160,6 +175,11 @@ def lead_query_conditions(user=None):
 	if condition and is_uploader(user):
 		# uploaders keep their own uploads in lists and reports; editing still follows the hierarchy
 		condition = f"({condition} or `tabLead`.`owner` = {frappe.db.escape(user)})"
+	statuses = condition and converted_statuses(user)
+	if statuses:
+		# e.g. the Admission team: every lead whose sale is done, read only (lead_has_permission)
+		in_list = ", ".join(frappe.db.escape(s) for s in statuses)
+		condition = f"({condition} or `tabLead`.`status` in ({in_list}))"
 	return condition or ""
 
 
@@ -168,7 +188,11 @@ def lead_has_permission(doc, ptype=None, user=None, debug=False):
 	user = user or frappe.session.user
 	if can_see(doc, get_visible_users(user), LEAD_PEOPLE_FIELDS, LEAD_OWNER_FIELD):
 		return True
-	return bool((ptype or "read") in READ_ONLY and doc.get("owner") == user and is_uploader(user))
+	if (ptype or "read") not in READ_ONLY:
+		return False
+	if doc.get("owner") == user and is_uploader(user):
+		return True
+	return bool(doc.get("status") and doc.get("status") in converted_statuses(user))
 
 
 def opportunity_query_conditions(user=None):
@@ -262,11 +286,17 @@ def handover_has_permission(doc, ptype=None, user=None, debug=False):
 # makers and the makers' heads see them; Sales / System Managers see all.
 
 
+def _sees_all_money_documents(user=None):
+	"""Accounts, and the converted-lead roles (Admission's final discount approval)."""
+	roles = set(frappe.get_roles(user or frappe.session.user))
+	return bool({"Accounts Manager", "Accounts User", *_lines("converted_lead_roles")} & roles)
+
+
 def owner_query_conditions(doctype, user=None):
 	users = get_visible_users(user)
 	if users is None:
 		return ""
-	if {"Accounts Manager", "Accounts User"} & set(frappe.get_roles(user or frappe.session.user)):
+	if _sees_all_money_documents(user):
 		return ""
 	in_list = ", ".join(frappe.db.escape(u) for u in sorted(users))
 	return f"`tab{doctype}`.owner in ({in_list})"
@@ -276,7 +306,7 @@ def owner_has_permission(doc, ptype=None, user=None, debug=False):
 	users = get_visible_users(user)
 	if users is None or doc.is_new():
 		return True
-	if {"Accounts Manager", "Accounts User"} & set(frappe.get_roles(user or frappe.session.user)):
+	if _sees_all_money_documents(user):
 		return True
 	return doc.owner in users
 
