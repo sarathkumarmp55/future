@@ -189,3 +189,36 @@ class TestCrmPermissions(IntegrationTestCase):
 		_reset_caches()
 		self.assertEqual(visibility.discount_log_query_conditions(ADMISSION), "")
 		self.assertTrue(visibility.discount_log_query_conditions(LEAD_USER))
+
+	def _opportunity(self, status=None):
+		lead = _lead("Converted Student")
+		opp = frappe.get_doc(
+			{
+				"doctype": "Opportunity",
+				"opportunity_from": "Lead",
+				"party_name": lead.name,
+				"email_id": f"{lead.name.lower()}@future.test",
+				"gender": "Female",
+			}
+		).insert(ignore_permissions=True)
+		if status:
+			frappe.db.set_value("Opportunity", opp.name, "status", status, update_modified=False)
+		return frappe.get_doc("Opportunity", opp.name)
+
+	def test_admission_reads_converted_opportunities_only(self):
+		converted = self._opportunity("Converted Student")
+		open_opp = self._opportunity()
+		frappe.set_user(ADMISSION)
+		_reset_caches()
+		self.assertTrue(visibility.opportunity_has_permission(converted, "read", ADMISSION))
+		self.assertFalse(visibility.opportunity_has_permission(converted, "write", ADMISSION))
+		self.assertFalse(visibility.opportunity_has_permission(open_opp, "read", ADMISSION))
+		names = frappe.get_list(
+			"Opportunity", filters={"name": ["in", [converted.name, open_opp.name]]}, pluck="name"
+		)
+		self.assertEqual(names, [converted.name])
+
+	def test_lead_user_does_not_see_converted_opportunities(self):
+		converted = self._opportunity("Converted Student")
+		_reset_caches()
+		self.assertFalse(visibility.opportunity_has_permission(converted, "read", LEAD_USER))

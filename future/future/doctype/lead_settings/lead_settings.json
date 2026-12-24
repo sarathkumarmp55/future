@@ -166,7 +166,7 @@
    "fieldtype": "Small Text",
    "label": "Roles that see converted leads",
    "default": "CRM Admission",
-   "description": "One role per line. Besides their own and their team's leads, people with these roles can open (read only) every lead in a status below, e.g. the Admission team after the sale is done."
+   "description": "One role per line. Besides their own and their team's leads, people with these roles can open (read only) every lead and opportunity in a status below, e.g. the Admission team after the sale is done."
   },
   {
    "fieldname": "converted_lead_statuses",

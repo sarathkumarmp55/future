@@ -9,8 +9,8 @@ working it and to their line managers:
 - Team Lead (Team Heirarchy) .......................... own + their active team users
 - Everyone else (Lead User) ........................... only records assigned to them
 - Lead uploader role (Lead Settings) .................. also, read-only, the leads they uploaded
-- Converted-lead roles (Lead Settings) ................ also, read-only, every lead in a converted
-  status (e.g. the Admission team once the sale is done)
+- Converted-lead roles (Lead Settings) ................ also, read-only, every lead and opportunity
+  in a converted status (e.g. the Admission team once the sale is done)
 
 "Own" means assigned to the user (`_assign`), or set as the record's
 Team Lead / Lead Manager, or created by them while nobody is assigned. A creator
@@ -175,11 +175,9 @@ def lead_query_conditions(user=None):
 	if condition and is_uploader(user):
 		# uploaders keep their own uploads in lists and reports; editing still follows the hierarchy
 		condition = f"({condition} or `tabLead`.`owner` = {frappe.db.escape(user)})"
-	statuses = condition and converted_statuses(user)
-	if statuses:
+	if condition:
 		# e.g. the Admission team: every lead whose sale is done, read only (lead_has_permission)
-		in_list = ", ".join(frappe.db.escape(s) for s in statuses)
-		condition = f"({condition} or `tabLead`.`status` in ({in_list}))"
+		condition = _with_converted(condition, "`tabLead`", user)
 	return condition or ""
 
 
@@ -188,22 +186,39 @@ def lead_has_permission(doc, ptype=None, user=None, debug=False):
 	user = user or frappe.session.user
 	if can_see(doc, get_visible_users(user), LEAD_PEOPLE_FIELDS, LEAD_OWNER_FIELD):
 		return True
-	if (ptype or "read") not in READ_ONLY:
-		return False
-	if doc.get("owner") == user and is_uploader(user):
+	if (ptype or "read") in READ_ONLY and doc.get("owner") == user and is_uploader(user):
 		return True
-	return bool(doc.get("status") and doc.get("status") in converted_statuses(user))
+	return _converted_read(doc, ptype, user)
+
+
+def _with_converted(condition, table, user):
+	"""`condition` widened to every record of `table` in a converted status, for the converted-lead
+	roles (e.g. the Admission team); lead/opportunity_has_permission keep that read only."""
+	statuses = converted_statuses(user)
+	if not statuses:
+		return condition
+	in_list = ", ".join(frappe.db.escape(s) for s in statuses)
+	return f"({condition} or {table}.`status` in ({in_list}))"
+
+
+def _converted_read(doc, ptype, user):
+	return bool(
+		(ptype or "read") in READ_ONLY and doc.get("status") and doc.get("status") in converted_statuses(user)
+	)
 
 
 def opportunity_query_conditions(user=None):
 	users = get_visible_users(user)
 	if users is None:
 		return ""
-	return record_condition("`tabOpportunity`", users, OPPORTUNITY_PEOPLE_FIELDS)
+	condition = record_condition("`tabOpportunity`", users, OPPORTUNITY_PEOPLE_FIELDS)
+	return _with_converted(condition, "`tabOpportunity`", user)
 
 
 def opportunity_has_permission(doc, ptype=None, user=None, debug=False):
-	return can_see(doc, get_visible_users(user), OPPORTUNITY_PEOPLE_FIELDS)
+	if can_see(doc, get_visible_users(user), OPPORTUNITY_PEOPLE_FIELDS):
+		return True
+	return _converted_read(doc, ptype, user)
 
 
 # ----------------------------------------------------------------------------- contacts & addresses
