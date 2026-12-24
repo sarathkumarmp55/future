@@ -11,6 +11,7 @@ on the website" is off.
 """
 
 import builtins
+from urllib.parse import urlencode
 
 import frappe
 from frappe import _
@@ -33,6 +34,7 @@ FIELDS = (
 	"posted_on",
 	"closes_on",
 	"route",
+	"job_application_route",
 	"publish_salary_range",
 	"currency",
 	"lower_range",
@@ -65,6 +67,9 @@ def _row(row) -> dict:
 		"posted_on": _date(row.posted_on),
 		"closes_on": _date(row.closes_on),
 		"url": f"{get_url()}/{row.route}" if row.route else None,
+		# HRMS's public application form (the same link as the Apply button on the job page)
+		"apply_url": f"{get_url()}/{row.job_application_route or 'job_application'}/new?"
+		+ urlencode({"job_title": row.name}),
 		"updated_at": get_datetime(row.modified).isoformat(),
 		"salary": None,
 	}

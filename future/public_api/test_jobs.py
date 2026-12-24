@@ -20,6 +20,7 @@ PUBLIC_KEYS = {
 	"posted_on",
 	"closes_on",
 	"url",
+	"apply_url",
 	"updated_at",
 	"salary",
 }
@@ -106,6 +107,9 @@ class TestWebsiteJobs(PerformanceTestCase):
 		self.assertEqual(rows[shown.name]["salary"]["to"], 30000)
 		self.assertEqual(rows[shown.name]["location"], LOCATION)
 		self.assertTrue(rows[shown.name]["url"].startswith(get_url()))
+		self.assertEqual(
+			rows[shown.name]["apply_url"], f"{get_url()}/job_application/new?job_title={shown.name}"
+		)
 
 	def test_get_returns_description(self):
 		doc = self.opening("Detail")
