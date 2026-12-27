@@ -17,6 +17,8 @@ from future.mobile.tests.seed import (
 	EMPLOYEE_USER,
 	MANAGER_USER,
 	RestoreConnectSettings,
+	drop_level_employees,
+	level_employee,
 	run,
 )
 from future.mobile.tests.test_approvals import _ensure_user
@@ -25,7 +27,7 @@ from future.mobile.tests.test_leave import _free_week
 
 ADMIN = "prog.admin@alnoor.test"
 LEAD = "prog.lead@alnoor.test"
-CHAIN_FIELDS = ("custom_hr_admin", "custom_team_lead", "reports_to", "leave_approver", "expense_approver")
+CHAIN_FIELDS = ("custom_approval_level_1", "custom_approval_level_2", "reports_to", "leave_approver", "expense_approver")
 SETTING = "notify_applicant_on_next_level"
 
 
@@ -45,6 +47,7 @@ class TestConnectProgress(RestoreConnectSettings, IntegrationTestCase):
 	@classmethod
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
+		drop_level_employees((ADMIN, LEAD))
 		for user in (ADMIN, LEAD):
 			frappe.delete_doc("User", user, force=1, ignore_permissions=True)
 		frappe.db.commit()
@@ -56,7 +59,7 @@ class TestConnectProgress(RestoreConnectSettings, IntegrationTestCase):
 		frappe.db.set_value(
 			"Employee",
 			self.employee,
-			{"custom_hr_admin": ADMIN, "custom_team_lead": LEAD, "reports_to": self.seed["manager"]},
+			{"custom_approval_level_1": level_employee(ADMIN), "custom_approval_level_2": level_employee(LEAD), "reports_to": self.seed["manager"]},
 		)
 		frappe.db.set_single_value("Future Connect Settings", SETTING, 1)
 		clear_settings_cache()
@@ -112,14 +115,14 @@ class TestConnectProgress(RestoreConnectSettings, IntegrationTestCase):
 		steps = progress.steps(doc, "Leave Application")
 		self.assertEqual(
 			[(s["level"], s["label"], s["status"]) for s in steps],
-			[(1, "HR Admin", "approved"), (2, "Team Lead", "current"), (3, "Reporting Manager", "waiting")],
+			[(1, "Approval Level 1", "approved"), (2, "Approval Level 2", "current"), (3, "Reporting Manager", "waiting")],
 		)
 		self.assertEqual(steps[1]["name"], self._full_name(LEAD))
 		self.assertTrue(steps[0]["at"])
 		self.assertIsNone(steps[1]["at"])
 		self.assertEqual(
 			progress.pending_with(doc, "Leave Application"),
-			{"name": self._full_name(LEAD), "label": "Team Lead", "level": 2, "of": 3},
+			{"name": self._full_name(LEAD), "label": "Approval Level 2", "level": 2, "of": 3},
 		)
 		self.assertEqual(self._detail(name)["progress"], steps)
 
@@ -153,7 +156,7 @@ class TestConnectProgress(RestoreConnectSettings, IntegrationTestCase):
 		self.assertIsNone(progress.pending_with(doc, "Leave Application"))
 
 	def test_progress_single_approver(self):
-		frappe.db.set_value("Employee", self.employee, {"custom_hr_admin": None, "custom_team_lead": None})
+		frappe.db.set_value("Employee", self.employee, {"custom_approval_level_1": None, "custom_approval_level_2": None})
 		name = self._apply()
 		doc = frappe.get_doc("Leave Application", name)
 		self.assertFalse(chain.is_chain_doc(doc))
@@ -177,7 +180,7 @@ class TestConnectProgress(RestoreConnectSettings, IntegrationTestCase):
 		row = next(r for r in rows if r["name"] == name)
 		self.assertEqual(
 			row["pending_with"],
-			{"name": self._full_name(ADMIN), "label": "HR Admin", "level": 1, "of": 3},
+			{"name": self._full_name(ADMIN), "label": "Approval Level 1", "level": 1, "of": 3},
 		)
 		self._act(ADMIN, name)
 		self._act(LEAD, name)
@@ -198,7 +201,7 @@ class TestConnectProgress(RestoreConnectSettings, IntegrationTestCase):
 		name = self._apply()
 		self._act(ADMIN, name)
 		expected = (
-			f"Approved by {self._full_name(ADMIN)} (HR Admin); now with {self._full_name(LEAD)} (Team Lead)."
+			f"Approved by {self._full_name(ADMIN)} (Approval Level 1); now with {self._full_name(LEAD)} (Approval Level 2)."
 		)
 		self.assertIn(expected, self._next_level_notes(name))
 

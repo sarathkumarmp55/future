@@ -130,8 +130,8 @@ class TestTravelClaim(IntegrationTestCase):
 					"custom_regular_traveller": 1,
 					"custom_vehicle_approved": 1,
 					"expense_approver": MANAGER_USER,
-					"custom_hr_admin": None,
-					"custom_team_lead": None,
+					"custom_approval_level_1": None,
+					"custom_approval_level_2": None,
 					"date_of_joining": add_days(nowdate(), -400),
 				},
 			)

@@ -6,8 +6,14 @@ Future on top of existing leads and workspaces gets them done straight away."""
 
 import frappe
 
-
 CONNECT_SETTINGS_FIELDS = (
+	# approval chain (connect.chain): level names, who is told of final decisions, RM-only switch (off)
+	"chain_level_1_label",
+	"chain_level_2_label",
+	"chain_level_3_label",
+	"chain_level_4_label",
+	"chain_reporting_manager_label",
+	"chain_inform_role",
 	"cl_leave_type",
 	"sl_leave_type",
 	"el_leave_type",

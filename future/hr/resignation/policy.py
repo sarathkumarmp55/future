@@ -5,6 +5,8 @@ from datetime import date
 import frappe
 from frappe.utils import add_days, cint, date_diff, getdate
 
+from future.hr import hod as hod_lookup
+
 SETTINGS = "Future HR Settings"
 CLOSED_STATUSES = ("Rejected", "Relieved")
 
@@ -24,7 +26,7 @@ def settings() -> frappe._dict:
 
 
 def is_hod(employee: str) -> bool:
-	return bool(frappe.db.exists("Department", {"custom_hod": employee}))
+	return hod_lookup.is_hod(employee)
 
 
 def notice_days_for(employee: str) -> int:
@@ -67,20 +69,7 @@ def _active_user(employee: str | None) -> tuple[str | None, bool]:
 
 def _department_hod(department: str | None) -> str | None:
 	"""custom_hod of the department, or of its nearest ancestor that has one."""
-	if not department:
-		return None
-	bounds = frappe.db.get_value("Department", department, ["lft", "rgt"])
-	if not bounds:
-		return None
-	lft, rgt = bounds
-	found = frappe.get_all(
-		"Department",
-		filters={"lft": ("<=", lft), "rgt": (">=", rgt), "custom_hod": ("is", "set")},
-		fields=["custom_hod"],
-		order_by="lft desc",
-		limit=1,
-	)
-	return found[0].custom_hod if found else None
+	return hod_lookup.department_hod(department)
 
 
 def recommenders(employee: str) -> tuple[str | None, str | None, list[str]]:
@@ -99,7 +88,7 @@ def recommenders(employee: str) -> tuple[str | None, str | None, list[str]]:
 			reasons.append("Reporting manager has no user account")
 
 	hod_user = None
-	hod = _department_hod(department)
+	hod = hod_lookup.hod_of(employee, department)
 	if not hod:
 		reasons.append("No HOD set for the department")
 	elif hod == employee:

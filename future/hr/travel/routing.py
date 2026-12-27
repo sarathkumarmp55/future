@@ -189,14 +189,12 @@ def _resolve(doc, source: str) -> str | None:
 		manager = employee and frappe.db.get_value("Employee", employee, "reports_to")
 		return manager and frappe.db.get_value("Employee", manager, "user_id")
 	if source == "Department Head":
-		if not frappe.get_meta("Department").has_field("custom_hod"):
-			return None
-		from future.hr.resignation.policy import _department_hod
+		from future.hr import hod as hod_lookup
 
 		department = doc.get("department") or (
 			employee and frappe.db.get_value("Employee", employee, "department")
 		)
-		hod = _department_hod(department)
+		hod = hod_lookup.hod_of(employee, department)
 		return hod and frappe.db.get_value("Employee", hod, "user_id")
 	if source == "HR Head":
 		return frappe.db.get_single_value(SETTINGS, "travel_hr_head")

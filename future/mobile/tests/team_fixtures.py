@@ -14,7 +14,7 @@ from frappe.utils import add_days, get_first_day, getdate, nowdate
 
 from future.mobile.api.v1 import approvals, leave, requests
 from future.mobile.connect import home, team
-from future.mobile.tests.seed import run
+from future.mobile.tests.seed import drop_level_employees, level_employee, run
 
 PAGE = 30
 
@@ -136,7 +136,7 @@ def _remove_leave(name: str) -> None:
 	frappe.db.delete("Leave Application", name)
 
 
-CHAIN_FIELDS = ("custom_hr_admin", "custom_team_lead", "reports_to")
+CHAIN_FIELDS = ("custom_approval_level_1", "custom_approval_level_2", "reports_to")
 FIXTURE_USERS = ("fixture.admin@alnoor.test", "fixture.lead@alnoor.test")
 
 
@@ -157,7 +157,11 @@ def _chained_rejection(seed: dict) -> dict:
 		frappe.db.set_value(
 			"Employee",
 			employee,
-			{"custom_hr_admin": admin, "custom_team_lead": lead, "reports_to": seed["manager"]},
+			{
+				"custom_approval_level_1": level_employee(admin),
+				"custom_approval_level_2": level_employee(lead),
+				"reports_to": seed["manager"],
+			},
 		)
 		frappe.set_user(seed["employee_user"])
 		day = str(add_days(_free_week(seed), 2))
@@ -172,5 +176,6 @@ def _chained_rejection(seed: dict) -> dict:
 		if name:
 			_remove_leave(name)
 		frappe.db.set_value("Employee", employee, dict(original))
+		drop_level_employees(FIXTURE_USERS)
 		for user in FIXTURE_USERS:
 			frappe.delete_doc("User", user, force=1, ignore_permissions=True)

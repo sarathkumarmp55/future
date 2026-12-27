@@ -571,6 +571,8 @@ doctype_js = {
 }
 
 doctype_list_js = {
+    # HOD and approval matrix import (future.hr.approval_matrix), HR Manager / System Manager.
+    "Employee" : "public/js/employee_list_matrix.js",
     "Lead" : ["public/js/list_tiles.js", "public/js/lead_list.js", "public/js/lead_handover_list.js", "public/js/assign_role_patch.js"],
     "Opportunity" : ["public/js/list_tiles.js", "public/js/opportunity_list.js"],
     "Program Enrollment" : ["public/js/list_tiles.js", "public/js/program_enrollment_list.js"],

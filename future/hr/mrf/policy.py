@@ -11,6 +11,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
+from future.hr import hod as hod_lookup
 from future.hr.performance import policy as base
 from future.hr.performance.permissions import _hod_departments, _own
 
@@ -95,7 +96,22 @@ def can_raise(user: str, department: str | None) -> bool:
 	role = requester_role()
 	if role and role in frappe.get_roles(user):
 		return True
-	return department in _hod_departments(_own(user)) or department in verifier_departments(user)
+	own = _own(user)
+	return (
+		department in _hod_departments(own)
+		or department in _member_departments(own)
+		or department in verifier_departments(user)
+	)
+
+
+def _member_departments(own: list[str]) -> set[str]:
+	"""The departments of the employees whose own HOD (Employee.custom_hod) is one of `own`."""
+	members = hod_lookup.members(own, {"status": "Active"})
+	if not members:
+		return set()
+	return set(
+		frappe.get_all("Employee", filters={"name": ("in", list(members))}, pluck="department", distinct=True)
+	) - {None, ""}
 
 
 def _enabled_user(user: str | None) -> bool:

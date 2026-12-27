@@ -1,11 +1,12 @@
 """Who may see a Performance Appraisal: HR, System Managers and Management all; an employee their own;
-the appraiser, the reporting manager and the HOD (over the department subtree) theirs. The appraisee
+the appraiser, the reporting manager and the HOD (Employee.custom_hod, or over the department subtree) theirs. The appraisee
 opens their own only once Completed, unless appraisal_show_appraiser_before_completed is on. Only HR writes
 (Desk); the app's changes go through the flow with ignore_permissions."""
 
 import frappe
 from frappe.utils import cint
 
+from future.hr import hod as hod_lookup
 from future.hr.performance import policy
 
 DOCTYPE = "Performance Appraisal"
@@ -70,6 +71,8 @@ def query_conditions(user: str | None = None) -> str:
 		f"{table}.`appraiser` in {mine}",
 		f"{table}.`employee` in (select `name` from `tabEmployee` where `reports_to` in {mine})",
 	]
+	if hod_lookup._has_field():
+		parts.append(f"{table}.`employee` in (select `name` from `tabEmployee` where `custom_hod` in {mine})")
 	departments = _hod_departments(_own(user))
 	if departments:
 		parts.append(f"{table}.`department` in ({', '.join(frappe.db.escape(d) for d in departments)})")
@@ -96,6 +99,8 @@ def _in_scope(row, user: str) -> bool:
 	if row.employee in own or user == row.appraiser_user or row.appraiser in own:
 		return True
 	if own and frappe.db.get_value("Employee", row.employee, "reports_to") in own:
+		return True
+	if row.employee in hod_lookup.members(own):
 		return True
 	return bool(row.department) and row.department in _hod_departments(own)
 

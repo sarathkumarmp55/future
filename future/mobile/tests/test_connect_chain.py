@@ -20,6 +20,8 @@ from future.mobile.tests.seed import (
 	EMPLOYEE_USER,
 	MANAGER_USER,
 	RestoreConnectSettings,
+	drop_level_employees,
+	level_employee,
 	run,
 )
 from future.mobile.tests.test_approvals import _ensure_user
@@ -31,7 +33,16 @@ from future.mobile.tests.test_leave import _free_week
 ADMIN = "chain.admin@alnoor.test"
 LEAD = "chain.lead@alnoor.test"
 HR_MANAGER = "chain.hrm@alnoor.test"
-CHAIN_FIELDS = ("custom_hr_admin", "custom_team_lead", "reports_to", "leave_approver", "expense_approver")
+CHAIN_FIELDS = (
+	"custom_approval_level_1",
+	"custom_approval_level_2",
+	"custom_approval_level_3",
+	"custom_approval_level_4",
+	"reports_to",
+	"leave_approver",
+	"expense_approver",
+)
+FOURTH = "chain.fourth@alnoor.test"
 REASON_REQUIRED = "Please give a reason for rejecting."
 NOT_APPROVER = "You are not the approver for this request."
 
@@ -49,13 +60,15 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 		_ensure_user(ADMIN, "Aisha", ["Employee"])
 		_ensure_user(LEAD, "Lateef", ["Employee"])
 		_ensure_user(HR_MANAGER, "Hana", ["Employee", "HR Manager"])
+		_ensure_user(FOURTH, "Fawaz", ["Employee"])
 		cls.employee = cls.seed["employee"]
 		cls.original = frappe.db.get_value("Employee", cls.employee, CHAIN_FIELDS, as_dict=True)
 
 	@classmethod
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
-		for user in (ADMIN, LEAD, HR_MANAGER):
+		drop_level_employees((ADMIN, LEAD, HR_MANAGER, FOURTH))
+		for user in (ADMIN, LEAD, HR_MANAGER, FOURTH):
 			frappe.delete_doc("User", user, force=1, ignore_permissions=True)
 		# the comp-off test's holiday would stop other modules' leave tests on that day
 		frappe.db.delete("Holiday", {"description": "Test chain comp-off"})
@@ -98,8 +111,8 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 			"Employee",
 			self.employee,
 			{
-				"custom_hr_admin": hr_admin,
-				"custom_team_lead": team_lead,
+				"custom_approval_level_1": level_employee(hr_admin),
+				"custom_approval_level_2": level_employee(team_lead),
 				"reports_to": self.seed["manager"] if reports_to == "manager" else reports_to,
 			},
 		)
@@ -189,7 +202,7 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 		"""The Reporting Manager named as HR Admin too decides once, last (fix round 1, ruling 5)."""
 		self._levels(MANAGER_USER, LEAD)
 		self.assertEqual(chain.approvers_for(self.employee), [LEAD, MANAGER_USER])
-		self.assertEqual(chain.levels(self.employee)[-1][1], "HR Admin / Reporting Manager")
+		self.assertEqual(chain.levels(self.employee)[-1][1], "Approval Level 1 / Reporting Manager")
 
 	def test_reject_needs_reason(self):
 		name = self._apply()
@@ -257,7 +270,7 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 		doc.flags.ignore_permissions = True
 		with self.assertRaisesRegex(
 			frappe.ValidationError,
-			r"This request needs approval at level 1 of 3 \(HR Admin\) before it can be approved\.",
+			r"This request needs approval at level 1 of 3 \(Approval Level 1\) before it can be approved\.",
 		):
 			doc.save()
 		frappe.set_user("Administrator")
@@ -301,7 +314,7 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 		state = doc.get_onload().get("connect_chain")
 		frappe.set_user("Administrator")
 		self.assertEqual(
-			(state["level"], state["levels"], state["label"], state["can_act"]), (1, 3, "HR Admin", True)
+			(state["level"], state["levels"], state["label"], state["can_act"]), (1, 3, "Approval Level 1", True)
 		)
 
 	def test_attendance_request_starts_chain(self):
@@ -320,7 +333,7 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 	def test_employee_cannot_set_own_chain(self):
 		frappe.set_user(EMPLOYEE_USER)
 		doc = frappe.get_doc("Employee", self.employee)
-		doc.custom_team_lead = EMPLOYEE_USER
+		doc.custom_approval_level_2 = level_employee(EMPLOYEE_USER)
 		doc.flags.ignore_permissions = True
 		with self.assertRaisesRegex(frappe.ValidationError, "Only HR can change approvers"):
 			doc.save()
@@ -394,7 +407,7 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 		self._act(ADMIN, name)  # now at level 2, the Team Lead
 		new_lead = HR_MANAGER
 		employee = frappe.get_doc("Employee", self.employee)
-		employee.custom_team_lead = new_lead
+		employee.custom_approval_level_2 = level_employee(new_lead)
 		employee.save(ignore_permissions=True)
 		row = self._row(name)
 		self.assertEqual((row.leave_approver, row.custom_approval_level), (new_lead, 2))
@@ -403,13 +416,13 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 		)
 		# Team Lead removed: level 2 is now the Reporting Manager (the nearest remaining level).
 		employee.reload()
-		employee.custom_team_lead = None
+		employee.custom_approval_level_2 = None
 		employee.save(ignore_permissions=True)
 		row = self._row(name)
 		self.assertEqual((row.leave_approver, row.custom_approval_level), (MANAGER_USER, 2))
 		# No chain left: the ported routing (Employee.leave_approver, level 0).
 		employee.reload()
-		employee.custom_hr_admin = None
+		employee.custom_approval_level_1 = None
 		employee.save(ignore_permissions=True)
 		row = self._row(name)
 		self.assertEqual((row.leave_approver, row.custom_approval_level), (MANAGER_USER, 0))
@@ -503,8 +516,8 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 				"company": COMPANY,
 				"status": "Active",
 				"holiday_list": holiday_list,
-				"custom_hr_admin": ADMIN,
-				"custom_team_lead": LEAD,
+				"custom_approval_level_1": level_employee(ADMIN),
+				"custom_approval_level_2": level_employee(LEAD),
 				"reports_to": self.seed["manager"],
 			}
 		).insert(ignore_permissions=True)
@@ -540,7 +553,7 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 		name = self._comp_off_setup()
 		row = self._row(name, "Compensatory Leave Request")
 		self.assertEqual((row.custom_current_approver, row.custom_approval_level), (ADMIN, 1))
-		with self.assertRaisesRegex(frappe.ValidationError, r"level 1 of 3 \(HR Admin\)"):
+		with self.assertRaisesRegex(frappe.ValidationError, r"level 1 of 3 \(Approval Level 1\)"):
 			self._save_as(ADMIN, name, "Compensatory Leave Request", submit=True)
 		self._desk(ADMIN, name)
 		self._desk(LEAD, name)
@@ -579,13 +592,13 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 	def test_repoint_removing_an_earlier_level_keeps_the_team_lead(self):
 		name = self._apply()
 		self._act(ADMIN, name)  # waiting at the Team Lead, level 2 of 3
-		self._employee_set(custom_hr_admin=None)
+		self._employee_set(custom_approval_level_1=None)
 		self.assertEqual(self._state(name), (LEAD, 1, 2))
 
 	def test_repoint_adding_an_earlier_level_does_not_ask_it(self):
 		self._levels(None, LEAD)
 		name = self._apply()  # waiting at the Team Lead, level 1 of 2
-		self._employee_set(custom_hr_admin=ADMIN)
+		self._employee_set(custom_approval_level_1=level_employee(ADMIN))
 		self.assertEqual(self._state(name), (LEAD, 2, 3))
 		self.assertFalse(
 			frappe.db.exists("PWA Notification", {"reference_document_name": name, "to_user": ADMIN})
@@ -594,7 +607,7 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 	def test_repoint_current_approver_removed_goes_to_next_undecided(self):
 		name = self._apply()
 		self._act(ADMIN, name)  # ADMIN approved; waiting at the Team Lead
-		self._employee_set(custom_team_lead=None)
+		self._employee_set(custom_approval_level_2=None)
 		self.assertEqual(self._state(name), (MANAGER_USER, 2, 2))
 		self.assertTrue(
 			frappe.db.exists("PWA Notification", {"reference_document_name": name, "to_user": MANAGER_USER})
@@ -603,7 +616,103 @@ class TestConnectChain(RestoreConnectSettings, IntegrationTestCase):
 	def test_repoint_all_approved_waits_for_last_never_approves(self):
 		name = self._apply()
 		self._act(ADMIN, name)  # ADMIN approved; waiting at the Team Lead
-		self._employee_set(custom_team_lead=None, reports_to=None)  # chain: [ADMIN], who approved
+		self._employee_set(custom_approval_level_2=None, reports_to=None)  # chain: [ADMIN], who approved
 		self.assertEqual(self._state(name), (ADMIN, 1, 1))
 		row = self._row(name)
 		self.assertEqual((row.status, row.docstatus), ("Open", 0))
+
+	# --- Approval Levels 1-4 (Employees) and the settings (HOD and leave matrix, 2026-12-27)
+
+	def _settings(self, **values):
+		previous = {k: frappe.db.get_single_value("Future Connect Settings", k) for k in values}
+		frappe.db.set_single_value("Future Connect Settings", values)
+		clear_settings_cache()
+		self.addCleanup(self._restore_settings, previous)
+
+	def _restore_settings(self, previous):
+		frappe.db.set_single_value("Future Connect Settings", previous)
+		clear_settings_cache()
+
+	def test_four_levels_then_reporting_manager(self):
+		frappe.db.set_value(
+			"Employee",
+			self.employee,
+			{
+				"custom_approval_level_3": level_employee(HR_MANAGER),
+				"custom_approval_level_4": level_employee(FOURTH),
+			},
+		)
+		self._settings(chain_level_2_label="Zonal Academic Coordinator")
+		self.assertEqual(
+			chain.levels(self.employee),
+			[
+				(ADMIN, "Approval Level 1"),
+				(LEAD, "Zonal Academic Coordinator"),
+				(HR_MANAGER, "Approval Level 3"),
+				(FOURTH, "Approval Level 4"),
+				(MANAGER_USER, "Reporting Manager"),
+			],
+		)
+		name = self._apply()
+		for level, user in enumerate((ADMIN, LEAD, HR_MANAGER, FOURTH), start=1):
+			row = self._row(name)
+			self.assertEqual((row.leave_approver, row.custom_approval_level), (user, level))
+			self._act(user, name)
+		self.assertEqual(self._row(name).leave_approver, MANAGER_USER)
+		self._act(MANAGER_USER, name)
+		self.assertEqual(self._row(name).status, "Approved")
+
+	def test_level_without_login_is_skipped(self):
+		"""A level whose employee has no login yet (13 approvers on erp.edfuture.in) is passed over."""
+		no_login = frappe.get_doc(
+			{
+				"doctype": "Employee",
+				"custom_payroll_group": "Staff",
+				"first_name": "No Login",
+				"gender": "Male",
+				"date_of_birth": "1990-01-01",
+				"date_of_joining": "2020-01-01",
+				"company": COMPANY,
+				"status": "Active",
+			}
+		).insert(ignore_permissions=True)
+		frappe.db.set_value("Employee", self.employee, "custom_approval_level_1", no_login.name)
+		self.assertEqual(chain.approvers_for(self.employee), [LEAD, MANAGER_USER])
+
+	def test_reporting_manager_only_setting(self):
+		self._levels(None, None)
+		self.assertEqual(chain.approvers_for(self.employee), [])
+		self._settings(chain_reporting_manager_only=1)
+		self.assertEqual(chain.levels(self.employee), [(MANAGER_USER, "Reporting Manager")])
+		self.assertTrue(chain.is_chain_approver(MANAGER_USER))
+		name = self._apply()
+		row = self._row(name)
+		self.assertEqual((row.leave_approver, row.custom_approval_level), (MANAGER_USER, 1))
+		self._act(MANAGER_USER, name)
+		self.assertEqual(self._row(name).status, "Approved")
+
+	def test_final_decision_informs_role(self):
+		self._settings(chain_inform_role="HR Manager")
+		name = self._apply()
+		for user in (ADMIN, LEAD):
+			self._act(user, name)
+		self.assertFalse(
+			frappe.db.exists("Notification Log", {"document_name": name, "for_user": HR_MANAGER})
+		)
+		self._act(MANAGER_USER, name)
+		log = frappe.db.get_value(
+			"Notification Log", {"document_name": name, "for_user": HR_MANAGER}, ["subject", "type"], as_dict=True
+		)
+		self.assertTrue(log)
+		self.assertIn("approved", log.subject)
+		self.assertFalse(
+			frappe.db.exists("Notification Log", {"document_name": name, "for_user": EMPLOYEE_USER})
+		)
+
+	def test_no_inform_role_informs_nobody(self):
+		self._settings(chain_inform_role="")
+		name = self._apply()
+		for user in (ADMIN, LEAD):
+			self._act(user, name)
+		self._act(MANAGER_USER, name, "reject", "Exams week")
+		self.assertFalse(frappe.db.exists("Notification Log", {"document_name": name, "for_user": HR_MANAGER}))

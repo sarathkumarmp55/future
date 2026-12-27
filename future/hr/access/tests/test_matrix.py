@@ -25,6 +25,7 @@ from future.mobile.connect.fields import ensure_connect_fields
 from future.mobile.custom_fields import ensure_property_setters
 from future.mobile.tests import seed as test_seed
 from future.mobile.tests import test_connect_chain as connect_chain_tests
+from future.mobile.tests.seed import level_employee
 from future.mobile.tests.test_approvals import _ensure_user
 from future.mobile.tests.test_connect_ess import app_header
 from future.mobile.tests.test_expense import fixture
@@ -371,8 +372,8 @@ class TestAccessApps(AccessTestMixin, IntegrationTestCase):
 			"Employee",
 			self.employee,
 			{
-				"custom_hr_admin": CHAIN_ADMIN,
-				"custom_team_lead": CHAIN_LEAD,
+				"custom_approval_level_1": level_employee(CHAIN_ADMIN),
+				"custom_approval_level_2": level_employee(CHAIN_LEAD),
 				"reports_to": self.seed["manager"],
 			},
 		)

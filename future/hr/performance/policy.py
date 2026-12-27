@@ -4,6 +4,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, cstr, flt
 
+from future.hr import hod as hod_lookup
+
 SETTINGS = "Future HR Settings"
 FEATURES = ("performance", "goals", "mrf", "jobs", "referrals")
 HR_ROLES = ("HR Manager", "HR User")
@@ -96,6 +98,9 @@ def appraiser_for(employee: str) -> str | None:
 		return None
 	if row.reports_to and row.reports_to != employee and _active(row.reports_to):
 		return row.reports_to
+	own = hod_lookup.own_hod(employee)
+	if own and _active(own):
+		return own
 	department, seen = row.department, set()
 	while department and department not in seen:
 		seen.add(department)

@@ -20,6 +20,7 @@ import frappe
 from future.hr.access.permissions import ALWAYS_ELSEWHERE, _target
 from future.hr.access.seed import governed_doctypes
 from future.hr.access.settings import NEVER_RESTRICTED, SETTINGS, access_settings
+from future.hr.hod import hod_employees
 
 AUDITED_ROLES = ("Employee Self Service", "Management")
 # roles whose holders HR may expect to keep their reach once restricted (settings review before go-live)
@@ -63,7 +64,7 @@ def capture() -> dict:
 		"role_holders": {role: _holders(_users_with(role)) for role in AUDITED_ROLES},
 		"user_permissions": _user_permission_counts(),
 		"leave_approvers": _distinct_count("Employee", "leave_approver"),
-		"hods": _distinct_count("Department", "custom_hod"),
+		"hods": len(hod_employees()),
 		"employee_search": {
 			"search_fields": employee.search_fields or "",
 			"title_field": employee.title_field or "",

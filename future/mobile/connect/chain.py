@@ -1,4 +1,4 @@
-"""Edfuture's approval chain: HR Admin (level 1) -> Team Lead (level 2) -> Reporting Manager (level 3).
+"""Edfuture's approval chain: Approval Level 1 -> 2 -> 3 -> 4 -> Reporting Manager.
 
 The chain moves the request doctype's own approver field level by level, so HRMS's sharing, the
 app's queue (routed to the approver field) and HRMS's notifications keep working as they do for a
@@ -9,13 +9,18 @@ single approver:
   `custom_current_approver` (connect.fields) is theirs, shared with submit like HRMS shares the
   others.
 
-Who holds each level comes from the Employee: `custom_hr_admin`, `custom_team_lead` and the user of
-`reports_to`. A level with nobody, or with the applicant, is skipped; one person at two levels
-decides once (`approvers_for`).
+Who holds each level comes from the Employee: `custom_approval_level_1` .. `_4` (Employees) and
+`reports_to`; each level is decided by that employee's login (user_id). A level with nobody, with an
+employee who has no login, or with the applicant, is skipped; one person at two levels decides once
+(`approvers_for`). The level names shown are Future Connect Settings' (chain_level_N_label).
 
-The chain applies only to employees with chain data (an HR Admin or a Team Lead set): until the
-client sends it, `approvers_for` is empty and the ported hr_api routing runs unchanged (the request
-gets no `custom_approval_level`).
+The chain applies only to employees with chain data (any of levels 1-4 set; or, with Future Connect
+Settings' chain_reporting_manager_only on, a Reporting Manager alone): for the others
+`approvers_for` is empty and the ported hr_api routing runs unchanged (the request gets no
+`custom_approval_level`).
+
+The final decision is told to the holders of Future Connect Settings' chain_inform_role (HR, for
+information only) by a system notification (`_inform_final`).
 
 Every decision goes through `decide` (the app's approvals.act and the desk's buttons,
 `decide_from_desk`). Approving below the last level moves the approver field to the next level and
@@ -71,14 +76,14 @@ APPROVER_FIELDS = {
 CHAIN_DOCTYPES = tuple(APPROVER_FIELDS)
 # Doctypes routed only by a stored level list, never by the employee's chain (TR-28).
 STORED_ONLY = frozenset({"Travel Request"})
-# The levels in order: (Employee field, label). reports_to is an Employee; its user decides.
-LEVELS = (
-	("custom_hr_admin", "HR Admin"),
-	("custom_team_lead", "Team Lead"),
-	("reports_to", "Reporting Manager"),
-)
-# The Employee fields that make an employee's requests go through the chain.
-CHAIN_DATA_FIELDS = ("custom_hr_admin", "custom_team_lead")
+# The levels in order: Employee fields naming an Employee, whose user decides. Labels: level_labels().
+CHAIN_DATA_FIELDS = tuple(f"custom_approval_level_{n}" for n in range(1, 5))
+LEVEL_FIELDS = (*CHAIN_DATA_FIELDS, "reports_to")
+DEFAULT_LABELS = (*(f"Approval Level {n}" for n in range(1, 5)), "Reporting Manager")
+LABEL_SETTINGS = (*(f"chain_level_{n}_label" for n in range(1, 5)), "chain_reporting_manager_label")
+INFORM_ROLE_SETTING = "chain_inform_role"
+RM_ONLY_SETTING = "chain_reporting_manager_only"
+INFORMED_SUBJECT = "{0} {1} of {2} was {3}"
 ON_BEHALF_ROLES = frozenset({"HR Manager", "System Manager"})
 DECISIONS = ("Approve", "Reject")
 REJECTED_COMMENT = "Request rejected"
@@ -104,16 +109,13 @@ def levels(employee: str | None) -> list[tuple[str, str]]:
 	HR Admin nor Team Lead)."""
 	if not employee:
 		return []
-	row = frappe.db.get_value(
-		"Employee", employee, ["user_id", "reports_to", *CHAIN_DATA_FIELDS], as_dict=True
-	)
-	if not row or not any(row.get(f) for f in CHAIN_DATA_FIELDS):
+	row = frappe.db.get_value("Employee", employee, ["user_id", *LEVEL_FIELDS], as_dict=True)
+	if not row or not any(row.get(f) for f in _data_fields()):
 		return []
 	result: list[list[str]] = []
-	for field, label in LEVELS:
-		user = row.get(field)
-		if field == "reports_to":
-			user = user and frappe.db.get_value("Employee", user, "user_id")
+	for field, label in zip(LEVEL_FIELDS, level_labels(), strict=True):
+		holder = row.get(field)
+		user = holder and frappe.db.get_value("Employee", holder, "user_id")
 		if not user or user == row.user_id:
 			continue
 		existing = next((r for r in result if r[0] == user), None)
@@ -122,6 +124,28 @@ def levels(employee: str | None) -> list[tuple[str, str]]:
 			label = f"{existing[1]} / {label}"
 		result.append([user, label])
 	return [(user, label) for user, label in result]
+
+
+def _data_fields() -> tuple[str, ...]:
+	"""The Employee fields that put an employee's requests in the chain: levels 1-4, and reports_to when
+	chain_reporting_manager_only is on (then a request of an employee with only a Reporting Manager goes to
+	them through the chain)."""
+	from future.mobile.connect.context import get_settings
+
+	if cint(get_settings().get(RM_ONLY_SETTING)):
+		return (*CHAIN_DATA_FIELDS, "reports_to")
+	return CHAIN_DATA_FIELDS
+
+
+def level_labels() -> tuple[str, ...]:
+	"""The names of levels 1-4 and the Reporting Manager level (Future Connect Settings, else defaults)."""
+	from future.mobile.connect.context import get_settings
+
+	conf = get_settings()
+	return tuple(
+		(conf.get(field) or "").strip() or default
+		for field, default in zip(LABEL_SETTINGS, DEFAULT_LABELS, strict=True)
+	)
 
 
 def has_stored_levels(doctype: str | None) -> bool:
@@ -271,6 +295,9 @@ def _holds_a_level(user: str) -> bool:
 	"""One query: `user` holds a level of an Active employee with chain data, or is the current approver of
 	an open Expense Claim routed by its own level list (TR-20; the stored-level part only where the field
 	exists). One query keeps bootstrap as cheap as before the travel policy."""
+	mine = "(select m.name from `tabEmployee` m where m.user_id = %(user)s)"
+	has_data = " or ".join(f"ifnull(e.{f}, '') != ''" for f in _data_fields())
+	holds = " or ".join(f"e.{f} in {mine}" for f in LEVEL_FIELDS)
 	stored = ""
 	if has_stored_levels("Expense Claim"):
 		stored = f"""
@@ -285,12 +312,8 @@ def _holds_a_level(user: str) -> bool:
 			where exists(
 				select 1 from `tabEmployee` e
 				where e.status = 'Active'
-					and (ifnull(e.custom_hr_admin, '') != '' or ifnull(e.custom_team_lead, '') != '')
-					and (
-						e.custom_hr_admin = %(user)s
-						or e.custom_team_lead = %(user)s
-						or e.reports_to in (select m.name from `tabEmployee` m where m.user_id = %(user)s)
-					)
+					and ({has_data})
+					and ({holds})
 			){stored}
 			limit 1""",
 			{"user": user},
@@ -646,6 +669,47 @@ def decide(doc, decision: str, reason: str = "") -> None:
 		else:
 			_decide_comp_off(full, decision, reason)
 	frappe.db.set_value(doctype, name, TRAIL_FIELD, trail, update_modified=False)
+	_inform_final(full, decision)
+
+
+def _inform_final(doc, decision: str) -> None:
+	"""Tell the holders of chain_inform_role (HR) of a final decision, for information only: one system
+	notification each (no email). Never the applicant or the user who decided."""
+	from future.mobile.connect.context import get_settings
+
+	role = (get_settings().get(INFORM_ROLE_SETTING) or "").strip()
+	if not role:
+		return
+	users = set(
+		frappe.get_all(
+			"Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent", distinct=True
+		)
+	)
+	enabled = (
+		set(frappe.get_all("User", filters={"name": ("in", list(users)), "enabled": 1}, pluck="name"))
+		if users
+		else set()
+	)
+	skip = {applicant_user(doc), frappe.session.user, "Administrator", "Guest"}
+	recipients = sorted(enabled - skip)
+	if not recipients:
+		return
+	who = doc.get("employee_name") or doc.get("employee") or ""
+	subject = _(INFORMED_SUBJECT).format(
+		_(doc.doctype), doc.name, who, _("approved") if decision == "Approve" else _("rejected")
+	)
+	for user in recipients:
+		frappe.get_doc(
+			{
+				"doctype": "Notification Log",
+				"for_user": user,
+				"type": "Alert",
+				"document_type": doc.doctype,
+				"document_name": doc.name,
+				"subject": subject,
+				"from_user": frappe.session.user,
+			}
+		).insert(ignore_permissions=True)
 
 
 def _normalise(decision: str) -> str:
@@ -804,7 +868,7 @@ def _decide_comp_off(doc, decision: str, reason: str) -> None:
 # --- re-pointing open requests after an Employee's levels change
 
 # The Employee fields whose change can move an open chain request to someone else.
-LEVEL_SOURCE_FIELDS = ("custom_hr_admin", "custom_team_lead", "reports_to")
+LEVEL_SOURCE_FIELDS = LEVEL_FIELDS
 # An open request, per doctype (as `_is_open`).
 OPEN_FILTERS = {
 	"Leave Application": {"docstatus": 0, "status": "Open"},
@@ -818,7 +882,7 @@ REPOINT_SAVEPOINT = "connect_chain_repoint"
 
 
 def repoint_after_employee_change(doc, method=None):
-	"""doc_events hook (Employee, on_update): when HR changes an employee's HR Admin, Team Lead or
+	"""doc_events hook (Employee, on_update): when HR changes an employee's approval levels 1-4 or
 	reports_to (HR-only fields: approvers.validate_employee_routing), each of the employee's open
 	chain requests goes to whoever now holds its level (repoint_open_requests)."""
 	if any(doc.has_value_changed(f) for f in LEVEL_SOURCE_FIELDS):

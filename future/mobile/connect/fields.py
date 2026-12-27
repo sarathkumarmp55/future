@@ -207,18 +207,48 @@ CONNECT_FIELDS = {
 	],
 	"Employee": [
 		{
-			"fieldname": "custom_hr_admin",
-			"label": "HR Admin (Approval Level 1)",
+			# Per employee: one department (Academics) has many HODs (future.hr.hod).
+			"fieldname": "custom_hod",
+			"label": "HOD",
 			"fieldtype": "Link",
-			"options": "User",
+			"options": "Employee",
 			"insert_after": "reports_to",
 		},
+		# The approval chain (connect.chain): levels 1 to 4, then the Reporting Manager. Empty levels
+		# are skipped; a level whose employee has no login is skipped until they get one.
+		*[
+			{
+				"fieldname": f"custom_approval_level_{n}",
+				"label": f"Approval Level {n}",
+				"fieldtype": "Link",
+				"options": "Employee",
+				"insert_after": "custom_hod" if n == 1 else f"custom_approval_level_{n - 1}",
+				"description": "Approves leave, regularisation and comp-off before the Reporting Manager."
+				if n == 1
+				else None,
+			}
+			for n in range(1, 5)
+		],
 		{
-			"fieldname": "custom_team_lead",
-			"label": "Team Lead (Approval Level 2)",
+			"fieldname": "custom_division",
+			"label": "Division",
 			"fieldtype": "Link",
-			"options": "User",
-			"insert_after": "custom_hr_admin",
+			"options": "Employee Division",
+			"insert_after": "department",
+		},
+		{
+			"fieldname": "custom_function",
+			"label": "Function",
+			"fieldtype": "Link",
+			"options": "Employee Function",
+			"insert_after": "custom_division",
+		},
+		{
+			"fieldname": "custom_programme",
+			"label": "Programme",
+			"fieldtype": "Link",
+			"options": "Employee Programme",
+			"insert_after": "custom_function",
 		},
 	],
 	"Leave Application": _chain_fields("leave_approver_name")

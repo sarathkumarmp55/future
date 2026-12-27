@@ -154,7 +154,7 @@ class TestEmployeeProfile(IntegrationTestCase):
 
 	def test_default_blocklist_keeps_hr_fields_out_of_requests(self):
 		hr_fields = (
-			"custom_hr_admin", "custom_team_lead", "leave_approver", "expense_approver",
+			"custom_approval_level_1", "custom_approval_level_2", "leave_approver", "expense_approver",
 			"shift_request_approver", "create_user_permission", "holiday_list", "default_shift",
 			"relieving_date", "ctc", "custom_monthly_gross", "custom_salary_band", "payroll_cost_center",
 		)  # fmt: skip

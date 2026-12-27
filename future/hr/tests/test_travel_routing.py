@@ -20,7 +20,12 @@ from future.hr.travel import claim, routing
 from future.hr.travel.policy import SETTINGS, TOP
 from future.mobile.api.v1 import approvals, attendance, leave
 from future.mobile.connect import chain, progress
-from future.mobile.tests.seed import EMPLOYEE_USER, HR_USER, MANAGER_USER
+from future.mobile.tests.seed import (
+	EMPLOYEE_USER,
+	HR_USER,
+	MANAGER_USER,
+	level_employee,
+)
 from future.mobile.tests.test_leave import _free_week
 
 MGMT = "travel.mgmt@alnoor.test"
@@ -112,7 +117,10 @@ class TestTravelRouting(IntegrationTestCase):
 		frappe.db.set_value(
 			"Employee",
 			self.employee,
-			{"custom_hr_admin": ADMIN if on else None, "custom_team_lead": LEAD if on else None},
+			{
+				"custom_approval_level_1": level_employee(ADMIN if on else None),
+				"custom_approval_level_2": level_employee(LEAD if on else None),
+			},
 		)
 
 	# -- Review Focus 2 ----------------------------------------------------------------------------
@@ -179,7 +187,11 @@ class TestTravelRouting(IntegrationTestCase):
 		the employee's chain says, nothing stored; switch on: the same for a claim without travel lines
 		and the other chains. Every level's queue the same, off and on."""
 		self.chain_data()
-		expected = [(ADMIN, "HR Admin"), (LEAD, "Team Lead"), (MANAGER_USER, "Reporting Manager")]
+		expected = [
+			(ADMIN, "Approval Level 1"),
+			(LEAD, "Approval Level 2"),
+			(MANAGER_USER, "Reporting Manager"),
+		]
 		self.assertEqual(chain.levels(self.employee), expected)
 
 		def check(doc, field):
@@ -367,7 +379,7 @@ class TestTravelRouting(IntegrationTestCase):
 		self.chain_data()
 		doc = self.desk_claim(hotel(amount=3000))
 		employee = frappe.get_doc("Employee", self.employee)
-		employee.custom_team_lead = None
+		employee.custom_approval_level_2 = None
 		employee.reports_to = None
 		employee.save(ignore_permissions=True)
 		row = self.row(doc.name)

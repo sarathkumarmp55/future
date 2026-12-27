@@ -93,8 +93,11 @@ DEFAULT_PROFILE_REQUEST_BLOCKLIST = (
 	"custom_payroll_group",
 	"custom_old_employee_code",
 	# ruling T5-c: routing, access, roster, exit and pay fields stay with HR (the client may relax)
-	"custom_hr_admin",
-	"custom_team_lead",
+	"custom_hod",
+	"custom_approval_level_1",
+	"custom_approval_level_2",
+	"custom_approval_level_3",
+	"custom_approval_level_4",
 	"expense_approver",
 	"shift_request_approver",
 	"create_user_permission",

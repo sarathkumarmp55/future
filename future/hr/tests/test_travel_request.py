@@ -27,7 +27,14 @@ from future.hr.travel.policy import SETTINGS
 from future.mobile.api.v1 import approvals, requests
 from future.mobile.connect import chain
 from future.mobile.kinds import KINDS
-from future.mobile.tests.seed import ADVANCE_ACCOUNT, COMPANY, EMPLOYEE_USER, HR_USER, MANAGER_USER
+from future.mobile.tests.seed import (
+	ADVANCE_ACCOUNT,
+	COMPANY,
+	EMPLOYEE_USER,
+	HR_USER,
+	MANAGER_USER,
+	level_employee,
+)
 
 PURPOSE = "ZZ Travel Request Test"
 HR_MANAGER = "travel.hrmanager@alnoor.test"
@@ -163,7 +170,14 @@ class TestTravelRequest(IntegrationTestCase):
 
 	def test_employee_chain_never_routes_a_travel_request(self):
 		"""HR Admin / Team Lead chain data do not route a Travel Request, switch on or off."""
-		frappe.db.set_value("Employee", self.employee, {"custom_hr_admin": ADMIN, "custom_team_lead": LEAD})
+		frappe.db.set_value(
+			"Employee",
+			self.employee,
+			{
+				"custom_approval_level_1": level_employee(ADMIN),
+				"custom_approval_level_2": level_employee(LEAD),
+			},
+		)
 		on = self.row(self.new_request().name)
 		self.assertEqual(on.levels[0], (HR_USER, "Department Head"))
 		self.switch(False)

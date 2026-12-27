@@ -759,3 +759,42 @@ def delete_employees_except(keep: set):
 		frappe.delete_doc("Employee", name, force=True, ignore_permissions=True)
 	frappe.db.commit()
 
+
+
+def level_employee(user: str | None) -> str | None:
+	"""The Employee of `user` (any company), created when missing: approval levels 1-4 name an Employee,
+	whose login decides (connect.chain). Created without the Employee User Permission, so the user still
+	sees the requests they approve."""
+	if not user:
+		return None
+	existing = frappe.db.get_value("Employee", {"user_id": user})
+	if existing:
+		return existing
+	doc = frappe.get_doc(
+		{
+			"doctype": "Employee",
+			"custom_payroll_group": "Staff",
+			"first_name": user.split("@")[0].replace(".", " ").title(),
+			"gender": "Female",
+			"date_of_birth": "1990-01-01",
+			"date_of_joining": "2020-01-01",
+			"company": COMPANY,
+			"status": "Active",
+			"user_id": user,
+			"create_user_permission": 0,
+		}
+	)
+	doc.insert(ignore_permissions=True)
+	frappe.db.delete("User Permission", {"user": user, "allow": "Employee"})
+	return doc.name
+
+
+def drop_level_employees(users) -> None:
+	"""Delete the Employees level_employee made for these users (and any field still naming them)."""
+	names = frappe.get_all("Employee", filters={"user_id": ("in", list(users))}, pluck="name")
+	if not names:
+		return
+	for field in (*(f"custom_approval_level_{n}" for n in range(1, 5)), "custom_hod", "reports_to"):
+		frappe.db.set_value("Employee", {field: ("in", names)}, field, None, update_modified=False)
+	for name in names:
+		frappe.delete_doc("Employee", name, force=1, ignore_permissions=True)

@@ -15,7 +15,13 @@ from future.mobile.connect.context import clear_settings_cache
 from future.mobile.connect.fields import ensure_connect_fields
 from future.mobile.custom_fields import ensure_property_setters
 from future.mobile.kinds import get_kind
-from future.mobile.tests.seed import COMPANY, RestoreConnectSettings, run
+from future.mobile.tests.seed import (
+	COMPANY,
+	RestoreConnectSettings,
+	drop_level_employees,
+	level_employee,
+	run,
+)
 from future.mobile.tests.test_approvals import _ensure_user
 
 DOCTYPE = "Compensatory Leave Request"
@@ -70,7 +76,9 @@ class TestApprovalsCompoff(RestoreConnectSettings, IntegrationTestCase):
 				"holidays": [{"holiday_date": cls.day, "description": "Compoff kind test"}],
 			}
 		).insert(ignore_permissions=True)
-		cls.self_employee = cls._employee("Self", user_id=APPLICANT, custom_hr_admin=CA)
+		cls.self_employee = cls._employee(
+			"Self", user_id=APPLICANT, custom_approval_level_1=level_employee(CA)
+		)
 		cls.plain_employee = cls._employee("Plain")
 		frappe.db.commit()
 
@@ -124,6 +132,7 @@ class TestApprovalsCompoff(RestoreConnectSettings, IntegrationTestCase):
 		super().tearDownClass()  # deletes the employees (and their attendance)
 		frappe.delete_doc("Holiday List", HOLIDAY_LIST, force=1, ignore_permissions=True)
 		frappe.delete_doc("Leave Type", LEAVE_TYPE, force=1, ignore_permissions=True)
+		drop_level_employees((CA, OTHER))
 		for user in (CA, OTHER, HR, APPLICANT):
 			frappe.delete_doc("User", user, force=1, ignore_permissions=True)
 		frappe.db.commit()

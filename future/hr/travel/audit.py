@@ -231,6 +231,17 @@ def _designations(site) -> dict:
 # -- 4. departments without a head or a director ---------------------------------------------------------
 
 
+def _all_have_own_hod(department: str) -> bool:
+	"""Every Active employee of the department has their own HOD (Employee.custom_hod), so the department
+	needs none."""
+	if not frappe.get_meta("Employee").has_field("custom_hod"):
+		return False
+	active = {"department": department, "status": "Active"}
+	return bool(frappe.db.count("Employee", active)) and not frappe.db.count(
+		"Employee", {**active, "custom_hod": ("is", "not set")}
+	)
+
+
 def _departments(site) -> dict:
 	from future.hr.resignation.policy import _department_hod
 
@@ -240,7 +251,7 @@ def _departments(site) -> dict:
 	items, unmanaged = [], False
 	for department in site.departments:
 		missing = []
-		if has_hod:
+		if has_hod and not _all_have_own_hod(department):
 			hod = _department_hod(department)
 			if not hod:
 				missing.append(_("no Department Head (HOD)"))

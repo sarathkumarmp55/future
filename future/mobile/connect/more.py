@@ -34,15 +34,19 @@ def _user_person(user: str | None) -> dict | None:
 	return _person(u.full_name, u.mobile_no) if u else None
 
 
-def _hod(department: str | None) -> dict | None:
+def _hod(department: str | None, employee: str | None = None) -> dict | None:
+	"""The employee's HOD (their own, else the department's), else the department's first leave approver."""
+	from future.hr import hod as hod_lookup
+
+	hod = hod_lookup.own_hod(employee)
+	if not hod and department and frappe.get_meta("Department").has_field("custom_hod"):
+		hod = frappe.db.get_value("Department", department, "custom_hod")
+	if hod:
+		emp = frappe.db.get_value("Employee", hod, ["employee_name", "cell_number"], as_dict=True)
+		if emp:
+			return _person(emp.employee_name, emp.cell_number)
 	if not department:
 		return None
-	if frappe.get_meta("Department").has_field("custom_hod"):
-		hod = frappe.db.get_value("Department", department, "custom_hod")
-		if hod:
-			emp = frappe.db.get_value("Employee", hod, ["employee_name", "cell_number"], as_dict=True)
-			if emp:
-				return _person(emp.employee_name, emp.cell_number)
 	approver = frappe.db.get_value(
 		"Department Approver",
 		{"parent": department, "parentfield": "leave_approvers"},
@@ -80,7 +84,7 @@ def info() -> dict:
 			"hr": _contact(settings, "hr"),
 			"it": _contact(settings, "it"),
 			"support_email": settings.get("support_email") or None,
-			"hod": _hod(me.department),
+			"hod": _hod(me.department, me.name),
 			"reporting_manager": manager,
 		},
 		"courses": _courses(),

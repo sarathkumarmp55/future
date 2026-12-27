@@ -14,6 +14,7 @@ from frappe import _
 from frappe.query_builder.functions import Coalesce, Sum
 from frappe.utils import cint, flt
 
+from future.hr import hod as hod_lookup
 from future.hr.goals import scoring
 from future.hr.performance import policy as base
 from future.hr.performance.permissions import _hod_departments, _own
@@ -51,10 +52,12 @@ def reportees(user: str) -> list[str]:
 
 
 def hods_of(employee: str) -> list[str]:
-	"""The HODs over the employee: the custom_hod of their department and of every department above
-	it (the walk-up of appraiser_for, not stopping at the first). Never the employee themself."""
+	"""The HODs over the employee: their own HOD (Employee.custom_hod), then the custom_hod of their
+	department and of every department above it (the walk-up of appraiser_for, not stopping at the
+	first). Never the employee themself."""
 	department = frappe.db.get_value("Employee", employee, "department")
-	hods, seen = [], set()
+	own = hod_lookup.own_hod(employee)
+	hods, seen = ([own] if own else []), set()
 	while department and department not in seen:
 		seen.add(department)
 		row = frappe.db.get_value("Department", department, ["custom_hod", "parent_department"], as_dict=True)
@@ -104,8 +107,8 @@ def hods_only(user: str) -> bool:
 
 
 def hod_employees() -> set[str]:
-	"""Every employee who is custom_hod of a Department, in one query."""
-	return set(frappe.get_all("Department", filters={"custom_hod": ("is", "set")}, pluck="custom_hod"))
+	"""Every employee named as HOD (on an Employee or a Department)."""
+	return hod_lookup.hod_employees()
 
 
 def is_hod(employee: str) -> bool:

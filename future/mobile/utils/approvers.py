@@ -76,9 +76,13 @@ EMPLOYEE_ROUTING_FIELDS = (
 	"department",
 	"reports_to",
 	"user_id",
-	# Future Connect approval chain levels 1 and 2 (connect.chain; level 3 is reports_to).
-	"custom_hr_admin",
-	"custom_team_lead",
+	# Future Connect approval chain levels 1 to 4 (connect.chain; the last level is reports_to), and the
+	# per-employee HOD (future.hr.hod).
+	"custom_hod",
+	"custom_approval_level_1",
+	"custom_approval_level_2",
+	"custom_approval_level_3",
+	"custom_approval_level_4",
 )
 # System contexts without a meaningful session user. Not in_import: Data Import runs as a real
 # user, so the role check below decides (HR imports pass; a non-HR importer must not).

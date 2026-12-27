@@ -2,12 +2,13 @@
 
 The team is the one rule shared with Future Connect's My Team (future.mobile.connect.team.team_of):
 the employees the user is reporting manager of (reports_to), leave approver of (leave_approver = user),
-or HOD over (Department custom_hod, with every department below it by lft/rgt). Here the team keeps
+or HOD of (Employee custom_hod; or Department custom_hod, with every department below it by lft/rgt). Here the team keeps
 every status (history stays visible) and never includes the user's own employees; Connect narrows the
 same rule to Active employees. Results are cached for the request on frappe.local."""
 
 import frappe
 
+from future.hr import hod as hod_lookup
 from future.hr.access.settings import SCOPE_CACHE_KEY
 
 
@@ -37,6 +38,7 @@ def team_members(user: str, own: list[str], filters: dict | None = None) -> set[
 			members.update(
 				frappe.get_all("Employee", filters={**base, "department": ("in", departments)}, pluck="name")
 			)
+		members.update(hod_lookup.members(own, base))
 	return members
 
 
