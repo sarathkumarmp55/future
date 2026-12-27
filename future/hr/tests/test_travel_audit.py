@@ -98,8 +98,10 @@ class TestTravelAudit(IntegrationTestCase):
 		the test site still lacks is named (Finance Head without Expense Approver, HR Manager's read on
 		Travel Request)."""
 		checks = self.run_audit()
-		for key in ("switch", "rates", "matrix", "claim_types"):
+		for key in ("switch", "rates", "matrix"):
 			self.assertEqual(checks[key]["status"], "ok", (key, checks[key]))
+		# other companies on the site (demo data) may still lack accounts; the test company has them
+		self.assertFalse([i for i in checks["claim_types"]["items"] if COMPANY in i["missing"]])
 		self.assertNotIn(self.department, self.names(checks["departments"]))
 		self.assertEqual(checks["approver_users"]["status"], "error")
 		self.assertEqual(

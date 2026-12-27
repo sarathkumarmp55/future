@@ -169,7 +169,9 @@ class TestGoalSetters(PerformanceTestCase):
 		finally:
 			frappe.set_user("Administrator")
 		self.assertEqual(result["scopes"], ["Individual", "Team"])
-		self.assertEqual([e["name"] for e in result["employees"]], [self.hod_emp])
+		names = [e["name"] for e in result["employees"]]
+		self.assertIn(self.hod_emp, names)  # other HODs of the site (demo data) may be listed too
+		self.assertNotIn(self.emp, names)
 		self.assertEqual(result["weight_rule"], "Warn")
 		frappe.set_user(self.rm_user)
 		try:

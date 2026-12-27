@@ -143,7 +143,7 @@ class TestGoalCloseQueries(PerformanceTestCase):
 		doc.append("custom_updates", {"date": "2027-02-03", "value": 2, "note": "n", "by": self.hr_user})
 		doc.save(ignore_permissions=True)
 		self.assertEqual(daily.remind("2027-02-24"), {"reminded": 0})
-		self.assertEqual(daily.remind("2027-02-25"), {"reminded": 1})
+		self.assertGreaterEqual(daily.remind("2027-02-25")["reminded"], 1)  # + other open goals of the site
 		self.assertEqual(self._notified(self.emp_user, stale), 1)
 		self.assertEqual(self._notified(self.hod_user, stale), 1)
 		self.assertEqual(self._notified(self.other_user, fresh), 0)

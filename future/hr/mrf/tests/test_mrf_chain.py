@@ -258,10 +258,15 @@ class TestMrfChain(MrfTestCase):
 		elsewhere = self.raise_mrf(self.requester_user, department=self.other_dept)
 		self.as_user(self.hr_manager, flow.verify, elsewhere)
 		kind = MrfKind()
+		mine = {at_verification, at_director, elsewhere}  # the site may hold other MRFs (demo data)
+
+		def queue(user):
+			return [r.name for r in kind.queue(user) if r.name in mine]
+
 		with mock.patch("future.mobile.kinds.mrf.client_app", return_value="ess"):
-			self.assertEqual([r.name for r in kind.queue(self.hr_manager)], [at_verification])
-			self.assertEqual([r.name for r in kind.queue(self.director)], [at_director])
-			self.assertEqual([r.name for r in kind.queue(self.mgmt_user)], [elsewhere])
+			self.assertEqual(queue(self.hr_manager), [at_verification])
+			self.assertEqual(queue(self.director), [at_director])
+			self.assertEqual(queue(self.mgmt_user), [elsewhere])
 			self.assertEqual(kind.count(self.director), 1)
 			self.assertEqual(kind.queue(self.hod_user), [])
 

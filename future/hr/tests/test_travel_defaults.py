@@ -107,6 +107,14 @@ class TestTravelDefaults(IntegrationTestCase):
 		for parentfield, child in policy.TABLES.items():
 			frappe.db.delete(child, {"parent": SETTINGS, "parentfield": parentfield})
 		frappe.db.set_single_value(SETTINGS, {defaults.APPLIED_FIELD: None, "travel_policy_enabled": 0})
+		# a site that already applied the defaults (demo data) has the grades and claim types: drop them
+		# inside the savepoint, so every test starts as on a new site
+		frappe.db.delete("Employee Grade", {"name": ("in", policy.GRADES)})
+		frappe.db.delete("Expense Claim Account", {"parent": ("in", list(policy.CLAIM_TYPES.values()))})
+		frappe.db.delete("Expense Claim Type", {"name": ("in", list(policy.CLAIM_TYPES.values()))})
+		frappe.db.set_value(
+			"Expense Claim Type", {"custom_travel_item": ("is", "set")}, "custom_travel_item", None
+		)
 		self.matched = _designation(MATCHED)
 		self.matched_upper = _designation(MATCHED_UPPER)
 		self.unmatched = _designation(UNMATCHED)

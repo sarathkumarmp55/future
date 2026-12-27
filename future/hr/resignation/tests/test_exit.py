@@ -7,6 +7,7 @@ from future.hr.resignation.tests.utils import ResignationTestCase
 from future.mobile.tests import seed
 
 TEMPLATE = "Rsg Exit Test Template"
+CLEARANCE_ROLE = "Rsg Exit Clearance"
 
 
 class TestResignationExit(ResignationTestCase):
@@ -54,7 +55,12 @@ class TestResignationExit(ResignationTestCase):
 	# fixtures
 
 	def _template(self):
-		assignee = self._user("Tpl", ("HR User",))
+		# Projects User reads Task, so HRMS need not share the activity's task; a role of the test's own
+		# for the role activity, so no other user of the site (demo data) is assigned
+		if not frappe.db.exists("Role", CLEARANCE_ROLE):
+			frappe.get_doc({"doctype": "Role", "role_name": CLEARANCE_ROLE}).insert(ignore_permissions=True)
+		assignee = self._user("Tpl", ("HR User", "Projects User"))
+		self._user("Tplrole", ("HR User", "Projects User", CLEARANCE_ROLE))
 		doc = frappe.get_doc(
 			{
 				"doctype": "Employee Separation Template",
@@ -62,7 +68,7 @@ class TestResignationExit(ResignationTestCase):
 				"company": seed.COMPANY,
 				"activities": [
 					{"activity_name": "Return laptop", "user": assignee, "begin_on": 0, "duration": 1},
-					{"activity_name": "Clear accounts", "role": "HR Manager", "begin_on": 0, "duration": 1},
+					{"activity_name": "Clear accounts", "role": CLEARANCE_ROLE, "begin_on": 0, "duration": 1},
 				],
 			}
 		).insert(ignore_permissions=True)
