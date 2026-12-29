@@ -206,3 +206,29 @@ class TestApprovalMatrix(IntegrationTestCase):
 		frappe.set_user("Guest")
 		with self.assertRaises(frappe.PermissionError):
 			approval_matrix.import_matrix("/private/files/none.xlsx")
+
+
+class TestOldChainSettingsLists(IntegrationTestCase):
+	"""The patch that drops HR Admin / Team Lead also cleans them out of the Future HR Settings field lists
+	(a stale name there made every save of the settings fail validation)."""
+
+	def test_patch_replaces_old_fields_in_settings_lists(self):
+		from future.patches import approval_levels_from_old_chain as patch
+
+		frappe.db.set_single_value(
+			"Future HR Settings",
+			{
+				"profile_request_blocklist": "status\ncustom_hr_admin\ncustom_team_lead\ncustom_hod\nuser_id",
+				"employee_self_edit_fields": "cell_number\ncustom_team_lead",
+			},
+		)
+		patch.fix_settings_lists()
+
+		blocklist = frappe.db.get_single_value("Future HR Settings", "profile_request_blocklist").split("\n")
+		self.assertEqual(
+			blocklist,
+			["status", "custom_hod", "custom_approval_level_1", "custom_approval_level_2",
+			 "custom_approval_level_3", "custom_approval_level_4", "user_id"],
+		)  # fmt: skip
+		self.assertEqual(frappe.db.get_single_value("Future HR Settings", "employee_self_edit_fields"), "cell_number")
+		frappe.get_doc("Future HR Settings").save()  # saves again
