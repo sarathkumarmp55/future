@@ -27,7 +27,18 @@ FutureCockpit.money = (v) =>
 	FutureCockpit.symbol() +
 	Math.round(+v || 0).toLocaleString(FutureCockpit.currency() === "INR" ? "en-IN" : undefined);
 
+// Workspace pages cap their content at 900px; a page holding a cockpit dashboard uses the full width.
+// A head rule (not an inline style) so other workspaces, which reuse the same page, keep their width.
+FutureCockpit.fullWidth = () => {
+	if (document.getElementById("future-cockpit-full-width")) return;
+	const style = document.createElement("style");
+	style.id = "future-cockpit-full-width";
+	style.textContent = ".layout-main:has(.fcp-host){max-width:none !important}";
+	document.head.appendChild(style);
+};
+
 FutureCockpit.mount = function (root_element, key) {
+FutureCockpit.fullWidth();
 const MK = FutureCockpit.configs[key];
 if (!MK) {
 	(root_element.querySelector(".tb") || root_element).textContent = "Unknown dashboard: " + key;
