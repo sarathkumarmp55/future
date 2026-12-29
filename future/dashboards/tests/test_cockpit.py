@@ -115,3 +115,13 @@ class TestCockpitInstall(IntegrationTestCase):
 			self.assertIn(workspace, VISIBLE_WORKSPACES)
 			if frappe.db.exists("Workspace", workspace):
 				self.assertFalse(frappe.db.get_value("Workspace", workspace, "is_hidden"), workspace)
+
+	def test_older_dashboard_methods_still_resolve(self):
+		# the cockpit package must not hide the page dashboards in future.dashboards
+		for method in (
+			"education_dashboard",
+			"payments_dashboard",
+			"admissions_dashboard",
+			"hostel_dashboard",
+		):
+			self.assertTrue(callable(frappe.get_attr(f"future.dashboards.{method}")), method)
