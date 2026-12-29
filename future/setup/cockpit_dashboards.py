@@ -24,6 +24,9 @@ DASHBOARDS = {
 	"payroll": ("Future Payroll Dashboard", "Payroll"),
 	"performance": ("Future Performance Dashboard", "Performance"),
 	"recruitment": ("Future Recruitment Dashboard", "Recruitment"),
+	"hr": ("Future HR Dashboard", "HR Setup"),
+	"education": ("Future Education Dashboard", "Education"),
+	"gst": ("Future GST Dashboard", "GST India"),
 }
 HTML = '<div class="tb"><div style="padding:30px;color:#8b9bb4">Loading dashboard…</div></div>'
 SCRIPT = """frappe.require(["/assets/future/js/future_cockpit.js", "/assets/future/js/future_cockpit_configs.js"], () =>

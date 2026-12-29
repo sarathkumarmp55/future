@@ -209,3 +209,62 @@ bars:{title:'Applicants by source',ds:'ja',by:'source',top:8,fmt:'num',route:['J
 list:{title:'Upcoming interviews',ds:'iv',filter:x=>x.scheduled_on>=TD,sort:(a,b)=>a.scheduled_on.localeCompare(b.scheduled_on),top:6,empty:'No interviews scheduled',l1:x=>x.job_applicant,l2:x=>frappe.datetime.str_to_user(x.scheduled_on),v:x=>x.status}});
 return CONFIG;
 };
+
+FutureCockpit.configs.hr = () => {
+const TD=frappe.datetime.get_today(),YS=TD.slice(0,4)+'-01-01',MS=TD.slice(0,7)+'-01',Y12=frappe.datetime.add_months(MS,-11),M1=frappe.datetime.add_months(MS,-1),S=(r,f)=>r.reduce((a,x)=>a+(+(typeof f==='function'?f(x):x[f])||0),0),D=(d,n)=>frappe.datetime.add_days(d,n),DD=(a,b)=>frappe.datetime.get_diff(a,b);
+const QS=TD.slice(0,5)+String(Math.floor((+TD.slice(5,7)-1)/3)*3+1).padStart(2,'0')+'-01',PQ=frappe.datetime.add_months(QS,-3),inToday=x=>x.from_date<=TD&&x.to_date>=TD,dept=x=>(x.department||'Not set').replace(/ - [A-Z0-9]+$/,'');
+const CONFIG=({title:'HR · PEOPLE OVERVIEW',subtitle:'Headcount, joiners and leavers, today\'s attendance and leave, open positions',
+data:{emp:{dt:'Employee',fields:['name','employee_name','status','department','employment_type','date_of_joining','relieving_date'],filters:[]},
+la:{dt:'Leave Application',fields:['name','employee_name','leave_type','from_date','to_date','status','total_leave_days'],filters:[['docstatus','<',2],['to_date','>=',D(TD,-30)]]},
+ci:{dt:'Employee Checkin',fields:['name','employee','time'],filters:[['time','>=',TD]]},
+jo:{dt:'Job Opening',fields:['name','job_title','status'],filters:[['status','=','Open']]}},
+kpis:[{label:'Active employees',icon:'users',ds:'emp',fmt:'num',value:r=>r.filter(x=>x.status==='Active').length,note:r=>r.filter(x=>x.status!=='Active').length+' inactive / left',route:['Employee',{status:'Active'}]},
+{label:'Joined this quarter',icon:'bolt',color:'#15803d',ds:'emp',fmt:'num',value:r=>r.filter(x=>x.date_of_joining>=QS).length,note:r=>r.filter(x=>x.date_of_joining>=PQ&&x.date_of_joining<QS).length+' last quarter',spark:{date:'date_of_joining'},route:['Employee',{date_of_joining:['>=',QS]}]},
+{label:'Left this quarter',icon:'alert',color:'#c2410c',ds:'emp',fmt:'num',value:r=>r.filter(x=>x.relieving_date>=QS).length,note:r=>r.filter(x=>x.relieving_date>=PQ&&x.relieving_date<QS).length+' last quarter',route:['Employee',{relieving_date:['>=',QS]}]},
+{label:'Checked in today',icon:'clock',color:'#2563eb',ds:'ci',fmt:'num',value:r=>new Set(r.map(x=>x.employee)).size,note:r=>r.length+' punches today',route:['Employee Checkin',{time:['>=',TD]}]},
+{label:'On leave today',icon:'cal',color:'#7c3aed',ds:'la',fmt:'num',value:r=>r.filter(x=>x.status==='Approved'&&inToday(x)).length,route:['Leave Application',{status:'Approved',to_date:['>=',TD]}]},
+{label:'Leave to approve',icon:'doc',color:'#d97706',ds:'la',fmt:'num',value:r=>r.filter(x=>x.status==='Open').length,route:['Leave Application',{status:'Open'}]},
+{label:'Open positions',icon:'target',color:'#0f766e',ds:'jo',fmt:'num',value:r=>r.length,route:['Job Opening',{status:'Open'}]}],
+trend:{title:'Joined vs left · 12 months',fmt:'num',series:[{name:'Joined',ds:'emp',date:'date_of_joining',color:'#15803d',type:'bar'},{name:'Left',ds:'emp',date:'relieving_date',color:'#9b111e',type:'bar'}],route:['Employee',{}]},
+donut:{title:'Active staff by employment type',ds:'emp',filter:x=>x.status==='Active',by:'employment_type',center:'staff',route:['Employee',{status:'Active'}]},
+bars:{title:'Headcount by department',ds:'emp',filter:x=>x.status==='Active',by:dept,top:8,fmt:'num',keepNotSet:true,route:b=>frappe.set_route('List','Employee')},
+list:{title:'Away today',ds:'la',filter:x=>x.status==='Approved'&&inToday(x),top:7,empty:'Nobody on leave today',l1:x=>x.employee_name,l2:x=>(x.leave_type||'')+' · '+frappe.datetime.str_to_user(x.from_date)+' – '+frappe.datetime.str_to_user(x.to_date),v:x=>(+x.total_leave_days||0)+' d'}});
+return CONFIG;
+};
+
+FutureCockpit.configs.education = () => {
+const TD=frappe.datetime.get_today(),YS=TD.slice(0,4)+'-01-01',MS=TD.slice(0,7)+'-01',Y12=frappe.datetime.add_months(MS,-11),M1=frappe.datetime.add_months(MS,-1),S=(r,f)=>r.reduce((a,x)=>a+(+(typeof f==='function'?f(x):x[f])||0),0),D=(d,n)=>frappe.datetime.add_days(d,n),DD=(a,b)=>frappe.datetime.get_diff(a,b);
+const AY=r=>{const y=r.map(x=>x.academic_year).filter(Boolean).sort();return y.length?y[y.length-1]:'';};
+const CONFIG=({title:'EDUCATION · ADMISSIONS & PROGRAMS',subtitle:'Students, enrolments by program and year, fees billed and outstanding',refresh:300,
+data:{pe:{dt:'Program Enrollment',fields:['name','student','student_name','program','academic_year','enrollment_date'],filters:[['docstatus','=',1]]},
+st:{dt:'Student',fields:['name','enabled','gender'],filters:[]},
+si:{dt:'Sales Invoice',fields:['name','customer_name','status','base_grand_total','outstanding_amount','posting_date'],filters:[['docstatus','=',1],['is_return','=',0],['posting_date','>=',Y12]]}},
+kpis:[{label:'Active students',icon:'users',ds:'st',fmt:'num',value:r=>r.filter(x=>+x.enabled).length,note:r=>r.length.toLocaleString()+' students in all',route:['Student',{enabled:1}]},
+{label:'Enrolments',icon:'doc',color:'#2563eb',ds:'pe',fmt:'num',value:r=>r.length,note:r=>{const y=AY(r);return y?r.filter(x=>x.academic_year===y).length.toLocaleString()+' in '+y:'';},route:['Program Enrollment',{docstatus:1}]},
+{label:'Enrolled this month',icon:'bolt',color:'#15803d',ds:'pe',fmt:'num',value:r=>r.filter(x=>x.enrollment_date>=MS).length,spark:{date:'enrollment_date'},route:['Program Enrollment',{enrollment_date:['>=',MS]}]},
+{label:'Programs running',icon:'target',color:'#7c3aed',ds:'pe',fmt:'num',value:r=>new Set(r.map(x=>x.program)).size,note:()=>'with at least one enrolment',route:['Program',{}]},
+{label:'Fees billed (12m)',icon:'cash',color:'#9b111e',ds:'si',fmt:'money',value:r=>S(r,'base_grand_total'),spark:{date:'posting_date',val:'base_grand_total'},route:['Sales Invoice',{docstatus:1}]},
+{label:'Fees outstanding',icon:'alert',color:'#c2410c',ds:'si',fmt:'money',value:r=>S(r,'outstanding_amount'),note:r=>r.filter(x=>x.status==='Overdue').length+' overdue invoices',route:['Sales Invoice',{status:['in',['Unpaid','Overdue','Partly Paid']]}]}],
+trend:{title:'Enrolments per month · 12 months',fmt:'num',series:[{name:'Enrolments',ds:'pe',date:'enrollment_date',color:'#9b111e',type:'bar'}],route:['Program Enrollment',{docstatus:1}]},
+donut:{title:'Enrolments by academic year',ds:'pe',by:'academic_year',center:'enrolments',route:['Program Enrollment',{docstatus:1}]},
+bars:{title:'Top programs by enrolment',ds:'pe',by:'program',top:8,fmt:'num',route:['Program Enrollment',{docstatus:1}]},
+list:{title:'Latest enrolments',ds:'pe',sort:(a,b)=>(b.enrollment_date||'').localeCompare(a.enrollment_date||''),top:7,l1:x=>x.student_name||x.student,l2:x=>(x.program||'')+' · '+frappe.datetime.str_to_user(x.enrollment_date),v:x=>x.academic_year||''}});
+return CONFIG;
+};
+
+FutureCockpit.configs.gst = () => {
+const TD=frappe.datetime.get_today(),YS=TD.slice(0,4)+'-01-01',MS=TD.slice(0,7)+'-01',Y12=frappe.datetime.add_months(MS,-11),M1=frappe.datetime.add_months(MS,-1),S=(r,f)=>r.reduce((a,x)=>a+(+(typeof f==='function'?f(x):x[f])||0),0),D=(d,n)=>frappe.datetime.add_days(d,n),DD=(a,b)=>frappe.datetime.get_diff(a,b);
+const CONFIG=({title:'GST INDIA COMPLIANCE',subtitle:'Output vs input GST, e-invoice and e-waybill status, return filing',
+data:{si:{dt:'Sales Invoice',fields:['name','customer','posting_date','base_net_total','base_total_taxes_and_charges','einvoice_status','e_waybill_status','gst_category'],filters:[['docstatus','=',1],['posting_date','>=',Y12]]},pi:{dt:'Purchase Invoice',fields:['name','supplier','posting_date','base_net_total','base_total_taxes_and_charges','gst_category'],filters:[['docstatus','=',1],['posting_date','>=',Y12]]},rl:{dt:'GST Return Log',fields:['name','return_type','return_period','filing_status','generation_status','filing_date','gstin','modified'],filters:[]}},
+kpis:[{label:'Output GST this year',icon:'shield',ds:'si',fmt:'money',value:r=>S(r.filter(x=>x.posting_date>=YS),'base_total_taxes_and_charges'),spark:{date:'posting_date',val:'base_total_taxes_and_charges'},route:['Sales Invoice',{docstatus:1}]},
+{label:'Input GST this year',icon:'shield',color:'#2563eb',ds:'pi',fmt:'money',value:r=>S(r.filter(x=>x.posting_date>=YS),'base_total_taxes_and_charges'),spark:{date:'posting_date',val:'base_total_taxes_and_charges'},route:['Purchase Invoice',{docstatus:1}]},
+{label:'e-Invoices generated',icon:'check',color:'#15803d',ds:'si',fmt:'num',value:r=>r.filter(x=>['Generated','Manually Generated'].includes(x.einvoice_status)).length,route:['Sales Invoice',{einvoice_status:'Generated'}]},
+{label:'e-Invoices pending / failed',icon:'alert',color:'#c2410c',ds:'si',fmt:'num',value:r=>r.filter(x=>['Pending','Failed','Auto-Retry','Pending Cancellation'].includes(x.einvoice_status)).length,route:['Sales Invoice',{einvoice_status:'Pending'}]},
+{label:'e-Waybills pending',icon:'clock',color:'#d97706',ds:'si',fmt:'num',value:r=>r.filter(x=>['Pending','Failed','Auto-Retry'].includes(x.e_waybill_status)).length,route:['Sales Invoice',{e_waybill_status:'Pending'}]},
+{label:'Returns filed',icon:'doc',color:'#475569',ds:'rl',fmt:'num',value:r=>r.filter(x=>x.filing_status==='Filed').length,route:['GST Return Log',{}]}],
+trend:{title:'Output vs input GST · 12 months',fmt:'money',series:[{name:'Output GST',ds:'si',date:'posting_date',val:'base_total_taxes_and_charges',color:'#9b111e'},{name:'Input GST',ds:'pi',date:'posting_date',val:'base_total_taxes_and_charges',color:'#d97706'}]},
+donut:{title:'e-Invoice status',ds:'si',by:x=>x.einvoice_status||'Not Applicable',center:'invoices',route:['Sales Invoice',{docstatus:1}],colors:{Generated:'#15803d','Manually Generated':'#9b111e',Pending:'#d97706','Auto-Retry':'#475569',Failed:'#c2410c',Cancelled:'#475569','Manually Cancelled':'#64748b','Pending Cancellation':'#be185d','Not Applicable':'#334155'}},
+bars:{title:'Sales by GST category',ds:'si',by:x=>x.gst_category||'Not set',val:'base_net_total',fmt:'money',top:8,route:['Sales Invoice',{docstatus:1}]},
+list:{title:'GST returns',ds:'rl',sort:(a,b)=>(b.modified||'').localeCompare(a.modified||''),top:7,l1:x=>(x.return_type||'')+' · '+(x.return_period||''),l2:x=>(x.gstin||'')+(x.filing_date?' · filed '+frappe.datetime.str_to_user(x.filing_date):''),v:x=>x.filing_status||x.generation_status||'—',pill:x=>x.generation_status==='Failed'?'action needed':''}});
+return CONFIG;
+};

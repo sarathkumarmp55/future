@@ -26,6 +26,8 @@ VISIBLE_WORKSPACES = {
 	"Recruitment",
 	"Shift & Attendance",
 	"Tenure",
+	"HR Setup",
+	"GST India",
 }
 
 

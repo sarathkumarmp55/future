@@ -20,6 +20,7 @@ DOCTYPES = frozenset(
 		"Employee Performance Feedback",
 		"Expense Claim",
 		"Goal",
+		"GST Return Log",
 		"Interview",
 		"Job Applicant",
 		"Job Offer",
@@ -30,11 +31,13 @@ DOCTYPES = frozenset(
 		"Opportunity",
 		"Payment Entry",
 		"Payroll Entry",
+		"Program Enrollment",
 		"Purchase Invoice",
 		"Quotation",
 		"Salary Slip",
 		"Sales Invoice",
 		"Sales Order",
+		"Student",
 	)
 )
 STANDARD_FIELDS = frozenset(("name", "creation", "modified", "owner", "modified_by", "docstatus"))
