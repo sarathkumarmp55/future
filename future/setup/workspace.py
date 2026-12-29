@@ -18,6 +18,14 @@ VISIBLE_WORKSPACES = {
 	"Hostels",
 	"Payments",
 	"HR Addons",
+	# workspaces carrying a Future cockpit dashboard (future.setup.cockpit_dashboards)
+	"Home",
+	"Expenses",
+	"Leaves",
+	"Performance",
+	"Recruitment",
+	"Shift & Attendance",
+	"Tenure",
 }
 
 

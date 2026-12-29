@@ -106,3 +106,12 @@ class TestCockpitInstall(IntegrationTestCase):
 				b for b in json.loads(ws.content) if b.get("data", {}).get("custom_block_name") == block
 			]
 			self.assertEqual(len(placed), 1, workspace)
+
+	def test_dashboard_workspaces_stay_in_the_sidebar(self):
+		from future.setup.workspace import VISIBLE_WORKSPACES, hide_unused_workspaces
+
+		hide_unused_workspaces()
+		for _block, workspace in cockpit_dashboards.DASHBOARDS.values():
+			self.assertIn(workspace, VISIBLE_WORKSPACES)
+			if frappe.db.exists("Workspace", workspace):
+				self.assertFalse(frappe.db.get_value("Workspace", workspace, "is_hidden"), workspace)
