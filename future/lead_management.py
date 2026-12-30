@@ -381,9 +381,44 @@ def maybe_auto_assign(lead):
 
 
 def on_lead_update(doc, method=None):
-	"""Lead on_update: auto-assign when a Team Lead is set and no salesperson holds it."""
+	"""Lead on_update: people typed into the lead become real assignments, then auto-assign when a
+	Team Lead is set and no salesperson holds it."""
+	if not frappe.flags.future_handover:
+		assign_people_set_on_lead(doc)
 	if doc.custom_team_leader and (doc.is_new() or doc.has_value_changed("custom_team_leader")):
 		maybe_auto_assign(doc.name)
+
+
+# Lead User first: a Team Lead set in the same save must not auto-assign someone else first.
+FIELD_ASSIGN_ORDER = ("Lead User", "Team Lead", "Lead Manager")
+
+
+def assign_people_set_on_lead(doc):
+	"""A Lead User / Team Lead / Lead Manager written straight into the lead (Data Import, the API, the
+	MCP assistant, the form) is handed the lead the same way as a hand-over: an open "Lead handed over
+	to you" task, the first-call clock for a salesperson, the previous holder's task moved on. Without
+	this the field is set but nobody is assigned, so the lead is missing from their tasks and the
+	Assigned To list. Returns the roles assigned."""
+	assigned = []
+	for role in FIELD_ASSIGN_ORDER:
+		field = ROLE_FIELDS[role]
+		user = doc.get(field)
+		if not user or not (doc.is_new() or doc.has_value_changed(field)):
+			continue
+		if _assign_if_unassigned(doc.name, user, role, _("Set on the lead")):
+			assigned.append(role)
+	return assigned
+
+
+def _assign_if_unassigned(lead, user, role, reason):
+	if not frappe.db.get_value("User", user, "enabled"):
+		return False
+	if frappe.db.exists(
+		"ToDo", {"reference_type": "Lead", "reference_name": lead, "allocated_to": user, "status": "Open"}
+	):
+		return False  # already holds it (e.g. the field followed an Assign To)
+	hand_over_lead(lead, user, role, reason=reason)
+	return True
 
 
 HEAD_FIELDS = {"Lead Manager": "custom_lead_manager_name", "Team Lead": "custom_team_leader"}
