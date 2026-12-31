@@ -80,11 +80,12 @@ def after_migrate():
 	from future.lead_stages import ensure_status_options
 	from future.patches.lead_board_and_categories import copy_lead_categories
 	from future.patches.remove_broken_workspace_links import execute
-	from future.setup import cockpit_dashboards, education_home
+	from future.setup import cockpit_dashboards, education_home, sidebar_items
 
 	execute()
 	education_home.ensure()
 	cockpit_dashboards.ensure()
+	sidebar_items.hide_unused_items()
 	ensure_status_options()
 	ensure_single_defaults(
 		"Lead Settings",
